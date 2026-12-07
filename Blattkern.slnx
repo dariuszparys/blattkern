@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Blattkern/Blattkern.csproj" />
+  <Project Path="src/Blattkern.Cli/Blattkern.Cli.csproj" />
+</Solution>

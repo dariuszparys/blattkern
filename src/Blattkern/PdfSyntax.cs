@@ -1,0 +1,515 @@
+using System.Globalization;
+using System.Text;
+
+namespace Blattkern;
+
+internal abstract record PdfValue;
+internal sealed record PdfRef(int Number, int Generation) : PdfValue;
+internal sealed record PdfDictionary(IReadOnlyDictionary<string, PdfValue> Entries) : PdfValue;
+internal sealed record PdfArray(IReadOnlyList<PdfValue> Items) : PdfValue;
+internal sealed record PdfString(byte[] Bytes) : PdfValue;
+internal sealed record PdfName(string Value) : PdfValue;
+internal sealed record PdfInteger(long Value) : PdfValue;
+internal sealed record PdfReal(double Value) : PdfValue;
+internal sealed record PdfBoolean(bool Value) : PdfValue;
+internal sealed record PdfNull : PdfValue;
+internal sealed record PdfIndirect(PdfRef Reference, PdfValue Value, long? StreamOffset);
+
+internal sealed class PdfSyntax
+{
+    private const int MaxDepth = 64;
+    private const int MaxValueCount = 65_536;
+    private const int MaxTokenLength = 65_536;
+    private const int MaxStringLength = 1 << 20;
+    private const int MaxObjectSyntaxLength = 4 << 20;
+    private readonly Stream input;
+    private readonly CancellationToken cancellation;
+    private readonly byte[] window = new byte[8192];
+    private long windowStart;
+    private int windowLength;
+    private long position;
+    private long remainingSyntaxBytes = 64L << 20;
+    private int remainingValues = 250_000;
+    private long objectEndLimit = long.MaxValue;
+
+    public PdfSyntax(Stream input, CancellationToken cancellationToken = default)
+    {
+        this.input = input;
+        cancellation = cancellationToken;
+        Length = input.Length;
+    }
+
+    public long Length { get; }
+    public long Position
+    {
+        get => position;
+        set
+        {
+            CheckRange(value, 0);
+            position = value;
+        }
+    }
+
+    public byte[] ReadBytes(long offset, int count)
+    {
+        CheckRange(offset, count);
+        cancellation.ThrowIfCancellationRequested();
+        var result = new byte[count];
+        int copied = 0;
+        while (copied < count)
+        {
+            int available = LoadWindow(offset + copied);
+            int length = Math.Min(available, count - copied);
+            window.AsSpan((int)(offset + copied - windowStart), length).CopyTo(result.AsSpan(copied));
+            copied += length;
+        }
+        return result;
+    }
+
+    public void CopyBytesTo(long offset, long count, Stream destination, CancellationToken cancellationToken = default)
+    {
+        CheckRange(offset, count);
+        cancellationToken.ThrowIfCancellationRequested();
+        cancellation.ThrowIfCancellationRequested();
+        while (count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int available = LoadWindow(offset);
+            int length = (int)Math.Min(available, count);
+            destination.Write(window, (int)(offset - windowStart), length);
+            offset += length;
+            count -= length;
+        }
+    }
+
+    public string ReadToken()
+    {
+        SkipTrivia();
+        int first = Peek();
+        if (first < 0)
+            throw Malformed("Expected a PDF token");
+        if (!IsDelimiter(first))
+            return ReadWord();
+        Advance();
+        if ((first == '<' || first == '>') && Peek() == first)
+        {
+            Advance();
+            return first == '<' ? "<<" : ">>";
+        }
+        return ((char)first).ToString();
+    }
+
+    public long ReadInteger()
+    {
+        string token = ReadToken();
+        if (TryParseInteger(token, out long value))
+            return value;
+        throw Malformed("Expected an integer");
+    }
+
+    public bool TryReadKeyword(string keyword)
+    {
+        long start = position;
+        SkipTrivia();
+        if (MatchKeywordHere(keyword))
+            return true;
+        position = start;
+        return false;
+    }
+
+    public void RequireKeyword(string keyword)
+    {
+        if (!TryReadKeyword(keyword))
+            throw Malformed($"Expected {keyword}");
+    }
+
+    public PdfIndirect ReadIndirect(long offset)
+    {
+        Position = offset;
+        if (!CanStartInteger(Peek()))
+            throw Malformed("Object offset does not point to an object header");
+        long number = ReadInteger();
+        long generation = ReadInteger();
+        var reference = MakeReference(number, generation);
+        RequireKeyword("obj");
+        var value = ReadValue();
+        if (value is PdfDictionary && TryReadKeyword("stream"))
+        {
+            if (Peek() == '\r')
+                Advance();
+            if (Next() != '\n')
+                throw Malformed("Expected line feed after stream keyword");
+            return new PdfIndirect(reference, value, position);
+        }
+        RequireKeyword("endobj");
+        return new PdfIndirect(reference, value, null);
+    }
+
+    public void VerifyStreamEnd(long offset, long encodedLength)
+    {
+        CheckRange(offset, encodedLength);
+        long saved = position;
+        try
+        {
+            position = offset + encodedLength;
+            if (Peek() == '\r')
+            {
+                Advance();
+                if (Peek() == '\n')
+                    Advance();
+            }
+            else if (Peek() == '\n')
+            {
+                Advance();
+            }
+            if (!MatchKeywordHere("endstream"))
+                throw Malformed("Stream length does not lead to endstream");
+            RequireKeyword("endobj");
+        }
+        finally
+        {
+            position = saved;
+        }
+    }
+
+    public PdfValue ReadValue()
+    {
+        int remaining = MaxValueCount;
+        objectEndLimit = position + Math.Min(MaxObjectSyntaxLength, Length - position);
+        try
+        {
+            var value = ReadValue(0, ref remaining);
+            if (position > objectEndLimit)
+                throw Limit("PDF object exceeds the syntax byte limit");
+            return value;
+        }
+        finally
+        {
+            objectEndLimit = long.MaxValue;
+        }
+    }
+
+    private PdfValue ReadValue(int depth, ref int remaining)
+    {
+        cancellation.ThrowIfCancellationRequested();
+        if (depth > MaxDepth || --remaining < 0)
+            throw Limit("PDF object exceeds the depth or item limit");
+        if (remainingValues == 0)
+            throw Limit("Operation exceeds the total parsed value limit");
+        remainingValues--;
+        SkipTrivia();
+        int first = Peek();
+        switch (first)
+        {
+            case '/':
+                Advance();
+                return new PdfName(ReadName());
+            case '(':
+                Advance();
+                return new PdfString(ReadLiteralString());
+            case '<':
+                Advance();
+                if (Peek() != '<')
+                    return new PdfString(ReadHexString());
+                Advance();
+                var entries = new Dictionary<string, PdfValue>(StringComparer.Ordinal);
+                while (true)
+                {
+                    SkipTrivia();
+                    if (Peek() == '>')
+                    {
+                        Advance();
+                        if (Next() != '>')
+                            throw Malformed("Expected dictionary end");
+                        return new PdfDictionary(entries);
+                    }
+                    if (Next() != '/')
+                        throw Malformed("Expected a dictionary key");
+                    string key = ReadName();
+                    var value = ReadValue(depth + 1, ref remaining);
+                    if (!entries.TryAdd(key, value))
+                        throw Malformed("Duplicate dictionary key");
+                }
+            case '[':
+                Advance();
+                var items = new List<PdfValue>();
+                while (true)
+                {
+                    SkipTrivia();
+                    if (Peek() == ']')
+                    {
+                        Advance();
+                        return new PdfArray(items);
+                    }
+                    items.Add(ReadValue(depth + 1, ref remaining));
+                }
+            default:
+                return ReadScalar();
+        }
+    }
+
+    private PdfValue ReadScalar()
+    {
+        string word = ReadToken();
+        switch (word)
+        {
+            case "true": return new PdfBoolean(true);
+            case "false": return new PdfBoolean(false);
+            case "null": return new PdfNull();
+        }
+        if (TryParseInteger(word, out long number))
+        {
+            long saved = position;
+            SkipTrivia();
+            if (CanStartInteger(Peek()) && TryParseInteger(ReadWord(), out long generation)
+                && TryReadKeyword("R"))
+                return MakeReference(number, generation);
+            position = saved;
+            return new PdfInteger(number);
+        }
+        if (word.Contains('.')
+            && double.TryParse(word, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture, out double real) && double.IsFinite(real))
+            return new PdfReal(real);
+        throw Malformed("Invalid PDF value");
+    }
+
+    private PdfRef MakeReference(long number, long generation)
+    {
+        if (number is <= 0 or > int.MaxValue || generation is < 0 or > 65_535)
+            throw Malformed("Invalid indirect object identifier");
+        return new PdfRef((int)number, (int)generation);
+    }
+
+    private static bool TryParseInteger(string word, out long number) =>
+        long.TryParse(word, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out number);
+
+    private static bool CanStartInteger(int value) => value is >= '0' and <= '9' or '+' or '-';
+
+    private string ReadName()
+    {
+        string raw = ReadWord();
+        int escape = raw.IndexOf('#');
+        if (escape < 0)
+            return raw;
+        var decoded = new StringBuilder(raw.Length);
+        decoded.Append(raw.AsSpan(0, escape));
+        for (int i = escape; i < raw.Length; i++)
+        {
+            if (raw[i] != '#')
+            {
+                decoded.Append(raw[i]);
+                continue;
+            }
+            if (i + 2 >= raw.Length)
+                throw Malformed("Incomplete escape in PDF name");
+            int high = HexValue(raw[++i]);
+            int low = HexValue(raw[++i]);
+            if (high < 0 || low < 0 || (high == 0 && low == 0))
+                throw Malformed("Invalid escape in PDF name");
+            decoded.Append((char)((high << 4) | low));
+        }
+        return decoded.ToString();
+    }
+
+    private byte[] ReadHexString()
+    {
+        using var data = new MemoryStream();
+        int high = -1;
+        while (true)
+        {
+            int next = Next();
+            if (next == '>')
+            {
+                if (high >= 0)
+                    AppendByte(data, high << 4);
+                return data.ToArray();
+            }
+            if (IsWhitespace(next))
+                continue;
+            int digit = HexValue(next);
+            if (digit < 0)
+                throw Malformed("Invalid or unterminated hexadecimal string");
+            if (high < 0)
+                high = digit;
+            else
+            {
+                AppendByte(data, (high << 4) | digit);
+                high = -1;
+            }
+        }
+    }
+
+    private byte[] ReadLiteralString()
+    {
+        using var data = new MemoryStream();
+        int depth = 1;
+        while (true)
+        {
+            int next = Next();
+            switch (next)
+            {
+                case -1:
+                    throw Malformed("Unterminated literal string");
+                case '(':
+                    if (++depth > MaxDepth)
+                        throw Limit("Literal string exceeds the nesting limit");
+                    break;
+                case ')':
+                    if (--depth == 0)
+                        return data.ToArray();
+                    break;
+                case '\r':
+                    if (Peek() == '\n')
+                        Advance();
+                    next = '\n';
+                    break;
+                case '\\':
+                    next = Next();
+                    if (next < 0)
+                        throw Malformed("Unterminated escape in literal string");
+                    if (next is '\n' or '\r')
+                    {
+                        if (next == '\r' && Peek() == '\n')
+                            Advance();
+                        continue;
+                    }
+                    if (next is >= '0' and <= '7')
+                    {
+                        next -= '0';
+                        for (int i = 1; i < 3 && Peek() is >= '0' and <= '7'; i++)
+                            next = (next << 3) | (Next() - '0');
+                        next &= 255;
+                    }
+                    else
+                    {
+                        next = next switch
+                        {
+                            'n' => '\n', 'r' => '\r', 't' => '\t',
+                            'b' => '\b', 'f' => '\f', _ => next
+                        };
+                    }
+                    break;
+            }
+            AppendByte(data, next);
+        }
+    }
+
+    private void AppendByte(MemoryStream data, int value)
+    {
+        if (data.Length >= MaxStringLength)
+            throw Limit("PDF string exceeds the size limit");
+        data.WriteByte((byte)value);
+    }
+
+    private static int HexValue(int ch) => ch switch
+    {
+        >= '0' and <= '9' => ch - '0',
+        >= 'a' and <= 'f' => ch - 'a' + 10,
+        >= 'A' and <= 'F' => ch - 'A' + 10,
+        _ => -1
+    };
+
+    private string ReadWord()
+    {
+        long start = position;
+        int ch;
+        while ((ch = Peek()) >= 0 && !IsWhitespace(ch) && !IsDelimiter(ch))
+        {
+            if (position - start == MaxTokenLength)
+                throw Limit("PDF token exceeds the size limit");
+            Advance();
+        }
+        int length = (int)(position - start);
+        if (length == 0)
+            return string.Empty;
+        if (start >= windowStart && position - windowStart <= windowLength)
+            return Encoding.Latin1.GetString(window, (int)(start - windowStart), length);
+        return Encoding.Latin1.GetString(ReadBytes(start, length));
+    }
+
+    private bool MatchKeywordHere(string keyword)
+    {
+        foreach (char ch in keyword)
+            if (Next() != ch)
+                return false;
+        int next = Peek();
+        return next < 0 || IsWhitespace(next) || IsDelimiter(next);
+    }
+
+    private void SkipTrivia()
+    {
+        int ch;
+        while ((ch = Peek()) >= 0)
+        {
+            if (IsWhitespace(ch))
+                Advance();
+            else if (ch == '%')
+                while ((ch = Next()) >= 0 && ch is not ('\n' or '\r')) { }
+            else
+                return;
+        }
+    }
+
+    private static bool IsWhitespace(int ch) => ch is 0 or 9 or 10 or 12 or 13 or 32;
+    private static bool IsDelimiter(int ch) => ch is '(' or ')' or '<' or '>' or '[' or ']' or '{' or '}' or '/' or '%';
+
+    private int Next()
+    {
+        int value = Peek();
+        if (value >= 0)
+            Advance();
+        return value;
+    }
+
+    // A speculative parse pays for each inspected token even when it rewinds.
+    // Positional copying of attachment payload bytes has its own extraction limit.
+    private void Advance()
+    {
+        if (remainingSyntaxBytes == 0)
+            throw Limit("Operation exceeds the total syntax byte limit");
+        remainingSyntaxBytes--;
+        position++;
+    }
+
+    private int Peek()
+    {
+        if (position > objectEndLimit)
+            throw Limit("PDF object exceeds the syntax byte limit");
+        if (position == Length)
+            return -1;
+        long index = position - windowStart;
+        if (index < 0 || index >= windowLength)
+        {
+            LoadWindow(position);
+            index = 0;
+        }
+        return window[(int)index];
+    }
+
+    private int LoadWindow(long offset)
+    {
+        long index = offset - windowStart;
+        if (index >= 0 && index < windowLength)
+            return windowLength - (int)index;
+        cancellation.ThrowIfCancellationRequested();
+        input.Position = offset;
+        windowStart = offset;
+        windowLength = input.Read(window, 0, (int)Math.Min(window.Length, Length - offset));
+        if (windowLength == 0)
+            throw Malformed("Unexpected end of PDF source", offset);
+        return windowLength;
+    }
+
+    private void CheckRange(long offset, long count)
+    {
+        if (offset < 0 || count < 0 || offset > Length || count > Length - offset)
+            throw Malformed("Byte range outside the PDF source", offset);
+    }
+
+    private PdfException Malformed(string detail, long? offset = null) =>
+        new(PdfErrorCode.MalformedPdf, $"{detail} at byte {offset ?? position}.");
+
+    private PdfException Limit(string detail) =>
+        new(PdfErrorCode.LimitExceeded, $"{detail} at byte {position}.");
+}

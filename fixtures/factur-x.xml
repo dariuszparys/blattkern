@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
+                          xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100">
+  <!-- Synthetic extraction fixture. The word endstream here is payload data. -->
+  <rsm:ExchangedDocument>
+    <ram:ID>BLATTKERN-001</ram:ID>
+  </rsm:ExchangedDocument>
+</rsm:CrossIndustryInvoice>

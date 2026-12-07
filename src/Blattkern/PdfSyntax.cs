@@ -10,7 +10,10 @@ internal sealed record PdfArray(IReadOnlyList<PdfValue> Items) : PdfValue;
 internal sealed record PdfString(byte[] Bytes) : PdfValue;
 internal sealed record PdfName(string Value) : PdfValue;
 internal sealed record PdfInteger(long Value) : PdfValue;
-internal sealed record PdfReal(double Value) : PdfValue;
+internal sealed record PdfReal(double Value) : PdfValue
+{
+    internal string? Lexeme { get; init; }
+}
 internal sealed record PdfBoolean(bool Value) : PdfValue;
 internal sealed record PdfNull : PdfValue;
 internal sealed record PdfIndirect(PdfRef Reference, PdfValue Value, long? StreamOffset)
@@ -20,11 +23,11 @@ internal sealed record PdfIndirect(PdfRef Reference, PdfValue Value, long? Strea
 
 internal sealed class PdfSyntax
 {
-    private const int MaxDepth = 64;
-    private const int MaxValueCount = 65_536;
-    private const int MaxTokenLength = 65_536;
-    private const int MaxStringLength = 1 << 20;
-    private const int MaxObjectSyntaxLength = 4 << 20;
+    internal const int MaxDepth = 64;
+    internal const int MaxValueCount = 65_536;
+    internal const int MaxTokenLength = 65_536;
+    internal const int MaxStringLength = 1 << 20;
+    internal const int MaxObjectSyntaxLength = 4 << 20;
     private readonly Stream? input;
     private readonly CancellationToken cancellation;
     private readonly byte[] window;
@@ -42,6 +45,9 @@ internal sealed class PdfSyntax
         public long DecodedBytes = 256L << 20;
         public readonly HashSet<PdfRef> References = [];
     }
+
+    internal readonly record struct RemainingBudget(long SyntaxBytes, int Values, long EncodedBytes, long DecodedBytes);
+    internal RemainingBudget Remaining => new(budget.SyntaxBytes, budget.Values, budget.EncodedBytes, budget.DecodedBytes);
 
     internal readonly struct ReferenceScope(HashSet<PdfRef> references, PdfRef reference) : IDisposable
     {
@@ -64,6 +70,21 @@ internal sealed class PdfSyntax
         window = new byte[8192];
         budget = new OperationBudget();
         Length = input.Length;
+    }
+
+    // Parse a planned xref section in memory at the absolute offset it will have in the file.
+    internal PdfSyntax(byte[] tail, long offset, RemainingBudget remaining, CancellationToken token)
+    {
+        cancellation = token;
+        window = tail;
+        position = windowStart = offset;
+        windowLength = tail.Length;
+        Length = offset + tail.Length;
+        budget = new OperationBudget
+        {
+            SyntaxBytes = remaining.SyntaxBytes, Values = remaining.Values,
+            EncodedBytes = remaining.EncodedBytes, DecodedBytes = remaining.DecodedBytes
+        };
     }
 
     private PdfSyntax(PdfSyntax parent, byte[] bytes, int start, int count)
@@ -342,7 +363,7 @@ internal sealed class PdfSyntax
         if (word.Contains('.')
             && double.TryParse(word, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
                 CultureInfo.InvariantCulture, out double real) && double.IsFinite(real))
-            return new PdfReal(real);
+            return new PdfReal(real) { Lexeme = word };
         throw Malformed("Invalid PDF value");
     }
 
@@ -569,7 +590,8 @@ internal sealed class PdfSyntax
         if (index >= 0 && index < windowLength)
             return windowLength - (int)index;
         cancellation.ThrowIfCancellationRequested();
-        input!.Position = offset;
+        if (input == null) throw Malformed("Offset outside the available syntax window", offset);
+        input.Position = offset;
         windowStart = offset;
         windowLength = input.Read(window, 0, (int)Math.Min(window.Length, Length - offset));
         if (windowLength == 0)

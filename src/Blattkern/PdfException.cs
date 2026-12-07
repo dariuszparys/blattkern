@@ -5,7 +5,8 @@ public enum PdfErrorCode
     MalformedPdf,
     UnsupportedFeature,
     LimitExceeded,
-    ProtectedDocument
+    ProtectedDocument,
+    DuplicateAttachment
 }
 
 public sealed class PdfException(PdfErrorCode code, string message) : Exception(message)

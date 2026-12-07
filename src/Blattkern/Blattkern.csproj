@@ -6,7 +6,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Version>0.1.0-alpha.1</Version>
-    <Description>Read PDF document attachments from name trees and associated-file arrays, including files stored across incremental revisions.</Description>
+    <Description>Read and append document-level PDF attachments with incremental updates and optional catalog XMP replacement.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>

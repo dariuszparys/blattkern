@@ -6,8 +6,18 @@ internal sealed class PdfIndex
     private const int MaxRevisions = 64;
     internal const long MaxPdfBytes = 512L * 1024 * 1024;
     private readonly Dictionary<int, Entry> entries = [];
-    private int remainingEntries = MaxEntries;
+    // Keep at most one delta per parsed section. A single-revision document uses entries directly.
+    private readonly List<Section> history = [];
+    private readonly int remainingEntries;
+    private readonly PdfSyntax.RemainingBudget appendBudget;
     internal PdfRef Root { get; }
+    internal long Size { get; }
+    internal long LatestOffset { get; }
+    internal int HeaderVersion { get; }
+    internal bool UsesXrefStream { get; }
+    internal bool IsLinearized { get; }
+    internal PdfDictionary Trailer { get; }
+    private readonly int revisionsRead;
 
     private enum EntryKind { Free, Direct, Compressed, Unavailable }
     // For compressed entries First is the container object number, Second is the slot.
@@ -17,8 +27,10 @@ internal sealed class PdfIndex
 
     internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken)
     {
-        ValidateHeader(syntax);
+        HeaderVersion = ValidateHeader(syntax);
         var (latestOffset, footerOffset) = ReadFooter(syntax);
+        LatestOffset = latestOffset;
+        var effectiveTrailer = new Dictionary<string, PdfValue>(StringComparer.Ordinal);
         var visited = new HashSet<long>();
         var unindexedStreams = new List<(PdfRef Object, long Offset)>();
         PdfRef? root = null;
@@ -27,6 +39,8 @@ internal sealed class PdfIndex
         long? next = latestOffset;
         bool linearizedMain = false;
         int revisions = 0;
+        int entryBudget = MaxEntries;
+        long finalFooterWork = 0;
         while (next is long offset)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -36,9 +50,20 @@ internal sealed class PdfIndex
 
             syntax.Position = offset;
             bool table = syntax.ReadBytes(offset, 1)[0] == 'x' && syntax.TryReadKeyword("xref");
-            var section = table ? ReadTable(syntax, cancellationToken) : ReadXrefStream(syntax, offset, cancellationToken);
+            var section = table ? ReadTable(syntax, cancellationToken, ref entryBudget) :
+                ReadXrefStream(syntax, offset, cancellationToken, ref entryBudget);
             long size = ReadSize(section.Trailer);
-            if (offset == latestOffset) newestSize = size;
+            if (offset == latestOffset)
+            {
+                newestSize = size;
+                UsesXrefStream = !table;
+            }
+            foreach (var (key, value) in section.Trailer.Entries)
+            {
+                if (!table && key is ("Type" or "Subtype" or "Length" or "W" or "Index" or "Filter" or "DecodeParms" or
+                    "F" or "FFilter" or "FDecodeParms" or "DL")) continue;
+                effectiveTrailer.TryAdd(key, value);
+            }
             if (size > newerSize) throw Malformed("Trailer size decreases in an incremental update.");
             newerSize = size;
             CheckEncryption(section.Trailer);
@@ -47,17 +72,26 @@ internal sealed class PdfIndex
 
             next = OptionalOffset(section.Trailer, "Prev", footerOffset);
             bool forward = next > offset;
-            if (forward) VerifyFirstPageSection(syntax, offset);
+            if (forward)
+            {
+                VerifyFirstPageSection(syntax, offset);
+                IsLinearized = true;
+            }
             // A linearized first-page trailer may be followed by the page objects and main section.
-            if (table && ((offset == latestOffset && !forward) || (revisions == 1 && linearizedMain)) &&
-                (!syntax.TryReadKeyword("startxref") || syntax.Position != footerOffset + 9))
-                throw Malformed("Unexpected content between trailer and startxref.");
+            if (table && ((offset == latestOffset && !forward) || (revisions == 1 && linearizedMain)))
+            {
+                long before = syntax.Remaining.SyntaxBytes;
+                if (!syntax.TryReadKeyword("startxref") || syntax.Position != footerOffset + 9)
+                    throw Malformed("Unexpected content between trailer and startxref.");
+                // This footer check is skipped when the current section becomes an older revision.
+                finalFooterWork = before - syntax.Remaining.SyntaxBytes;
+            }
 
             var companionOffset = OptionalOffset(section.Trailer, "XRefStm", footerOffset);
             if (companionOffset is long companion)
             {
                 if (!table || !visited.Add(companion)) throw Malformed("Invalid cross-reference companion pointer.");
-                var supplemental = ReadXrefStream(syntax, companion, cancellationToken);
+                var supplemental = ReadXrefStream(syntax, companion, cancellationToken, ref entryBudget);
                 if (ReadSize(supplemental.Trailer) != size)
                     throw Malformed("Hybrid table and companion disagree on trailer size.");
                 if (supplemental.Trailer.Entries.GetValueOrDefault("XRefStm") is not (null or PdfNull))
@@ -72,6 +106,7 @@ internal sealed class PdfIndex
                 // Only the primary trailer links to the preceding revision.
             }
             if (section.Stream != null) CheckStreamIdentity(section.Stream, offset, section.Entries, unindexedStreams);
+            if (next != null || offset != latestOffset) history.Add(section);
 
             foreach (var (number, entry) in section.Entries)
             {
@@ -97,9 +132,57 @@ internal sealed class PdfIndex
                 entry != new Entry(EntryKind.Direct, offset, reference.Generation))
                 throw Malformed("No matching entry for a cross-reference stream.");
         Root = root ?? throw Malformed("Missing catalog reference.");
+        Trailer = new PdfDictionary(effectiveTrailer);
+        Size = newestSize;
+        revisionsRead = revisions;
+        remainingEntries = entryBudget;
+        appendBudget = syntax.Remaining with { SyntaxBytes = syntax.Remaining.SyntaxBytes + finalFooterWork };
     }
 
-    private static void ValidateHeader(PdfSyntax syntax)
+    internal void CheckAppendCapacity(int addedEntries)
+    {
+        if (revisionsRead >= MaxRevisions || addedEntries > remainingEntries)
+            throw new PdfException(PdfErrorCode.LimitExceeded, "The added revision exceeds the reader's index limits.");
+    }
+
+    internal void CheckAppendedSection(byte[] tail, long offset, CancellationToken token)
+    {
+        var syntax = new PdfSyntax(tail, offset, appendBudget, token);
+        int available = remainingEntries;
+        if (UsesXrefStream)
+            ReadXrefStream(syntax, offset, token, ref available);
+        else
+        {
+            syntax.RequireKeyword("xref");
+            ReadTable(syntax, token, ref available);
+            syntax.RequireKeyword("startxref");
+        }
+    }
+
+    internal void VisitRevisions(PdfSyntax syntax, Action<PdfRef, Func<PdfRef, PdfIndirect>> visit)
+    {
+        if (history.Count == 0)
+        {
+            visit(Root, reference => Resolve(reference, syntax));
+            return;
+        }
+        var snapshot = new Dictionary<int, Entry>();
+        PdfRef? root = null;
+        for (int i = history.Count - 1; i >= 0; i--)
+        {
+            syntax.Cancellation.ThrowIfCancellationRequested();
+            var section = history[i];
+            foreach (var (number, entry) in section.Entries) snapshot[number] = entry;
+            if (section.Trailer.Entries.GetValueOrDefault("Root") is { } value && value is not PdfNull)
+                root = value as PdfRef ?? throw Malformed("Invalid historical catalog reference.");
+            // An unchanged container can refer to an indirect length redefined by this revision.
+            syntax.CachedContainer = null;
+            visit(root ?? throw Malformed("Missing historical catalog reference."), reference => Resolve(reference, syntax, snapshot));
+        }
+        syntax.CachedContainer = null;
+    }
+
+    private static int ValidateHeader(PdfSyntax syntax)
     {
         if (syntax.Length > MaxPdfBytes)
             throw new PdfException(PdfErrorCode.LimitExceeded, "PDF exceeds the input size limit.");
@@ -110,9 +193,10 @@ internal sealed class PdfIndex
         if (!(header[5] == '1' && header[7] is >= (byte)'4' and <= (byte)'7') &&
             !(header[5] == '2' && header[7] == '0'))
             throw new PdfException(PdfErrorCode.UnsupportedFeature, "Unsupported PDF version.");
+        return (header[5] - '0') * 10 + header[7] - '0';
     }
 
-    private Section ReadTable(PdfSyntax syntax, CancellationToken cancellationToken)
+    private static Section ReadTable(PdfSyntax syntax, CancellationToken cancellationToken, ref int remainingEntries)
     {
         var local = new Dictionary<int, Entry>();
         int subsections = 0;
@@ -123,7 +207,7 @@ internal sealed class PdfIndex
             long count = syntax.ReadInteger();
             if (first < 0 || count < 0 || first > int.MaxValue || count - 1 > int.MaxValue - first)
                 throw Malformed("Invalid cross-reference subsection range.");
-            ChargeEntries(count);
+            ChargeEntries(count, ref remainingEntries);
             if (++subsections > MaxEntries)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Too many cross-reference subsections.");
             long rowOffset = AfterSubsectionHeader(syntax);
@@ -151,7 +235,8 @@ internal sealed class PdfIndex
         return new Section(trailer, local, subsections);
     }
 
-    private Section ReadXrefStream(PdfSyntax syntax, long offset, CancellationToken cancellationToken)
+    private static Section ReadXrefStream(PdfSyntax syntax, long offset, CancellationToken cancellationToken,
+        ref int remainingEntries)
     {
         var obj = syntax.ReadIndirect(offset);
         if (obj.StreamOffset == null || obj.Value is not PdfDictionary dict ||
@@ -176,7 +261,7 @@ internal sealed class PdfIndex
         var ranges = new List<ObjectRange>();
         if (dict.Entries.GetValueOrDefault("Index") is null or PdfNull)
         {
-            ChargeEntries(size);
+            ChargeEntries(size, ref remainingEntries);
             ranges.Add(new ObjectRange(0, (int)size));
         }
         else
@@ -189,7 +274,7 @@ internal sealed class PdfIndex
                 if (index.Items[i] is not PdfInteger first || index.Items[i + 1] is not PdfInteger count ||
                     first.Value < previousEnd || first.Value > int.MaxValue || count.Value < 0 || count.Value > size - first.Value)
                     throw Malformed("Invalid or overlapping cross-reference Index ranges.");
-                ChargeEntries(count.Value);
+                ChargeEntries(count.Value, ref remainingEntries);
                 ranges.Add(new ObjectRange((int)first.Value, (int)count.Value));
                 previousEnd = first.Value + count.Value;
             }
@@ -233,7 +318,7 @@ internal sealed class PdfIndex
         return value;
     }
 
-    private void ChargeEntries(long count)
+    private static void ChargeEntries(long count, ref int remainingEntries)
     {
         if (count > remainingEntries)
             throw new PdfException(PdfErrorCode.LimitExceeded, "Too many cross-reference entries across revisions.");
@@ -286,7 +371,9 @@ internal sealed class PdfIndex
         syntax.Position = saved;
     }
 
-    internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax)
+    internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax) => Resolve(reference, syntax, entries);
+
+    private static PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries)
     {
         using var guard = syntax.EnterReference(reference);
         if (!entries.TryGetValue(reference.Number, out var entry))
@@ -300,7 +387,7 @@ internal sealed class PdfIndex
         if (!entries.TryGetValue(containerRef.Number, out var container) || container.Kind != EntryKind.Direct || container.Second != 0)
             throw Malformed("Object-stream container must be a direct generation-zero object.");
         var stream = ReadDirect(containerRef, container.First, syntax);
-        return PdfObjectStreams.Read(reference, entry.Second, stream, syntax, target => Resolve(target, syntax));
+        return PdfObjectStreams.Read(reference, entry.Second, stream, syntax, target => Resolve(target, syntax, entries));
     }
 
     private static PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax)

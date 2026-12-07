@@ -1,0 +1,124 @@
+using System.Buffers;
+using System.Text;
+
+namespace Blattkern;
+
+public sealed partial class PdfDocument
+{
+    public bool TryCopyCatalogXmpTo(Stream destination, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!destination.CanWrite || IsSource(destination))
+            throw new ArgumentException("XMP destination must be writable and separate from the source.", nameof(destination));
+        cancellationToken.ThrowIfCancellationRequested();
+        var syntax = new PdfSyntax(input, cancellationToken);
+        var catalog = Dictionary(index.Root, syntax);
+        if (OptionalRef(catalog, "Metadata") is not { } reference) return false;
+        var metadata = index.Resolve(reference, syntax);
+        if (metadata.Value is not PdfDictionary header ||
+            header.Entries.GetValueOrDefault("Type") is not PdfName { Value: "Metadata" } ||
+            header.Entries.GetValueOrDefault("Subtype") is not PdfName { Value: "XML" })
+            throw Malformed("Invalid catalog metadata stream.");
+        PdfStreams.CopyDecoded(metadata, syntax, r => index.Resolve(r, syntax), destination);
+        return true;
+    }
+
+    /// <summary>Writes an incremental update to an empty destination. All caller streams stay open.</summary>
+    public void WriteWithAttachment(PdfAttachmentRequest request, Stream destination, PdfWriteOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(request.Content);
+        if (!request.Content.CanRead || IsSource(request.Content))
+            throw new ArgumentException("Attachment content must be readable and separate from the PDF source.", nameof(request));
+        if (!destination.CanWrite || IsSource(destination) || ShareStorage(request.Content, destination) ||
+            (destination.CanSeek && (destination.Position != 0 || destination.Length != 0)))
+            throw new ArgumentException("The whole-PDF destination must be empty, at offset zero, writable and separate from the inputs.", nameof(destination));
+
+        options ??= PdfWriteOptions.Default;
+        if (options.ReplacementXmp is { } packet)
+        {
+            if (packet.IsEmpty) throw new ArgumentException("Expected a complete replacement XMP packet.", nameof(options));
+            if (destination is MemoryStream target && target.TryGetBuffer(out var storage) &&
+                packet.Span.Overlaps(storage.Array))
+                throw new ArgumentException("Destination shares storage with the replacement XMP.", nameof(destination));
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        ValidateRequest(request, options);
+        var syntax = new PdfSyntax(input, cancellationToken);
+        PdfWriteProtection.Check(index, syntax);
+        var content = new byte[(int)request.ContentLength];
+        var objects = PlanAttachment(request, options, content, syntax);
+        for (int position = 0; position < content.Length;)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int count = request.Content.Read(content, position, Math.Min(64 * 1024, content.Length - position));
+            if (count == 0) throw new EndOfStreamException("The attachment ended before its declared length.");
+            position += count;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        PdfRevisionWriter.Write(index, syntax, objects, destination, options.IsPdfA3);
+    }
+
+    /// <summary>Publishes a new PDF at the destination path. An existing file is never overwritten.</summary>
+    public void WriteWithAttachment(PdfAttachmentRequest request, string destination, PdfWriteOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentException.ThrowIfNullOrEmpty(destination);
+        cancellationToken.ThrowIfCancellationRequested();
+        string path = Path.GetFullPath(destination);
+        if (File.Exists(path)) throw new IOException("The PDF destination already exists.");
+        string temporary = Path.Combine(Path.GetDirectoryName(path)!, $".blattkern-{Guid.NewGuid():N}.tmp");
+        var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (output) WriteWithAttachment(request, output, options, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            PdfFilePublication.Publish(temporary, path);
+        }
+        catch
+        {
+            File.Delete(temporary);
+            throw;
+        }
+    }
+
+    private void ValidateRequest(PdfAttachmentRequest request, PdfWriteOptions options)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(request.ContentLength);
+        if (request.ContentLength > PdfStreams.MaxDecodedBytes || options.ReplacementXmp?.Length > (4 << 20) ||
+            input.Length + request.ContentLength + (options.ReplacementXmp?.Length ?? 0) > PdfIndex.MaxPdfBytes)
+            throw new PdfException(PdfErrorCode.LimitExceeded, "The attachment, metadata or output exceeds the write limit.");
+        ArgumentException.ThrowIfNullOrEmpty(request.FileName);
+        if (request.FileName.Length > 1 << 20)
+            throw new PdfException(PdfErrorCode.LimitExceeded, "Attachment filename exceeds the PDF string limit.");
+        var name = request.FileName.AsSpan();
+        while (!name.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf16(name, out var scalar, out int consumed) != OperationStatus.Done || Rune.IsControl(scalar))
+                throw new ArgumentException("Filename contains a control character or invalid Unicode.", nameof(request));
+            name = name[consumed..];
+        }
+
+        ArgumentException.ThrowIfNullOrEmpty(request.MediaType);
+        int slash = request.MediaType.IndexOf('/');
+        if (slash < 1 || !IsMediaTypePart(request.MediaType.AsSpan(0, slash)) ||
+            !IsMediaTypePart(request.MediaType.AsSpan(slash + 1)))
+            throw new ArgumentException("Expected a parameter-free MIME type, such as text/xml.", nameof(request));
+        if (request.Relationship is { } relationship &&
+            (relationship.Length == 0 || relationship.Any(ch => ch < '!' || ch > '~' || ch == '/')))
+            throw new ArgumentException("Expected an associated-file relationship name without a leading slash.", nameof(request));
+    }
+
+    private static bool IsMediaTypePart(ReadOnlySpan<char> value)
+    {
+        if (value.Length is 0 or > 127 || !char.IsAsciiLetterOrDigit(value[0])) return false;
+        foreach (char ch in value)
+            if (!char.IsAsciiLetterOrDigit(ch) && !"!$&-^_.+".Contains(ch)) return false;
+        return true;
+    }
+}

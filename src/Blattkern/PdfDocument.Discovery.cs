@@ -47,8 +47,10 @@ public sealed partial class PdfDocument
             return result.AsReadOnly();
         }
 
+        public void ValidateTree(PdfValue tree) => VisitNode(tree, 1, collectAttachments: false);
+
         // Return the first key in this subtree. lastKey tracks its final key, even across siblings.
-        private byte[]? VisitNode(PdfValue value, int depth)
+        private byte[]? VisitNode(PdfValue value, int depth, bool collectAttachments = true)
         {
             ChargeVisit();
             if (depth > 64)
@@ -69,7 +71,7 @@ public sealed partial class PdfDocument
                 foreach (var child in children.Items)
                 {
                     if (child is not PdfRef) throw Malformed("Expected an indirect EmbeddedFiles child.");
-                    var firstChildKey = VisitNode(child, depth + 1);
+                    var firstChildKey = VisitNode(child, depth + 1, collectAttachments);
                     firstKey ??= firstChildKey;
                 }
             }
@@ -86,6 +88,7 @@ public sealed partial class PdfDocument
                         throw Malformed("EmbeddedFiles keys must be distinct and in byte order.");
                     firstKey ??= key.Bytes;
                     lastKey = key.Bytes;
+                    if (!collectAttachments) continue;
                     var candidate = Register(fileSpec);
                     candidate.Sources |= PdfAttachmentSources.EmbeddedFiles;
                     candidate.Keys.Add(new PdfAttachmentKey(key.Bytes, TryDecodeText(key.Bytes), keyPosition++));

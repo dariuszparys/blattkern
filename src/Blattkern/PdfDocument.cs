@@ -110,7 +110,9 @@ public sealed partial class PdfDocument : IDisposable
         _ => throw Malformed("Invalid embedded-file stream reference.")
     };
 
-    private bool IsSource(Stream destination)
+    private bool IsSource(Stream destination) => ShareStorage(input, destination);
+
+    private static bool ShareStorage(Stream input, Stream destination)
     {
         if (ReferenceEquals(input, destination)) return true;
         if (destination is MemoryStream targetMemory && targetMemory.TryGetBuffer(out var target))

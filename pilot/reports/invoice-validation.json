@@ -1,0 +1,20 @@
+{
+  "profile": "Factur-X EN 16931",
+  "specificationIdentifier": "urn:cen.eu:en16931:2017",
+  "xmlSha256": "2edac0f68fbbf2bb4262d51c5214420e73908341712d5d924395c7f06430b958",
+  "xsdValid": true,
+  "schemaIssues": [],
+  "status": "Valid",
+  "ruleSets": [
+    {
+      "Name": "Factur-X EN16931",
+      "Version": "1.09.2",
+      "state": "Completed"
+    }
+  ],
+  "findings": [],
+  "notices": [],
+  "visibleText": "Consistent",
+  "comparedFields": 8,
+  "visibleFindings": []
+}

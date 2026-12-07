@@ -1,0 +1,49 @@
+{
+  "profile": "Factur-X 1.09.2 / ZUGFeRD 2.5.2, German EN 16931",
+  "raitungCommit": "57fa70272d86f19f01b3017396a59ae2e59af3d8",
+  "pdfPig": "0.1.17-alpha-202612060029-d6339",
+  "carrierGenerator": "WeasyPrint 70.0",
+  "dotnetSdk": "10.0.403",
+  "veraPDFImage": "verapdf/cli@sha256:d5ee329657cf9bc4b2400392dd54c7d0a0ce9980ff6fa2da5590eebeec007cdb",
+  "veraPDF": "1.30.2",
+  "qpdf": "12.2.0",
+  "pikepdf": "9.11.0",
+  "fixtureSource": "spike/pdf/samples/invoice.html and factur-x.xml at the recorded Raitung commit",
+  "sha256": {
+    "invoice.html": "9b77977ec1c3e799cde7c8f48e748fa6ff5f9119b5a4e2e25365d94f5c35a737",
+    "carrier.pdf": "3dd90cadbcb9e3f14d119eef3537fa733954e512e2158daf1fbdae7b8bc1f0dc",
+    "factur-x.xml": "2edac0f68fbbf2bb4262d51c5214420e73908341712d5d924395c7f06430b958",
+    "invoice.pdf": "02bd9878bbe980d357c7f676a483dcc2dbb20cbc8aa28c185861c376fbe4427e",
+    "verapdf-carrier.xml": "dbe72f9c7e212b11ed8fe251c3d6fb012db17f26403133101491daf62618db9c",
+    "verapdf-invoice.xml": "30b6aab4fc77736f4e98d30869696e8446b39e346ce434005e98057110eb1516",
+    "invoice-validation.json": "b9d90c1a76be392dee25b9928d3f1fda33a7c8425ba5c22b7e6859cbbe717595"
+  },
+  "validationArtefacts": {
+    "Raitung/Schemas/FacturX/EN16931/FACTUR-X_EN16931.xsd": "86954590e493fe18d109e31150c2992cf8defaf9623fc91ec0c2733b91d29bb6",
+    "Raitung/Schemas/FacturX/EN16931/FACTUR-X_EN16931_urn_un_unece_uncefact_data_standard_QualifiedDataType_100.xsd": "4bd1753b1f078ecc50468ec90e505a63a72c6c1f2449a893f37c72a2e933fe04",
+    "Raitung/Schemas/FacturX/EN16931/FACTUR-X_EN16931_urn_un_unece_uncefact_data_standard_ReusableAggregateBusinessInformationEntity_100.xsd": "2ed31df26f78f5812b0fa66d90c20aef404abba5eafa96da985d5318dbb67770",
+    "Raitung/Schemas/FacturX/EN16931/FACTUR-X_EN16931_urn_un_unece_uncefact_data_standard_UnqualifiedDataType_100.xsd": "60ee4d11da40c7ec42a4da1fb77b5d7bbffcdce42afd863fcd9da9334765315c",
+    "Raitung.Validation/Rules/ferd/FACTUR-X_EN16931.sch": "1ad7179c982b562e6fd0d09cae285b92a8348d6cb8035069cffde95bacf0c5fe",
+    "Raitung.Validation/Rules/ferd/FACTUR-X_EN16931_codedb.xml": "dd3856984b69e25d5ba6312ec7c8f68e4458064a5998bebcfe8ae66de1a21cad"
+  },
+  "registration": {
+    "filespec": [
+      26,
+      0
+    ],
+    "embeddedStream": [
+      25,
+      0
+    ],
+    "filename": "factur-x.xml",
+    "relationship": "/Alternative",
+    "mediaType": "text/xml",
+    "modificationTime": "D:20261203120000Z",
+    "xmp": {
+      "DocumentType": "INVOICE",
+      "DocumentFileName": "factur-x.xml",
+      "Version": "1.0",
+      "ConformanceLevel": "EN 16931"
+    }
+  }
+}

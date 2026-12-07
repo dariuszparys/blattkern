@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RaitungSource>$(MSBuildThisFileDirectory)../artifacts/pilot/raitung</RaitungSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../src/Blattkern/Blattkern.csproj" />
+    <ProjectReference Include="$(RaitungSource)/src/Raitung.Pdf/Raitung.Pdf.csproj" />
+    <ProjectReference Include="$(RaitungSource)/src/Raitung.Validation/Raitung.Validation.csproj" />
+    <!-- Upstream's merger is internal. Compile its exact source from the pinned export. -->
+    <Compile Include="$(RaitungSource)/src/Raitung.Pdf/Internal/XmpPacket.cs" Link="Upstream/XmpPacket.cs" />
+  </ItemGroup>
+</Project>

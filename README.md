@@ -1,6 +1,6 @@
 # Blattkern
 
-Blattkern is a .NET 10 library for listing and extracting document-level PDF attachments. It reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. It uses the .NET runtime libraries and supports Native AOT consumers.
+Blattkern is a .NET 10 library for listing, extracting and appending document-level PDF attachments. It reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. It uses the .NET runtime libraries and supports Native AOT consumers.
 
 ## Extract the fixture
 
@@ -10,11 +10,13 @@ From the repository root, build and publish the CLI on the machine where it will
 dotnet build Blattkern.slnx -c Release
 dotnet publish src/Blattkern.Cli -c Release --use-current-runtime -o artifacts/native
 artifacts/native/Blattkern.Cli extract fixtures/classic-invoice.pdf factur-x.xml > artifacts/extracted.xml
+artifacts/native/Blattkern.Cli append fixtures/classic-invoice.pdf second.xml text/xml fixtures/factur-x.xml artifacts/updated.pdf
+artifacts/native/Blattkern.Cli extract artifacts/updated.pdf second.xml > artifacts/second.xml
 python3 tests/smoke.py artifacts/native/Blattkern.Cli
 dotnet run --project tests/ReaderChecks -c Release --no-build -- fixtures
 ```
 
-The CLI matches the attachment’s display name exactly and writes the payload bytes to standard output. Diagnostics go to standard error. Exit code 0 means success, 3 means missing or ambiguous selection, 4 means malformed PDF, and 5 means unsupported, protected or over-limit input. I/O failures use 1, usage errors use 2, and cancellation uses 130.
+The CLI matches the attachment’s display name exactly and writes the payload bytes to standard output. Diagnostics go to standard error. Exit code 0 means success, 3 means missing or ambiguous selection or a duplicate attachment key, 4 means malformed PDF, and 5 means unsupported, protected or over-limit input. I/O failures use 1, usage errors use 2, and cancellation uses 130.
 
 The smoke check compares bytes from the published executable with the golden XML across each layout. The revision fixtures carry different payloads in older revisions, so selecting a stale object fails the check. The library checks exercise discovery order, metadata and extraction by handle when two attachments share a name. [Reader fixtures](fixtures/reader)
 
@@ -38,3 +40,37 @@ The reader accepts path, borrowed memory and seekable stream inputs. Keep the so
 The reader limits inputs to 512 MiB, revision chains to 64 revisions, and xref entries examined across revisions and companions to 250,000. The two xref sections of a linearized base PDF count as one revision. The final footer must fit within the last 4 KiB. Attachment discovery allows 64 tree levels and 250,000 visits across nodes, key/value pairs and AF entries. Each operation can read up to 512 MiB of encoded stream data and decode up to 256 MiB, with a 64 MiB decoded limit per stream.
 
 The first-slice Raitung baseline measures warm, in-memory extraction on the classic fixture with a pinned PdfPig dependency. The report includes raw timings and reproduction commands. [Raitung baseline](benchmarks/README.md)
+
+## Append an attachment
+
+```csharp
+using var pdf = PdfDocument.Open("carrier.pdf");
+using var content = File.OpenRead("notes.txt");
+pdf.WriteWithAttachment(
+    new PdfAttachmentRequest("notes.txt", "text/plain", content, content.Length),
+    "updated.pdf");
+```
+
+The writer copies the input bytes as the exact prefix of a new PDF and appends one revision. Supply a new file path or a separate, empty stream positioned at zero. File publication on macOS and Linux uses the filesystem’s exclusive rename operation. A failed stream write can leave a prefix. Both the content and destination streams stay open. The writer consumes exactly the declared number of bytes from the content’s current position. It accepts up to 64 MiB per attachment, 4 MiB per replacement XMP packet and 512 MiB for the complete output.
+
+| Effective carrier version | Attachment registration |
+| --- | --- |
+| PDF 1.4–1.6 | Name tree with printable ASCII filenames |
+| PDF 1.7 | Name tree with ASCII or UTF-16BE filenames |
+| PDF 2.0 | Name tree, plus catalog `/AF` when the request includes a relationship |
+| Explicit PDF/A-3 workflow on PDF 1.7 | Name tree and catalog `/AF` with a caller-supplied relationship and modification time |
+
+`TryCopyCatalogXmpTo` reads the existing metadata. Supply a complete packet in `PdfWriteOptions.ReplacementXmp` to replace it. A binary addition requires a binary marker in the source header. The writer refuses encrypted, signed and linearized inputs and checks the signature history before adding a revision. The PDF/A-3 workflow expects an externally validated carrier.
+
+## Verify the writer and consumer
+
+```sh
+dotnet run --project tests/WriterChecks -c Release -- fixtures
+python3 tests/writer.py artifacts/native/Blattkern.Cli
+python3 tests/writer_bounds.py artifacts/native/Blattkern.Cli
+bash tests/package-consumer.sh
+```
+
+The layout checks require qpdf and Poppler’s `pdfdetach`. They append twice on each layout, reopen with recovery disabled, compare the attachment bytes, verify both trailer IDs and check preservation of catalog entries, pages and metadata. The package check builds independent JIT and Native AOT consumers against an isolated NuGet feed. To check the same package on multiple machines, pass the report directory and the path to the `.nupkg` as its two arguments. [Package-consumer results](tests/reports)
+
+The opt-in Raitung pilot includes the German EN 16931 invoice, PDF/A-3b carrier, incremental result and validation reports. Its adapter and validators are separate from the library package. [Pilot and reproduction instructions](pilot/README.md)

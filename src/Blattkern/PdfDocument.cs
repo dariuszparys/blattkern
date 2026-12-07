@@ -2,8 +2,6 @@ using System.Text;
 
 namespace Blattkern;
 
-public sealed record PdfAttachment(PdfAttachmentHandle Handle, string DisplayName);
-
 public sealed class PdfAttachmentHandle
 {
     internal PdfAttachmentHandle(object owner, PdfRef reference) => (Owner, Reference) = (owner, reference);
@@ -11,12 +9,11 @@ public sealed class PdfAttachmentHandle
     internal PdfRef Reference { get; }
 }
 
-public sealed class PdfDocument : IDisposable
+public sealed partial class PdfDocument : IDisposable
 {
-    private const int MaxAttachmentBytes = 64 * 1024 * 1024;
     private readonly Stream input;
     private readonly bool leaveOpen;
-    private readonly ClassicIndex index;
+    private readonly PdfIndex index;
     private readonly object handleOwner = new();
     private IReadOnlyList<PdfAttachment>? attachments;
     private bool disposed;
@@ -26,7 +23,7 @@ public sealed class PdfDocument : IDisposable
         this.input = input;
         this.leaveOpen = leaveOpen;
         cancellationToken.ThrowIfCancellationRequested();
-        index = new ClassicIndex(new PdfSyntax(input, cancellationToken), cancellationToken);
+        index = new PdfIndex(new PdfSyntax(input, cancellationToken), cancellationToken);
     }
 
     public static PdfDocument Open(string path, CancellationToken cancellationToken = default)
@@ -55,41 +52,7 @@ public sealed class PdfDocument : IDisposable
         if (attachments != null) return attachments;
 
         var syntax = new PdfSyntax(input, cancellationToken);
-        var catalog = Dictionary(index.Root, syntax);
-        if (catalog.Entries.GetValueOrDefault("Type") is not PdfName { Value: "Catalog" })
-            throw Malformed("Invalid catalog type.");
-        if (catalog.Entries.GetValueOrDefault("AF") is not (null or PdfNull or PdfArray { Items.Count: 0 }))
-            throw Unsupported("Catalog associated files are unsupported in the classic-reader slice.");
-        if (catalog.Entries.GetValueOrDefault("Names") is not { } names || names is PdfNull)
-            return attachments = Array.Empty<PdfAttachment>();
-        var namesDict = Dictionary(names, syntax);
-        if (namesDict.Entries.GetValueOrDefault("EmbeddedFiles") is not { } tree || tree is PdfNull)
-            return attachments = Array.Empty<PdfAttachment>();
-        var leaf = Dictionary(tree, syntax);
-        if (leaf.Entries.GetValueOrDefault("Kids") is not (null or PdfNull))
-            throw Unsupported("Nested EmbeddedFiles name trees are unsupported in the classic-reader slice.");
-        if (leaf.Entries.GetValueOrDefault("Names") is not { } pairs ||
-            Value(pairs, syntax) is not PdfArray array || array.Items.Count % 2 != 0)
-            throw Malformed("Invalid EmbeddedFiles name-tree leaf.");
-
-        List<PdfAttachment> found = [];
-        HashSet<PdfRef> visited = [];
-        byte[]? previous = null;
-        for (int i = 0; i < array.Items.Count; i += 2)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (array.Items[i] is not PdfString key || array.Items[i + 1] is not PdfRef fileSpec)
-                throw Malformed("Invalid EmbeddedFiles name-tree entry.");
-            if (previous != null && previous.AsSpan().SequenceCompareTo(key.Bytes) >= 0)
-                throw Malformed("EmbeddedFiles name-tree keys must be distinct and ordered.");
-            previous = key.Bytes;
-            if (!visited.Add(fileSpec)) continue;
-            var file = Dictionary(fileSpec, syntax);
-            if (file.Entries.GetValueOrDefault("EF") is null or PdfNull) continue;
-            var name = OptionalString(file, "UF", syntax) ?? OptionalString(file, "F", syntax) ?? key;
-            found.Add(new PdfAttachment(new PdfAttachmentHandle(handleOwner, fileSpec), DecodeName(name.Bytes)));
-        }
-        return attachments = found.AsReadOnly();
+        return attachments = new AttachmentDiscovery(this, syntax, cancellationToken).Read();
     }
 
     public void CopyAttachmentTo(PdfAttachmentHandle handle, Stream destination, CancellationToken cancellationToken = default)
@@ -111,20 +74,9 @@ public sealed class PdfDocument : IDisposable
         PdfRef? unicode = OptionalRef(streams, "UF");
         if (unicode != null && standard != null && unicode != standard)
             throw Unsupported("Filespec selects different embedded streams for F and UF.");
-        var target = index.Resolve(unicode ?? standard ?? throw Malformed("Missing embedded-file stream reference."), syntax);
-        if (target.StreamOffset is not long offset || target.Value is not PdfDictionary dict)
-            throw Malformed("Embedded-file reference does not identify a stream.");
-        if (dict.Entries.GetValueOrDefault("F") is not (null or PdfNull))
-            throw Unsupported("External stream data is unsupported.");
-        if (dict.Entries.GetValueOrDefault("Filter") is not (null or PdfNull))
-            throw Unsupported("Filtered embedded streams are unsupported in the classic-reader slice.");
-        if (dict.Entries.GetValueOrDefault("Length") is not { } lengthValue ||
-            Value(lengthValue, syntax) is not PdfInteger length || length.Value < 0)
-            throw Malformed("Invalid embedded-file stream length.");
-        if (length.Value > MaxAttachmentBytes)
-            throw new PdfException(PdfErrorCode.LimitExceeded, "Embedded file exceeds the extraction size limit.");
-        syntax.VerifyStreamEnd(offset, length.Value);
-        syntax.CopyBytesTo(offset, length.Value, destination, cancellationToken);
+        var reference = unicode ?? standard ?? throw Malformed("Missing embedded-file stream reference.");
+        var target = index.Resolve(reference, syntax);
+        PdfStreams.CopyDecoded(target, syntax, r => index.Resolve(r, syntax), destination);
     }
 
     public void Dispose()
@@ -173,17 +125,24 @@ public sealed class PdfDocument : IDisposable
         return false;
     }
 
-    private static string DecodeName(ReadOnlySpan<byte> bytes)
+    private static readonly UnicodeEncoding UnicodeNameEncoding = new(true, false, true);
+
+    private static string? TryDecodeText(ReadOnlySpan<byte> bytes)
     {
         if (bytes.StartsWith((ReadOnlySpan<byte>)[0xfe, 0xff]))
         {
-            try { return new UnicodeEncoding(true, false, true).GetString(bytes[2..]); }
-            catch (DecoderFallbackException) { throw Malformed("Invalid UTF-16BE filename."); }
+            try { return UnicodeNameEncoding.GetString(bytes[2..]); }
+            catch (DecoderFallbackException) { return null; }
         }
         foreach (byte value in bytes)
-            if (value is < 32 or > 126) throw Unsupported("This reader supports printable ASCII and UTF-16BE filenames.");
+            if (value is < 32 or > 126) return null;
         return Encoding.ASCII.GetString(bytes);
     }
+
+    private static string DecodeName(ReadOnlySpan<byte> bytes) =>
+        TryDecodeText(bytes) ?? throw (bytes.StartsWith((ReadOnlySpan<byte>)[0xfe, 0xff])
+            ? Malformed("Invalid UTF-16BE filename.")
+            : Unsupported("This reader supports printable ASCII and UTF-16BE filenames."));
 
     private static PdfException Malformed(string message) => new(PdfErrorCode.MalformedPdf, message);
     private static PdfException Unsupported(string message) => new(PdfErrorCode.UnsupportedFeature, message);

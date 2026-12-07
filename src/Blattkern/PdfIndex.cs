@@ -1,0 +1,375 @@
+namespace Blattkern;
+
+internal sealed class PdfIndex
+{
+    private const int MaxEntries = 250_000;
+    private const int MaxRevisions = 64;
+    internal const long MaxPdfBytes = 512L * 1024 * 1024;
+    private readonly Dictionary<int, Entry> entries = [];
+    private int remainingEntries = MaxEntries;
+    internal PdfRef Root { get; }
+
+    private enum EntryKind { Free, Direct, Compressed, Unavailable }
+    // For compressed entries First is the container object number, Second is the slot.
+    private readonly record struct Entry(EntryKind Kind, long First, int Second);
+    private sealed record Section(PdfDictionary Trailer, Dictionary<int, Entry> Entries, int Subsections, PdfRef? Stream = null);
+    private readonly record struct ObjectRange(int First, int Count);
+
+    internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken)
+    {
+        ValidateHeader(syntax);
+        var (latestOffset, footerOffset) = ReadFooter(syntax);
+        var visited = new HashSet<long>();
+        var unindexedStreams = new List<(PdfRef Object, long Offset)>();
+        PdfRef? root = null;
+        long newestSize = 0;
+        long newerSize = long.MaxValue;
+        long? next = latestOffset;
+        bool linearizedMain = false;
+        int revisions = 0;
+        while (next is long offset)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!visited.Add(offset)) throw Malformed("Cycle in cross-reference sections.");
+            if (!linearizedMain && ++revisions > MaxRevisions)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "Too many PDF revisions.");
+
+            syntax.Position = offset;
+            bool table = syntax.ReadBytes(offset, 1)[0] == 'x' && syntax.TryReadKeyword("xref");
+            var section = table ? ReadTable(syntax, cancellationToken) : ReadXrefStream(syntax, offset, cancellationToken);
+            long size = ReadSize(section.Trailer);
+            if (offset == latestOffset) newestSize = size;
+            if (size > newerSize) throw Malformed("Trailer size decreases in an incremental update.");
+            newerSize = size;
+            CheckEncryption(section.Trailer);
+            if (root == null && section.Trailer.Entries.GetValueOrDefault("Root") is { } candidate && candidate is not PdfNull)
+                root = candidate as PdfRef ?? throw Malformed("Invalid catalog reference.");
+
+            next = OptionalOffset(section.Trailer, "Prev", footerOffset);
+            bool forward = next > offset;
+            if (forward) VerifyFirstPageSection(syntax, offset);
+            // A linearized first-page trailer may be followed by the page objects and main section.
+            if (table && ((offset == latestOffset && !forward) || (revisions == 1 && linearizedMain)) &&
+                (!syntax.TryReadKeyword("startxref") || syntax.Position != footerOffset + 9))
+                throw Malformed("Unexpected content between trailer and startxref.");
+
+            var companionOffset = OptionalOffset(section.Trailer, "XRefStm", footerOffset);
+            if (companionOffset is long companion)
+            {
+                if (!table || !visited.Add(companion)) throw Malformed("Invalid cross-reference companion pointer.");
+                var supplemental = ReadXrefStream(syntax, companion, cancellationToken);
+                if (ReadSize(supplemental.Trailer) != size)
+                    throw Malformed("Hybrid table and companion disagree on trailer size.");
+                if (supplemental.Trailer.Entries.GetValueOrDefault("XRefStm") is not (null or PdfNull))
+                    throw Malformed("A cross-reference companion cannot point to another companion.");
+                foreach (var (number, entry) in supplemental.Entries)
+                {
+                    if (section.Entries.TryGetValue(number, out var fromTable) && fromTable != entry)
+                        throw new PdfException(PdfErrorCode.UnsupportedFeature, "Conflicting hybrid cross-reference entries.");
+                    section.Entries.TryAdd(number, entry);
+                }
+                CheckStreamIdentity(supplemental.Stream!, companion, section.Entries, unindexedStreams);
+                // Only the primary trailer links to the preceding revision.
+            }
+            if (section.Stream != null) CheckStreamIdentity(section.Stream, offset, section.Entries, unindexedStreams);
+
+            foreach (var (number, entry) in section.Entries)
+            {
+                if (number >= size) throw Malformed("Object number exceeds its trailer size.");
+                if (number == 0 && entry.Kind != EntryKind.Free) throw Malformed("Object zero must be free.");
+                if (entry.Kind == EntryKind.Free && entry.First >= size) throw Malformed("Invalid free-list object number.");
+                if (table && offset == latestOffset && !forward && entry.Kind == EntryKind.Direct && entry.First >= offset)
+                    throw Malformed("Object offset is beyond its cross-reference table.");
+                entries.TryAdd(number, entry); // The first (newest) definition wins, including a free entry.
+            }
+            if (table && !linearizedMain && next == null && companionOffset == null)
+            {
+                if (section.Subsections != 1 || size != section.Entries.Count ||
+                    !section.Entries.TryGetValue(0, out var zero) || zero.Kind != EntryKind.Free || zero.Second != 65535)
+                    throw Malformed("Invalid original cross-reference table or trailer size.");
+            }
+            linearizedMain = forward;
+        }
+        if (entries.Count == 0 || (long)entries.Keys.Max() + 1 != newestSize)
+            throw Malformed("Final trailer size does not match the cross-reference index.");
+        foreach (var (reference, offset) in unindexedStreams)
+            if (!entries.TryGetValue(reference.Number, out var entry) ||
+                entry != new Entry(EntryKind.Direct, offset, reference.Generation))
+                throw Malformed("No matching entry for a cross-reference stream.");
+        Root = root ?? throw Malformed("Missing catalog reference.");
+    }
+
+    private static void ValidateHeader(PdfSyntax syntax)
+    {
+        if (syntax.Length > MaxPdfBytes)
+            throw new PdfException(PdfErrorCode.LimitExceeded, "PDF exceeds the input size limit.");
+        if (syntax.Length < 9) throw Malformed("Missing PDF header.");
+        ReadOnlySpan<byte> header = syntax.ReadBytes(0, 9);
+        if (!header.StartsWith("%PDF-"u8) || header[6] != '.' || header[8] is not (10 or 13))
+            throw Malformed("Invalid PDF header.");
+        if (!(header[5] == '1' && header[7] is >= (byte)'4' and <= (byte)'7') &&
+            !(header[5] == '2' && header[7] == '0'))
+            throw new PdfException(PdfErrorCode.UnsupportedFeature, "Unsupported PDF version.");
+    }
+
+    private Section ReadTable(PdfSyntax syntax, CancellationToken cancellationToken)
+    {
+        var local = new Dictionary<int, Entry>();
+        int subsections = 0;
+        while (!syntax.TryReadKeyword("trailer"))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            long first = syntax.ReadInteger();
+            long count = syntax.ReadInteger();
+            if (first < 0 || count < 0 || first > int.MaxValue || count - 1 > int.MaxValue - first)
+                throw Malformed("Invalid cross-reference subsection range.");
+            ChargeEntries(count);
+            if (++subsections > MaxEntries)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "Too many cross-reference subsections.");
+            long rowOffset = AfterSubsectionHeader(syntax);
+            int rowBytes = checked((int)count * 20);
+            var rows = syntax.ReadBytes(rowOffset, rowBytes);
+            for (int i = 0; i < (int)count; i++)
+            {
+                if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+                var row = rows.AsSpan(i * 20, 20);
+                if (row[10] != ' ' || row[16] != ' ' || row[17] is not ((byte)'n' or (byte)'f') ||
+                    !((row[18] == 13 && row[19] == 10) || (row[18] == ' ' && row[19] is 10 or 13)))
+                    throw Malformed("Invalid cross-reference record.");
+                long field = ReadDigits(row[..10]);
+                int generation = (int)ReadDigits(row[11..16]);
+                bool inUse = row[17] == 'n';
+                if (generation > ushort.MaxValue || (inUse && (field < 9 || field >= syntax.Length)))
+                    throw Malformed("Invalid cross-reference offset or generation.");
+                var entry = new Entry(inUse ? EntryKind.Direct : EntryKind.Free, field, generation);
+                if (!local.TryAdd((int)first + i, entry)) throw Malformed("Duplicate cross-reference entry.");
+            }
+            syntax.Position = rowOffset + rowBytes;
+        }
+        if (subsections == 0) throw Malformed("Cross-reference table has no subsection header.");
+        if (syntax.ReadValue() is not PdfDictionary trailer) throw Malformed("Invalid trailer dictionary.");
+        return new Section(trailer, local, subsections);
+    }
+
+    private Section ReadXrefStream(PdfSyntax syntax, long offset, CancellationToken cancellationToken)
+    {
+        var obj = syntax.ReadIndirect(offset);
+        if (obj.StreamOffset == null || obj.Value is not PdfDictionary dict ||
+            dict.Entries.GetValueOrDefault("Type") is not PdfName { Value: "XRef" })
+            throw Malformed("Cross-reference offset does not identify an xref table or stream.");
+        CheckEncryption(dict);
+        long size = ReadSize(dict);
+        if (dict.Entries.GetValueOrDefault("W") is not PdfArray { Items.Count: 3 } fields)
+            throw Malformed("Cross-reference stream needs three field widths.");
+        Span<int> widths = stackalloc int[3];
+        for (int i = 0; i < widths.Length; i++)
+        {
+            if (fields.Items[i] is not PdfInteger { Value: >= 0 } width)
+                throw Malformed("Invalid cross-reference field width.");
+            if (width.Value > sizeof(ulong))
+                throw new PdfException(PdfErrorCode.UnsupportedFeature, "Cross-reference fields wider than 64 bits are unsupported.");
+            widths[i] = (int)width.Value;
+        }
+        int widthSum = widths[0] + widths[1] + widths[2];
+        if (widthSum == 0) throw Malformed("Cross-reference stream has an empty record format.");
+
+        var ranges = new List<ObjectRange>();
+        if (dict.Entries.GetValueOrDefault("Index") is null or PdfNull)
+        {
+            ChargeEntries(size);
+            ranges.Add(new ObjectRange(0, (int)size));
+        }
+        else
+        {
+            if (dict.Entries["Index"] is not PdfArray index || index.Items.Count == 0 || index.Items.Count % 2 != 0)
+                throw Malformed("Invalid cross-reference Index array.");
+            long previousEnd = 0;
+            for (int i = 0; i < index.Items.Count; i += 2)
+            {
+                if (index.Items[i] is not PdfInteger first || index.Items[i + 1] is not PdfInteger count ||
+                    first.Value < previousEnd || first.Value > int.MaxValue || count.Value < 0 || count.Value > size - first.Value)
+                    throw Malformed("Invalid or overlapping cross-reference Index ranges.");
+                ChargeEntries(count.Value);
+                ranges.Add(new ObjectRange((int)first.Value, (int)count.Value));
+                previousEnd = first.Value + count.Value;
+            }
+        }
+
+        int recordCount = ranges.Sum(range => range.Count);
+        byte[] bytes = PdfStreams.ReadXref(obj, syntax, widthSum, recordCount);
+        if (bytes.Length != widthSum * recordCount)
+            throw Malformed("Cross-reference stream length does not match its records.");
+        var local = new Dictionary<int, Entry>(recordCount);
+        int cursor = 0;
+        foreach (var range in ranges)
+        {
+            for (int i = 0; i < range.Count; i++)
+            {
+                if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+                ulong type = widths[0] == 0 ? 1 : ReadField(bytes.AsSpan(cursor, widths[0]));
+                ulong first = ReadField(bytes.AsSpan(cursor + widths[0], widths[1]));
+                ulong second = ReadField(bytes.AsSpan(cursor + widths[0] + widths[1], widths[2]));
+                var entry = type switch
+                {
+                    0 when first < (ulong)size && second <= ushort.MaxValue => new Entry(EntryKind.Free, (long)first, (int)second),
+                    1 when first >= 9 && first < (ulong)syntax.Length && second <= ushort.MaxValue =>
+                        new Entry(EntryKind.Direct, (long)first, (int)second),
+                    2 when first > 0 && first < (ulong)size && second <= int.MaxValue =>
+                        new Entry(EntryKind.Compressed, (long)first, (int)second),
+                    0 or 1 or 2 => throw Malformed("Invalid cross-reference stream record."),
+                    _ => new Entry(EntryKind.Unavailable, 0, 0)
+                };
+                local.Add(range.First + i, entry);
+                cursor += widthSum;
+            }
+        }
+        return new Section(dict, local, ranges.Count, obj.Reference);
+    }
+
+    private static ulong ReadField(ReadOnlySpan<byte> bytes)
+    {
+        ulong value = 0;
+        foreach (byte digit in bytes) value = (value << 8) | digit;
+        return value;
+    }
+
+    private void ChargeEntries(long count)
+    {
+        if (count > remainingEntries)
+            throw new PdfException(PdfErrorCode.LimitExceeded, "Too many cross-reference entries across revisions.");
+        remainingEntries -= (int)count;
+    }
+
+    private static void CheckStreamIdentity(PdfRef stream, long offset, Dictionary<int, Entry> revision,
+        List<(PdfRef Object, long Offset)> unindexedStreams)
+    {
+        if (!revision.TryGetValue(stream.Number, out var entry))
+            unindexedStreams.Add((stream, offset));
+        else if (entry != new Entry(EntryKind.Direct, offset, stream.Generation))
+            throw Malformed("Cross-reference stream identity mismatch.");
+    }
+
+    private static void CheckEncryption(PdfDictionary trailer)
+    {
+        if (trailer.Entries.GetValueOrDefault("Encrypt") is not (null or PdfNull))
+            throw new PdfException(PdfErrorCode.ProtectedDocument, "Encrypted PDFs are unsupported.");
+    }
+
+    private static long ReadSize(PdfDictionary trailer)
+    {
+        if (trailer.Entries.GetValueOrDefault("Size") is not PdfInteger { Value: > 0 } size ||
+            size.Value > (long)int.MaxValue + 1) throw Malformed("Invalid cross-reference trailer size.");
+        return size.Value;
+    }
+
+    private static long? OptionalOffset(PdfDictionary dict, string key, long upperBound) =>
+        dict.Entries.GetValueOrDefault(key) switch
+        {
+            null or PdfNull => null,
+            PdfInteger { Value: >= 9 } offset when offset.Value < upperBound => offset.Value,
+            _ => throw Malformed($"Invalid cross-reference {key} offset.")
+        };
+
+    private static void VerifyFirstPageSection(PdfSyntax syntax, long offset)
+    {
+        // Annex F places the first-page section directly after the linearization dictionary.
+        long saved = syntax.Position;
+        syntax.Position = 0;
+        string number = syntax.ReadToken();
+        var first = syntax.ReadIndirect(syntax.Position - number.Length);
+        if (first.Value is not PdfDictionary dict || first.StreamOffset != null ||
+            dict.Entries.GetValueOrDefault("Linearized") is not (PdfInteger { Value: 1 } or PdfReal { Value: 1 }))
+            throw Malformed("Forward Prev outside a linearized first-page section.");
+        string marker = syntax.ReadToken();
+        if (syntax.Position - marker.Length != offset)
+            throw Malformed("Forward Prev outside the first-page section.");
+        syntax.Position = saved;
+    }
+
+    internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax)
+    {
+        using var guard = syntax.EnterReference(reference);
+        if (!entries.TryGetValue(reference.Number, out var entry))
+            throw Malformed($"Unavailable object {reference.Number} {reference.Generation}.");
+        if (entry.Kind == EntryKind.Direct && entry.Second == reference.Generation)
+            return ReadDirect(reference, entry.First, syntax);
+        if (entry.Kind != EntryKind.Compressed || reference.Generation != 0)
+            throw Malformed($"Unavailable object {reference.Number} {reference.Generation}.");
+
+        var containerRef = new PdfRef((int)entry.First, 0);
+        if (!entries.TryGetValue(containerRef.Number, out var container) || container.Kind != EntryKind.Direct || container.Second != 0)
+            throw Malformed("Object-stream container must be a direct generation-zero object.");
+        var stream = ReadDirect(containerRef, container.First, syntax);
+        return PdfObjectStreams.Read(reference, entry.Second, stream, syntax, target => Resolve(target, syntax));
+    }
+
+    private static PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax)
+    {
+        var obj = syntax.ReadIndirect(offset);
+        if (obj.Reference != reference)
+            throw Malformed($"Cross-reference identity mismatch for object {reference.Number} {reference.Generation}.");
+        return obj;
+    }
+
+    private static long AfterSubsectionHeader(PdfSyntax syntax)
+    {
+        // The first fixed-width row starts immediately after the subsection header's EOL.
+        long start = syntax.Position;
+        var prefix = syntax.ReadBytes(start, (int)Math.Min(256, syntax.Length - start));
+        int i = 0;
+        while (i < prefix.Length && prefix[i] is 9 or 32) i++;
+        if (i == prefix.Length || prefix[i] is not (10 or 13))
+            throw Malformed("Invalid cross-reference subsection header.");
+        if (prefix[i++] == 13 && i < prefix.Length && prefix[i] == 10) i++;
+        return start + i;
+    }
+
+    private static (long XrefOffset, long FooterOffset) ReadFooter(PdfSyntax syntax)
+    {
+        // The supported slice requires a complete footer within the final 4 KiB.
+        int count = (int)Math.Min(4096, syntax.Length);
+        long start = syntax.Length - count;
+        ReadOnlySpan<byte> tail = syntax.ReadBytes(start, count);
+        int end = tail.Length;
+        while (end > 0 && IsWhite(tail[end - 1])) end--;
+        if (!tail[..end].EndsWith("%%EOF"u8)) throw Malformed("Missing final PDF EOF marker.");
+        end -= 5;
+        end = BeforeWhitespace(tail, end);
+        int digitsEnd = end;
+        while (end > 0 && tail[end - 1] is >= (byte)'0' and <= (byte)'9') end--;
+        long offset = ReadDigits(tail[end..digitsEnd]);
+        end = BeforeWhitespace(tail, end);
+        if (!tail[..end].EndsWith("startxref"u8)) throw Malformed("Missing final startxref.");
+        int marker = end - 9;
+        if (start + marker == 0 ||
+            !IsWhite(marker == 0 ? syntax.ReadBytes(start - 1, 1)[0] : tail[marker - 1]) ||
+            offset < 9 || offset >= start + marker)
+            throw Malformed("Invalid startxref offset.");
+        return (offset, start + marker);
+    }
+
+    private static int BeforeWhitespace(ReadOnlySpan<byte> bytes, int end)
+    {
+        int original = end;
+        while (end > 0 && IsWhite(bytes[end - 1])) end--;
+        return end < original ? end : throw Malformed("Invalid PDF footer separator.");
+    }
+
+    private static bool IsWhite(byte value) => value is 0 or 9 or 10 or 12 or 13 or 32;
+
+    private static long ReadDigits(ReadOnlySpan<byte> digits)
+    {
+        if (digits.IsEmpty) throw Malformed("Missing decimal integer.");
+        long result = 0;
+        foreach (byte value in digits)
+        {
+            int digit = value - '0';
+            if ((uint)digit > 9 || result > (long.MaxValue - digit) / 10)
+                throw Malformed("Invalid decimal integer.");
+            result = result * 10 + digit;
+        }
+        return result;
+    }
+
+    internal static PdfException Malformed(string message) => new(PdfErrorCode.MalformedPdf, message);
+}

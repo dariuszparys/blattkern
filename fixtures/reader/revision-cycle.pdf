@@ -1,0 +1,53 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 1 /Kids [3 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>
+endobj
+4 0 obj
+<< /Names [(factur-x.xml) 5 0 R] >>
+endobj
+5 0 obj
+<< /Type /Filespec /F (factur-x.xml) /EF << /F 6 0 R >> >>
+endobj
+6 0 obj
+<< /Type /EmbeddedFile /Subtype /text#2Fxml /Length 458 >>
+stream
+<?xml version="1.0" encoding="UTF-8"?>
+<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
+                          xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100">
+  <!-- Synthetic extraction fixture. The word endstream here is payload data. -->
+  <rsm:ExchangedDocument>
+    <ram:ID>BLATTKERN-001</ram:ID>
+  </rsm:ExchangedDocument>
+</rsm:CrossIndustryInvoice>
+
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000015 00000 n 
+0000000098 00000 n 
+0000000155 00000 n 
+0000000243 00000 n 
+0000000294 00000 n 
+0000000368 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+918
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1121 >>
+startxref
+1121
+%%EOF

@@ -1,0 +1,55 @@
+using Blattkern;
+
+if (args.Length != 1)
+    throw new ArgumentException("Supply the path to the fixtures directory.");
+string source = Path.Combine(args[0], "reader", "tree-associated.pdf");
+byte[] expected = File.ReadAllBytes(Path.Combine(args[0], "factur-x.xml"));
+using var pdf = PdfDocument.Open(File.ReadAllBytes(source));
+var attachments = pdf.ListAttachments();
+Check(attachments.Count == 4, "Expected four distinct embedded Filespecs.");
+var invoice = attachments[0];
+Check(invoice.DisplayName == "factur-x.xml" && invoice.FileName == "invoice-fallback.xml" &&
+      invoice.UnicodeFileName == invoice.DisplayName, "Filespec filename precedence");
+Check(invoice.Relationship == "Alternative" && invoice.MediaType == "text/xml" &&
+      invoice.DeclaredSize == expected.LongLength, "Invoice metadata and declared size");
+Check(invoice.Sources == (PdfAttachmentSources.EmbeddedFiles | PdfAttachmentSources.CatalogAf), "Merged discovery flags");
+Check(invoice.NameTreeKeys is [{ Text: "a-key", Position: 0 }, { Text: "f-key", Position: 1 }] &&
+      invoice.NameTreeKeys[0].Bytes.Span.SequenceEqual("a-key"u8), "Tree aliases and traversal positions");
+Check(Read(pdf, invoice).AsSpan().SequenceEqual(expected), "Invoice payload");
+Check(attachments[1].DisplayName == "duplicate.xml" && attachments[2].DisplayName == "duplicate.xml", "Duplicate names");
+Check(attachments[1].NameTreeKeys is [{ Text: "z-key", Position: 2 }] &&
+      attachments[1].Sources == PdfAttachmentSources.EmbeddedFiles &&
+      Read(pdf, attachments[1]).AsSpan().SequenceEqual("tree duplicate\n"u8), "Name-tree duplicate");
+Check(attachments[2].NameTreeKeys.Count == 0 && attachments[2].Sources == PdfAttachmentSources.CatalogAf &&
+      Read(pdf, attachments[2]).AsSpan().SequenceEqual("associated duplicate\n"u8), "Associated duplicate");
+var associated = attachments[3];
+Check(associated.DisplayName == "annexe-é(1).xml" && associated.UnicodeFileName == associated.DisplayName &&
+      associated.FileName == "annexe-e(1).xml" && associated.Sources == PdfAttachmentSources.CatalogAf,
+    "AF-only filename, Unicode precedence and escaped ASCII fallback");
+
+using var input = File.OpenRead(Path.Combine(args[0], "reader", "object-stream.pdf"));
+using (var compressed = PdfDocument.Open(input, leaveOpen: true))
+{
+    var file = compressed.ListAttachments().Single();
+    Check(Read(compressed, file).AsSpan().SequenceEqual(expected), "Compressed Filespec on seekable input");
+    try { compressed.CopyAttachmentTo(invoice.Handle, Stream.Null); throw new Exception("Accepted a foreign handle."); }
+    catch (ArgumentException) { }
+    try { compressed.ListAttachments(new CancellationToken(true)); throw new Exception("Ignored cancellation."); }
+    catch (OperationCanceledException) { }
+}
+Check(input.CanRead, "Stream ownership");
+using var unsupported = PdfDocument.Open(Path.Combine(args[0], "reader", "unsupported-payload.pdf"));
+Check(unsupported.ListAttachments().Count == 1, "Listing must not decode attachment payloads.");
+Console.WriteLine("Verified discovery order, aliases, metadata, handles and payloads through the library API.");
+
+static void Check(bool condition, string message)
+{
+    if (!condition) throw new InvalidDataException(message);
+}
+
+static byte[] Read(PdfDocument document, PdfAttachment file)
+{
+    using var output = new MemoryStream();
+    document.CopyAttachmentTo(file.Handle, output);
+    return output.ToArray();
+}

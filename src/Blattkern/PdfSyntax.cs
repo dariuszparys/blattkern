@@ -13,7 +13,10 @@ internal sealed record PdfInteger(long Value) : PdfValue;
 internal sealed record PdfReal(double Value) : PdfValue;
 internal sealed record PdfBoolean(bool Value) : PdfValue;
 internal sealed record PdfNull : PdfValue;
-internal sealed record PdfIndirect(PdfRef Reference, PdfValue Value, long? StreamOffset);
+internal sealed record PdfIndirect(PdfRef Reference, PdfValue Value, long? StreamOffset)
+{
+    internal bool IsCompressed { get; init; }
+}
 
 internal sealed class PdfSyntax
 {
@@ -22,21 +25,84 @@ internal sealed class PdfSyntax
     private const int MaxTokenLength = 65_536;
     private const int MaxStringLength = 1 << 20;
     private const int MaxObjectSyntaxLength = 4 << 20;
-    private readonly Stream input;
+    private readonly Stream? input;
     private readonly CancellationToken cancellation;
-    private readonly byte[] window = new byte[8192];
+    private readonly byte[] window;
+    private readonly OperationBudget budget;
     private long windowStart;
     private int windowLength;
     private long position;
-    private long remainingSyntaxBytes = 64L << 20;
-    private int remainingValues = 250_000;
     private long objectEndLimit = long.MaxValue;
+
+    private sealed class OperationBudget
+    {
+        public long SyntaxBytes = 64L << 20;
+        public int Values = 250_000;
+        public long EncodedBytes = 512L << 20;
+        public long DecodedBytes = 256L << 20;
+        public readonly HashSet<PdfRef> References = [];
+    }
+
+    internal readonly struct ReferenceScope(HashSet<PdfRef> references, PdfRef reference) : IDisposable
+    {
+        public void Dispose() => references.Remove(reference);
+    }
+
+    internal ReferenceScope EnterReference(PdfRef reference)
+    {
+        if (budget.References.Count >= MaxDepth)
+            throw Limit("Object reference depth exceeds the limit");
+        if (!budget.References.Add(reference))
+            throw Malformed("Cycle in indirect object references");
+        return new ReferenceScope(budget.References, reference);
+    }
 
     public PdfSyntax(Stream input, CancellationToken cancellationToken = default)
     {
         this.input = input;
         cancellation = cancellationToken;
+        window = new byte[8192];
+        budget = new OperationBudget();
         Length = input.Length;
+    }
+
+    private PdfSyntax(PdfSyntax parent, byte[] bytes, int start, int count)
+    {
+        budget = parent.budget;
+        cancellation = parent.cancellation;
+        window = bytes;
+        windowStart = -start;
+        windowLength = start + count;
+        Length = count;
+    }
+
+    internal PdfSyntax DecodedSlice(byte[] bytes, int start, int count) => new(this, bytes, start, count);
+    internal PdfObjectStreams.Container? CachedContainer { get; set; }
+    internal CancellationToken Cancellation => cancellation;
+
+    internal void ChargeEncoded(long bytes)
+    {
+        if (bytes < 0 || bytes > budget.EncodedBytes)
+            throw Limit("Encoded stream data exceeds the operation limit");
+        budget.EncodedBytes -= bytes;
+    }
+
+    internal void CheckDecodedBudget(long bytes)
+    {
+        if (bytes < 0 || bytes > budget.DecodedBytes)
+            throw Limit("Decoded data exceeds the operation limit");
+    }
+
+    internal void ChargeDecoded(long bytes)
+    {
+        CheckDecodedBudget(bytes);
+        budget.DecodedBytes -= bytes;
+    }
+
+    internal bool AtEnd()
+    {
+        SkipTrivia();
+        return Peek() < 0;
     }
 
     public long Length { get; }
@@ -55,15 +121,21 @@ internal sealed class PdfSyntax
         CheckRange(offset, count);
         cancellation.ThrowIfCancellationRequested();
         var result = new byte[count];
+        ReadBytes(offset, result.AsSpan());
+        return result;
+    }
+
+    internal void ReadBytes(long offset, Span<byte> result)
+    {
+        CheckRange(offset, result.Length);
         int copied = 0;
-        while (copied < count)
+        while (copied < result.Length)
         {
             int available = LoadWindow(offset + copied);
-            int length = Math.Min(available, count - copied);
-            window.AsSpan((int)(offset + copied - windowStart), length).CopyTo(result.AsSpan(copied));
+            int length = Math.Min(available, result.Length - copied);
+            window.AsSpan((int)(offset + copied - windowStart), length).CopyTo(result[copied..]);
             copied += length;
         }
-        return result;
     }
 
     public void CopyBytesTo(long offset, long count, Stream destination, CancellationToken cancellationToken = default)
@@ -194,9 +266,9 @@ internal sealed class PdfSyntax
         cancellation.ThrowIfCancellationRequested();
         if (depth > MaxDepth || --remaining < 0)
             throw Limit("PDF object exceeds the depth or item limit");
-        if (remainingValues == 0)
+        if (budget.Values == 0)
             throw Limit("Operation exceeds the total parsed value limit");
-        remainingValues--;
+        budget.Values--;
         SkipTrivia();
         int first = Peek();
         switch (first)
@@ -453,6 +525,8 @@ internal sealed class PdfSyntax
 
     private static bool IsWhitespace(int ch) => ch is 0 or 9 or 10 or 12 or 13 or 32;
     private static bool IsDelimiter(int ch) => ch is '(' or ')' or '<' or '>' or '[' or ']' or '{' or '}' or '/' or '%';
+    internal static bool IsTokenBoundary(byte before, byte after) =>
+        IsWhitespace(before) || IsDelimiter(before) || IsWhitespace(after) || IsDelimiter(after);
 
     private int Next()
     {
@@ -466,10 +540,12 @@ internal sealed class PdfSyntax
     // Positional copying of attachment payload bytes has its own extraction limit.
     private void Advance()
     {
-        if (remainingSyntaxBytes == 0)
+        if (budget.SyntaxBytes == 0)
             throw Limit("Operation exceeds the total syntax byte limit");
-        remainingSyntaxBytes--;
+        budget.SyntaxBytes--;
         position++;
+        if ((position & 8191) == 0)
+            cancellation.ThrowIfCancellationRequested();
     }
 
     private int Peek()
@@ -493,7 +569,7 @@ internal sealed class PdfSyntax
         if (index >= 0 && index < windowLength)
             return windowLength - (int)index;
         cancellation.ThrowIfCancellationRequested();
-        input.Position = offset;
+        input!.Position = offset;
         windowStart = offset;
         windowLength = input.Read(window, 0, (int)Math.Min(window.Length, Length - offset));
         if (windowLength == 0)

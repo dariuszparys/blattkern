@@ -1,6 +1,13 @@
-"""Reproduce the three synthetic PDFs from the adjacent golden XML file."""
+"""Reproduce the synthetic PDFs from factur-x.xml using Python's standard library.
 
+The checked-in reader/forward-prev.pdf is a linearized copy of classic-invoice.pdf.
+Regenerate it by passing --linearize with pikepdf 9.11.0 (qpdf 12.2.0) installed.
+"""
+
+import argparse
 from pathlib import Path
+
+from reader_cases import reader_cases
 
 
 def classic_pdf(objects):
@@ -20,6 +27,9 @@ def classic_pdf(objects):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--linearize", action="store_true", help="also regenerate the qpdf fixture")
+    options = parser.parse_args()
     directory = Path(__file__).resolve().parent
     xml = (directory / "factur-x.xml").read_bytes()
     pages = [
@@ -38,3 +48,16 @@ if __name__ == "__main__":
     (directory / "classic-invoice.pdf").write_bytes(invoice)
     (directory / "no-attachment.pdf").write_bytes(empty)
     (directory / "truncated.pdf").write_bytes(invoice[:invoice.rindex(b"startxref")])
+    reader_directory = directory / "reader"
+    reader_directory.mkdir(exist_ok=True)
+    for name, pdf in reader_cases(xml, classic_pdf).items():
+        (reader_directory / name).write_bytes(pdf)
+    if options.linearize:
+        import pikepdf
+
+        linearized = reader_directory / "forward-prev.pdf"
+        with pikepdf.open(directory / "classic-invoice.pdf") as document:
+            document.save(linearized, linearize=True, compress_streams=False, deterministic_id=True)
+        with pikepdf.open(linearized) as document:
+            if not document.is_linearized or not document.check_linearization():
+                raise ValueError("qpdf linearization check failed")

@@ -6,7 +6,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Version>0.1.0-alpha.1</Version>
-    <Description>Extract document-level embedded files from classic-xref PDFs.</Description>
+    <Description>Read PDF document attachments from name trees and associated-file arrays, including files stored across incremental revisions.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>

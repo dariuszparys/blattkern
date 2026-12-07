@@ -1,0 +1,557 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 1 /Kids [3 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>
+endobj
+4 0 obj
+<< /Names [(factur-x.xml) 5 0 R] >>
+endobj
+5 0 obj
+<< /Type /Filespec /F (factur-x.xml) /EF << /F 6 0 R >> >>
+endobj
+6 0 obj
+<< /Type /EmbeddedFile /Subtype /text#2Fxml /Length 458 >>
+stream
+<?xml version="1.0" encoding="UTF-8"?>
+<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
+                          xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100">
+  <!-- Synthetic extraction fixture. The word endstream here is payload data. -->
+  <rsm:ExchangedDocument>
+    <ram:ID>BLATTKERN-001</ram:ID>
+  </rsm:ExchangedDocument>
+</rsm:CrossIndustryInvoice>
+
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000015 00000 n 
+0000000098 00000 n 
+0000000155 00000 n 
+0000000243 00000 n 
+0000000294 00000 n 
+0000000368 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+918
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 918 >>
+startxref
+1121
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1121 >>
+startxref
+1215
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1215 >>
+startxref
+1310
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1310 >>
+startxref
+1405
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1405 >>
+startxref
+1500
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1500 >>
+startxref
+1595
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1595 >>
+startxref
+1690
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1690 >>
+startxref
+1785
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1785 >>
+startxref
+1880
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1880 >>
+startxref
+1975
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 1975 >>
+startxref
+2070
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 2070 >>
+startxref
+2165
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 2165 >>
+startxref
+2260
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 2260 >>
+startxref
+2355
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 2355 >>
+startxref
+2450
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 2450 >>
+startxref
+2545
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 2545 >>
+startxref
+2640
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 2640 >>
+startxref
+2735
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 2735 >>
+startxref
+2830
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 2830 >>
+startxref
+2925
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 2925 >>
+startxref
+3020
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3020 >>
+startxref
+3115
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3115 >>
+startxref
+3210
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3210 >>
+startxref
+3305
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3305 >>
+startxref
+3400
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3400 >>
+startxref
+3495
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3495 >>
+startxref
+3590
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3590 >>
+startxref
+3685
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3685 >>
+startxref
+3780
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3780 >>
+startxref
+3875
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3875 >>
+startxref
+3970
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 3970 >>
+startxref
+4065
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 4065 >>
+startxref
+4160
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 4160 >>
+startxref
+4255
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 4255 >>
+startxref
+4350
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 4350 >>
+startxref
+4445
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 4445 >>
+startxref
+4540
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 4540 >>
+startxref
+4635
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 4635 >>
+startxref
+4730
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 4730 >>
+startxref
+4825
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 4825 >>
+startxref
+4920
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 4920 >>
+startxref
+5015
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5015 >>
+startxref
+5110
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5110 >>
+startxref
+5205
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5205 >>
+startxref
+5300
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5300 >>
+startxref
+5395
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5395 >>
+startxref
+5490
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5490 >>
+startxref
+5585
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5585 >>
+startxref
+5680
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5680 >>
+startxref
+5775
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5775 >>
+startxref
+5870
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5870 >>
+startxref
+5965
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 5965 >>
+startxref
+6060
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 6060 >>
+startxref
+6155
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 6155 >>
+startxref
+6250
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 6250 >>
+startxref
+6345
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 6345 >>
+startxref
+6440
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 6440 >>
+startxref
+6535
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 6535 >>
+startxref
+6630
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 6630 >>
+startxref
+6725
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 6725 >>
+startxref
+6820
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 6820 >>
+startxref
+6915
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 6915 >>
+startxref
+7010
+%%EOF
+xref
+0 1
+0000000000 65535 f 
+trailer
+<< /Size 7 /Root 1 0 R /Prev 7010 >>
+startxref
+7105
+%%EOF

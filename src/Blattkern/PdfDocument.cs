@@ -4,28 +4,33 @@ namespace Blattkern;
 
 public sealed class PdfAttachmentHandle
 {
-    internal PdfAttachmentHandle(object owner, PdfRef reference) => (Owner, Reference) = (owner, reference);
+    internal PdfAttachmentHandle(object owner, PdfValue reference) => (Owner, Reference) = (owner, reference);
     internal object Owner { get; }
-    internal PdfRef Reference { get; }
+    internal PdfValue Reference { get; }
 }
 
 public sealed partial class PdfDocument : IDisposable
 {
     private readonly Stream input;
     private readonly bool leaveOpen;
+    private readonly bool readOnly;
     private readonly PdfIndex index;
     private readonly object handleOwner = new();
     private IReadOnlyList<PdfAttachment>? attachments;
     private bool disposed;
 
-    private PdfDocument(Stream input, bool leaveOpen, CancellationToken cancellationToken)
+    private PdfDocument(Stream input, bool leaveOpen, CancellationToken cancellationToken, bool allowEmptyPassword = false)
     {
         this.input = input;
         this.leaveOpen = leaveOpen;
+        readOnly = allowEmptyPassword;
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = new PdfSyntax(input, cancellationToken);
-        index = new PdfIndex(syntax, cancellationToken);
+        index = new PdfIndex(syntax, cancellationToken, allowEmptyPassword);
     }
+
+    /// <summary>Whether this document was opened from an encrypted PDF after authentication.</summary>
+    public bool IsEncrypted => index.Security is not null;
 
     public static PdfDocument Open(string path, CancellationToken cancellationToken = default)
     {
@@ -36,6 +41,13 @@ public sealed partial class PdfDocument : IDisposable
 
     public static PdfDocument Open(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default) =>
         new(new ReadOnlyPdfMemory(input), false, cancellationToken);
+
+    /// <summary>
+    /// Opens a read-only document, authenticating the empty user password when encrypted. The supported
+    /// profile uses one classic xref, Standard revision 6, AESV3 for strings and all streams, and permits extraction.
+    /// </summary>
+    public static PdfDocument OpenReadOnlyWithEmptyPassword(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default) =>
+        new(new ReadOnlyPdfMemory(input), false, cancellationToken, allowEmptyPassword: true);
 
     public static PdfDocument Open(Stream input, bool leaveOpen = false, CancellationToken cancellationToken = default)
     {
@@ -54,6 +66,38 @@ public sealed partial class PdfDocument : IDisposable
 
         using var syntax = new PdfSyntax(input, cancellationToken);
         return attachments = new AttachmentDiscovery(this, syntax, cancellationToken).Read();
+    }
+
+    /// <summary>Lists all document-level file specifications, including direct dictionaries and references
+    /// without embedded data. Tree key positions follow stored traversal order even in an unsorted tree.
+    /// Payload and media metadata are not resolved during this operation.</summary>
+    public IReadOnlyList<PdfAttachment> ListFileSpecifications(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var syntax = new PdfSyntax(input, cancellationToken);
+        return new AttachmentDiscovery(this, syntax, cancellationToken, specifications: true).Read();
+    }
+
+    /// <summary>Reads the Unicode embedded payload when present, then the standard one. Returns null when
+    /// the specification has no embedded stream. The returned bytes are owned by the caller.</summary>
+    public ReadOnlyMemory<byte>? ReadEmbeddedFile(PdfAttachmentHandle handle, CancellationToken cancellationToken = default)
+    {
+        ValidateHandle(handle);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var syntax = new PdfSyntax(input, cancellationToken);
+        var file = Dictionary(handle.Reference, syntax);
+        if (file.Entries.GetValueOrDefault("EF") is not { } entry || Value(entry, syntax) is not PdfDictionary embedded)
+            return null;
+        var stream = Stream("UF") ?? Stream("F");
+        return stream is null ? (ReadOnlyMemory<byte>?)null : PdfStreams.ReadEmbedded(stream, syntax, r => index.Resolve(r, syntax));
+
+        PdfIndirect? Stream(string key)
+        {
+            if (embedded.Entries.GetValueOrDefault(key) is not PdfRef reference) return null;
+            var target = index.Resolve(reference, syntax);
+            return target.StreamOffset.HasValue ? target : null;
+        }
     }
 
     public void CopyAttachmentTo(PdfAttachmentHandle handle, Stream destination, CancellationToken cancellationToken = default)
@@ -105,6 +149,7 @@ public sealed partial class PdfDocument : IDisposable
         if (disposed) return;
         disposed = true;
         attachments = null;
+        index.Security?.Dispose();
         if (!leaveOpen) input.Dispose();
     }
 

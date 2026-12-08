@@ -70,6 +70,7 @@ def main():
         standalone.parent.mkdir()
         shutil.copy2(native, standalone)
         for mode, exe in (("jit", Path(jit).resolve()), ("native-aot", standalone)):
+            subprocess.run([exe, "backend-check", fixtures.parent], cwd=exe.parent, check=True)
             output = directory / f"{mode}.pdf"
             assert subprocess.check_output([exe, "extract", original, "factur-x.xml"], cwd=exe.parent) == invoice
             subprocess.run([exe, "append", original, "second.bin", "application/octet-stream", attachment, output],
@@ -81,7 +82,7 @@ def main():
     assert results["jit"] == results["native-aot"]
     [pkg] = Path(feed).glob("*.nupkg")
     data = dict(rid=rid, sdk=subprocess.check_output(["dotnet", "--version"], text=True).strip(),
-                package=pkg.name, packageSha256=digest(pkg.read_bytes()), runtimeDependencies=[], nativeFormat=file_type,
+                package=pkg.name, packageSha256=digest(pkg.read_bytes()), runtimeDependencies=[], backendChecks=["extract", "preflight", "archival-write", "page-evidence"], nativeFormat=file_type,
                 inputSha256=digest(original.read_bytes()), invoiceSha256=expected,
                 addedPayloadSha256=digest(payload), outputSha256=results)
     Path(report).write_text(json.dumps(data, indent=2) + "\n")

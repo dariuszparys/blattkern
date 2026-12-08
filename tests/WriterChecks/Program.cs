@@ -7,6 +7,7 @@ byte[] carrier = File.ReadAllBytes(Path.Combine(args[0], "no-attachment.pdf"));
 CheckStreamsAndUnicode(carrier);
 CheckVersions(carrier);
 CheckPdfA3Limits(carrier);
+CheckArchivalConversion(carrier);
 CheckMetadata(carrier);
 CheckFilePublication(carrier);
 CheckSizeLimits(carrier);
@@ -130,6 +131,46 @@ static void CheckMetadata(byte[] carrier)
     using var replaced = PdfDocument.Open(Write(unsupported, Request("plain"), options));
     packet.SetLength(0);
     Check(replaced.TryCopyCatalogXmpTo(packet) && packet.ToArray().AsSpan().SequenceEqual(replacement), "Replace without decoding old XMP");
+}
+
+static void CheckArchivalConversion(byte[] carrier)
+{
+    var earlier = (byte[])carrier.Clone();
+    earlier[7] = (byte)'3';
+    const string info = "/Info << /Title <FEFF004100DF> /Author <4A6F738E> /CreationDate (D:20261203123000-05'30') >>";
+    using var original = PdfDocument.Open(WithCatalog(earlier, "/Version /1.3", trailerEntries: info));
+    var details = original.ReadInformation();
+    Check(details.Title == "Aß" && details.Author == "Jos”" &&
+        details.CreationDate == new DateTimeOffset(2026, 12, 3, 12, 30, 0, TimeSpan.FromMinutes(-330)), "Document info encodings and offset");
+    ExpectPdf(PdfErrorCode.UnsupportedFeature, () => Write(original, Request("ordinary")));
+    var options = new PdfWriteOptions
+    {
+        Conversion = new PdfA3ConversionOptions("profile-sentinel"u8.ToArray()),
+        ReplacementXmp = "<archival/>"u8.ToArray()
+    };
+    using var xml = new MemoryStream("abc"u8.ToArray());
+    var request = new PdfAttachmentRequest("test.xml", "text/xml", xml, xml.Length)
+    {
+        Relationship = "Data", Description = "A description", ModificationTime = details.CreationDate
+    };
+    var requireExistingProfile = options with { Conversion = new PdfA3ConversionOptions() };
+    using var empty = new MemoryStream();
+    Expect<ArgumentException>(() => original.WriteWithAttachment(request, empty, requireExistingProfile));
+    Check(xml.Position == 0 && empty.Length == 0, "Missing ICC detected before reading attachment or writing output");
+    var output = Write(original, request, options);
+    string serialized = Encoding.Latin1.GetString(output);
+    Check(serialized.Contains("/Version /1.7", StringComparison.Ordinal) &&
+        serialized.Contains("/CheckSum <900150983CD24FB0D6963F7D28E17F72>", StringComparison.Ordinal) &&
+        serialized.Contains("/GTS_PDFA1", StringComparison.Ordinal) &&
+        serialized.Contains("profile-sentinel", StringComparison.Ordinal), "Archival version, ICC and embedded checksum");
+    using var reopened = PdfDocument.Open(output);
+    var invoice = reopened.ListAttachments().Single();
+    Check(invoice.Sources == (PdfAttachmentSources.EmbeddedFiles | PdfAttachmentSources.CatalogAf) &&
+        invoice.Relationship == "Data" && reopened.ReadAttachment(invoice.Handle).Span.SequenceEqual("abc"u8), "Archival registration and bytes");
+    var preserved = Write(reopened, Request("second") with { Relationship = "Unspecified", ModificationTime = DateTimeOffset.UnixEpoch },
+        requireExistingProfile);
+    Check(preserved.AsSpan(0, output.Length).SequenceEqual(output) && preserved.AsSpan(output.Length).IndexOf("profile-sentinel"u8) < 0,
+        "Existing output intent is reused without a fallback");
 }
 
 static void CheckFilePublication(byte[] carrier)

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Text;
+using System.Security.Cryptography;
 
 namespace Blattkern;
 
@@ -29,6 +30,7 @@ public sealed partial class PdfDocument
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        EnsureWritable();
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(request.Content);
@@ -46,12 +48,16 @@ public sealed partial class PdfDocument
                 packet.Span.Overlaps(storage.Array))
                 throw new ArgumentException("Destination shares storage with the replacement XMP.", nameof(destination));
         }
+        if (options.Conversion is { } conversion && destination is MemoryStream targetMemory &&
+            targetMemory.TryGetBuffer(out var targetBuffer) && conversion.FallbackSrgbProfile.Span.Overlaps(targetBuffer.Array))
+            throw new ArgumentException("Destination shares storage with the fallback ICC profile.", nameof(destination));
         cancellationToken.ThrowIfCancellationRequested();
         ValidateRequest(request, options);
         using var syntax = new PdfSyntax(input, cancellationToken);
         PdfWriteProtection.Check(index, syntax);
         var content = new byte[(int)request.ContentLength];
-        var objects = PlanAttachment(request, options, content, syntax);
+        byte[]? checksum = options.Conversion is null ? null : new byte[16];
+        var objects = PlanAttachment(request, options, content, syntax, checksum);
         for (int position = 0; position < content.Length;)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -60,7 +66,9 @@ public sealed partial class PdfDocument
             position += count;
         }
         cancellationToken.ThrowIfCancellationRequested();
-        PdfRevisionWriter.Write(index, syntax, objects, destination, options.IsPdfA3);
+        // ISO 32000-1 Table 46 specifies MD5 for the optional embedded-file /CheckSum field.
+        if (checksum is not null) MD5.HashData(content, checksum);
+        PdfRevisionWriter.Write(index, syntax, objects, destination, options);
     }
 
     /// <summary>Publishes a new PDF at the destination path. An existing file is never overwritten.</summary>
@@ -68,6 +76,7 @@ public sealed partial class PdfDocument
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        EnsureWritable();
         ArgumentException.ThrowIfNullOrEmpty(destination);
         cancellationToken.ThrowIfCancellationRequested();
         string path = Path.GetFullPath(destination);
@@ -87,9 +96,23 @@ public sealed partial class PdfDocument
         }
     }
 
+    private void EnsureWritable()
+    {
+        if (readOnly) throw new PdfException(PdfErrorCode.ProtectedDocument, "This document was opened for reading only.");
+    }
+
     private void ValidateRequest(PdfAttachmentRequest request, PdfWriteOptions options)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(request.ContentLength);
+        if (options.Conversion is { } conversion)
+        {
+            if (options.IsPdfA3 || options.ReplacementXmp is null)
+                throw new ArgumentException("Archival conversion requires replacement XMP and cannot be combined with prevalidated PDF/A mode.", nameof(options));
+            if (conversion.FallbackSrgbProfile.Length > PdfStreams.MaxDecodedBytes)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "Fallback ICC profile exceeds the stream limit.");
+        }
+        if (request.Description?.Length > 16_382)
+            throw new PdfException(PdfErrorCode.LimitExceeded, "Attachment description exceeds the archival text string limit.");
         if (request.ContentLength > PdfStreams.MaxDecodedBytes || options.ReplacementXmp?.Length > (4 << 20) ||
             input.Length + request.ContentLength + (options.ReplacementXmp?.Length ?? 0) > PdfIndex.MaxPdfBytes)
             throw new PdfException(PdfErrorCode.LimitExceeded, "The attachment, metadata or output exceeds the write limit.");

@@ -20,6 +20,7 @@ internal sealed record PdfNull : PdfValue;
 internal sealed record PdfIndirect(PdfRef Reference, PdfValue Value, long? StreamOffset)
 {
     internal bool IsCompressed { get; init; }
+    internal PdfEmptyPasswordReader? Security { get; init; }
 }
 
 internal sealed class PdfSyntax : IDisposable
@@ -99,16 +100,17 @@ internal sealed class PdfSyntax : IDisposable
         };
     }
 
-    private PdfSyntax(PdfSyntax parent, byte[] bytes, int start, int count)
+    private PdfSyntax(PdfSyntax parent, ReadOnlyMemory<byte> bytes)
     {
         budget = parent.budget;
         cancellation = parent.cancellation;
-        window = bytes.AsMemory(start, count);
-        windowLength = count;
-        Length = count;
+        window = bytes;
+        windowLength = bytes.Length;
+        Length = bytes.Length;
     }
 
-    internal PdfSyntax DecodedSlice(byte[] bytes, int start, int count) => new(this, bytes, start, count);
+    internal PdfSyntax DecodedSlice(byte[] bytes, int start, int count) => new(this, bytes.AsMemory(start, count));
+    internal PdfSyntax DecodedSlice(ReadOnlyMemory<byte> bytes) => new(this, bytes);
     internal PdfObjectStreams.Container? CachedContainer { get; set; }
     internal CancellationToken Cancellation => cancellation;
 
@@ -119,6 +121,14 @@ internal sealed class PdfSyntax : IDisposable
         window = default;
         windowLength = 0;
         ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+    }
+
+    // Parsed values and executed operators consume a common bound across all nested content streams.
+    internal void ChargeWorkItem()
+    {
+        if (budget.Values == 0)
+            throw Limit("Operation exceeds the total parsed value and operator limit");
+        budget.Values--;
     }
 
     internal void ChargeEncoded(long bytes)
@@ -318,9 +328,7 @@ internal sealed class PdfSyntax : IDisposable
         cancellation.ThrowIfCancellationRequested();
         if (depth > MaxDepth || --remaining < 0)
             throw Limit("PDF object exceeds the depth or item limit");
-        if (budget.Values == 0)
-            throw Limit("Operation exceeds the total parsed value limit");
-        budget.Values--;
+        ChargeWorkItem();
         SkipTrivia();
         int first = Peek();
         switch (first)

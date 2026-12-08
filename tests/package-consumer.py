@@ -39,6 +39,10 @@ def prepare_package(work, feed, supplied):
         for path in [*source.glob("*.cs"), source / "Blattkern.csproj"]:
             shutil.copy2(path, copied)
         shutil.copy2(ROOT / "README.md", work)
+        notices = work / "pilot/fixtures"
+        notices.mkdir(parents=True)
+        for name in ("Raitung-NOTICE.txt", "Apache-2.0.txt"):
+            shutil.copy2(ROOT / "pilot/fixtures" / name, notices)
         subprocess.run(["dotnet", "pack", copied, *BUILD, "-o", feed], check=True, cwd=ROOT)
     else:
         shutil.copy2(sole_package(supplied) if supplied.is_dir() else supplied, feed)
@@ -92,7 +96,10 @@ def main():
         version = prepare_package(work, feed, args.package)
         consumer = work / "consumer"
         consumer.mkdir()
-        shutil.copy2(ROOT / "src/Blattkern.Cli/Program.cs", consumer)
+        program = (ROOT / "src/Blattkern.Cli/Program.cs").read_text()
+        dispatch = 'if (args is ["backend-check", var root]) { PackageBackendChecks.Run(root); return 0; }'
+        (consumer / "Program.cs").write_text(program.replace("using Blattkern;", "using Blattkern;\n\n" + dispatch))
+        shutil.copy2(ROOT / "tests/PackageBackendChecks.cs", consumer)
         project = ET.fromstring("""<Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
             <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>

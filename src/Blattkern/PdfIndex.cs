@@ -10,6 +10,7 @@ internal sealed class PdfIndex
     private readonly List<Section> history = [];
     private readonly int remainingEntries;
     private readonly PdfSyntax.RemainingBudget appendBudget;
+    internal PdfEmptyPasswordReader? Security { get; }
     internal PdfRef Root { get; }
     internal long Size { get; }
     internal long LatestOffset { get; }
@@ -25,7 +26,7 @@ internal sealed class PdfIndex
     private sealed record Section(PdfDictionary Trailer, Dictionary<int, Entry> Entries, int Subsections, PdfRef? Stream = null);
     private readonly record struct ObjectRange(int First, int Count);
 
-    internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken)
+    internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken, bool allowEmptyPassword = false)
     {
         HeaderVersion = ValidateHeader(syntax);
         var (latestOffset, footerOffset) = ReadFooter(syntax);
@@ -50,8 +51,17 @@ internal sealed class PdfIndex
 
             syntax.Position = offset;
             bool table = syntax.ReadSpan(offset, 1)[0] == 'x' && syntax.TryReadKeyword("xref");
-            var section = table ? ReadTable(syntax, cancellationToken, ref entryBudget) :
-                ReadXrefStream(syntax, offset, cancellationToken, ref entryBudget);
+            Section section;
+            try
+            {
+                section = table ? ReadTable(syntax, cancellationToken, ref entryBudget) :
+                    ReadXrefStream(syntax, offset, cancellationToken, ref entryBudget);
+            }
+            catch (PdfException exception) when (offset == latestOffset && exception.Code == PdfErrorCode.MalformedPdf)
+            {
+                exception.IsInvalidFinalCrossReference = true;
+                throw;
+            }
             long size = ReadSize(section.Trailer);
             if (offset == latestOffset)
             {
@@ -66,7 +76,9 @@ internal sealed class PdfIndex
             }
             if (size > newerSize) throw Malformed("Trailer size decreases in an incremental update.");
             newerSize = size;
-            CheckEncryption(section.Trailer);
+            if (!allowEmptyPassword || !table || offset != latestOffset ||
+                section.Trailer.Entries.ContainsKey("Prev") || section.Trailer.Entries.ContainsKey("XRefStm"))
+                CheckEncryption(section.Trailer);
             if (root == null && section.Trailer.Entries.GetValueOrDefault("Root") is { } candidate && candidate is not PdfNull)
                 root = candidate as PdfRef ?? throw Malformed("Invalid catalog reference.");
 
@@ -139,6 +151,12 @@ internal sealed class PdfIndex
         Size = newestSize;
         revisionsRead = revisions;
         remainingEntries = entryBudget;
+        if (Trailer.Entries.GetValueOrDefault("Encrypt") is { } encrypt and not PdfNull)
+        {
+            if (!allowEmptyPassword || encrypt is not PdfRef reference)
+                throw PdfEmptyPasswordReader.Protected();
+            Security = PdfEmptyPasswordReader.Authenticate(Resolve(reference, syntax), cancellationToken);
+        }
         appendBudget = syntax.Remaining with { SyntaxBytes = syntax.Remaining.SyntaxBytes + finalFooterWork };
     }
 
@@ -193,7 +211,7 @@ internal sealed class PdfIndex
         var header = syntax.ReadSpan(0, 9);
         if (!header.StartsWith("%PDF-"u8) || header[6] != '.' || header[8] is not (10 or 13))
             throw Malformed("Invalid PDF header.");
-        if (!(header[5] == '1' && header[7] is >= (byte)'4' and <= (byte)'7') &&
+        if (!(header[5] == '1' && header[7] is >= (byte)'0' and <= (byte)'7') &&
             !(header[5] == '2' && header[7] == '0'))
             throw new PdfException(PdfErrorCode.UnsupportedFeature, "Unsupported PDF version.");
         return (header[5] - '0') * 10 + header[7] - '0';
@@ -374,9 +392,15 @@ internal sealed class PdfIndex
         syntax.Position = saved;
     }
 
+    // Free rows mask historical definitions. Compressed objects always have generation zero.
+    internal IEnumerable<PdfRef> LiveReferences() =>
+        entries.Where(pair => pair.Value.Kind is EntryKind.Direct or EntryKind.Compressed)
+            .OrderBy(pair => pair.Key)
+            .Select(pair => new PdfRef(pair.Key, pair.Value.Kind == EntryKind.Direct ? pair.Value.Second : 0));
+
     internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax) => Resolve(reference, syntax, entries);
 
-    private static PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries)
+    private PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries)
     {
         using var guard = syntax.EnterReference(reference);
         if (!entries.TryGetValue(reference.Number, out var entry))
@@ -393,12 +417,12 @@ internal sealed class PdfIndex
         return PdfObjectStreams.Read(reference, entry.Second, stream, syntax, target => Resolve(target, syntax, entries));
     }
 
-    private static PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax)
+    private PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax)
     {
         var obj = syntax.ReadIndirect(offset);
         if (obj.Reference != reference)
             throw Malformed($"Cross-reference identity mismatch for object {reference.Number} {reference.Generation}.");
-        return obj;
+        return Security?.OpenObject(obj, syntax) ?? obj;
     }
 
     private static long AfterSubsectionHeader(PdfSyntax syntax)
@@ -434,7 +458,7 @@ internal sealed class PdfIndex
         if (start + marker == 0 ||
             !IsWhite(marker == 0 ? syntax.ReadSpan(start - 1, 1)[0] : tail[marker - 1]) ||
             offset < 9 || offset >= start + marker)
-            throw Malformed("Invalid startxref offset.");
+            throw new PdfException(PdfErrorCode.MalformedPdf, "Invalid startxref offset.") { IsInvalidFinalCrossReference = true };
         return (offset, start + marker);
     }
 

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <!-- Bind to the tested strict consumer's compiled DLLs, including its restored Blattkern package. -->
+  <ItemGroup>
+    <Reference Include="Raitung;Raitung.Pdf;Raitung.Schematron;Raitung.Validation;Raitung.Validation.Pdf;Blattkern">
+      <HintPath>$(RaitungBin)/%(Identity).dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

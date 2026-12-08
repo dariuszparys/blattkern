@@ -1,0 +1,40 @@
+using Blattkern;
+
+internal static class PreflightChecks
+{
+    internal static void Run()
+    {
+        const string first = "BT (/Unused 14 Tf) Tj /F";
+        const string second = "11 Tf ET BI /W 4 /H 1 /BPC 8 /CS /G ID  EI  EI 0 0 0 0 k";
+        string[] objects = [
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /NeedAppearances true /XFA [] >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] /Resources << /Font << /F 6 0 R /Unused 7 0 R >> >> >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents [4 0 R 5 0 R] >>",
+            TestPdfFile.Stream(first), TestPdfFile.Stream(second),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+            "<< /FS << /Type /Filespec /F (other.txt) /EF << /F 9 0 R >> >> >>",
+            "<< /Length 0 /F (external) >>\nstream\n\nendstream",
+            "<< /A << /S /Launch >> >>"
+        ];
+        using var pdf = PdfDocument.Open(TestPdfFile.Build(objects));
+        var report = pdf.InspectPdfA3Carrier();
+        PdfA3Finding[] expected = [
+            new(PdfA3FindingKind.UnsupportedAttachment, "The object 8 0 R holds an embedded file's specification as a direct dictionary."),
+            new(PdfA3FindingKind.ForbiddenFormSetting, "The interactive form sets NeedAppearances to true."),
+            new(PdfA3FindingKind.ForbiddenFormSetting, "The interactive form contains XFA."),
+            new(PdfA3FindingKind.FontNotEmbedded, "Page 1 uses the font Helvetica, which is not embedded."),
+            new(PdfA3FindingKind.DeviceColourNotCovered, "Page 1 uses DeviceCMYK, which the RGB output intent does not cover."),
+            new(PdfA3FindingKind.ForbiddenFilter, "The stream 9 0 R refers to an external file."),
+            new(PdfA3FindingKind.ForbiddenAction, "The object 10 0 R is a Launch action.")
+        ];
+        if (!report.HasPdfA3Header || report.Header != "%PDF-1.3" || !expected.SequenceEqual(report.Findings))
+            throw new InvalidDataException($"Incorrect carrier inspection: {string.Join(", ", report.Findings)}");
+        try
+        {
+            pdf.InspectPdfA3Carrier(new CancellationToken(true));
+            throw new InvalidDataException("Preflight ignored cancellation.");
+        }
+        catch (OperationCanceledException) { }
+    }
+}

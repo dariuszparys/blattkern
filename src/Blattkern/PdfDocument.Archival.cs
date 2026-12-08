@@ -1,0 +1,196 @@
+using System.Text;
+
+namespace Blattkern;
+
+public sealed partial class PdfDocument
+{
+    private sealed partial class AttachmentPlan
+    {
+        private IReadOnlyList<PdfWriteObject> ConvertCarrier(PdfDictionary catalog, PdfRef addition,
+            PdfA3ConversionOptions conversion, ReadOnlyMemory<byte> packet)
+        {
+            var changed = new Dictionary<string, PdfValue>(catalog.Entries);
+            var fixedSpecs = new HashSet<PdfRef>();
+            var fixedStreams = new HashSet<PdfRef>();
+            var treeNodes = new HashSet<PdfRef>();
+            var pairs = new List<(PdfString Key, PdfValue File)>();
+            long availableForCopies = PdfIndex.MaxPdfBytes - syntax.Length - packet.Length -
+                objects.Sum(obj => (long)(obj.Data?.Length ?? 0));
+            var oldAf = Entry(catalog, "AF");
+            List<PdfValue> associated = oldAf is null ? [] : Array(oldAf).Items.ToList();
+            var registered = associated.OfType<PdfRef>().ToHashSet();
+
+            for (int i = 0; i < associated.Count; i++)
+            {
+                if (associated[i] is PdfDictionary direct && Entry(direct, "EF") is not null)
+                    associated[i] = Add(Normalize(direct));
+            }
+
+            var oldNames = Entry(catalog, "Names");
+            var names = oldNames is null ? new PdfDictionary(new Dictionary<string, PdfValue>()) : document.Dictionary(oldNames, syntax);
+            var tree = Entry(names, "EmbeddedFiles");
+            if (tree is not null) VisitTree(tree, 1);
+
+            // Include Filespecs reachable through annotations and standalone Filespecs. PDF/A validators
+            // also inspect live objects which the catalog no longer references.
+            foreach (var reference in document.index.LiveReferences())
+            {
+                syntax.Cancellation.ThrowIfCancellationRequested();
+                if (fixedSpecs.Contains(reference)) continue;
+                var obj = document.index.Resolve(reference, syntax);
+                if (obj.StreamOffset is null && obj.Value is PdfDictionary spec && Entry(spec, "EF") is not null)
+                    Associate(Fix(reference, spec));
+            }
+
+            pairs.Add((key, addition));
+            pairs.Sort((a, b) => Compare(a.Key, b.Key));
+            var sorted = new List<PdfValue>(checked(2 * pairs.Count));
+            PdfString? previous = null;
+            foreach (var pair in pairs)
+            {
+                syntax.Cancellation.ThrowIfCancellationRequested();
+                if (previous is not null && Compare(previous, pair.Key) == 0)
+                    throw new PdfException(PdfErrorCode.DuplicateAttachment, "A duplicate EmbeddedFiles key prevents archival registration.");
+                sorted.Add(pair.Key);
+                sorted.Add(pair.File);
+                previous = pair.Key;
+            }
+
+            var updatedTree = new PdfDictionary(new Dictionary<string, PdfValue> { ["Names"] = new PdfArray(sorted) });
+            var changedNames = Set(names, "EmbeddedFiles", Store(tree, updatedTree));
+            changed["Names"] = Store(oldNames, changedNames);
+
+            // Direct Filespecs from old leaf nodes have moved to shared indirect objects. Retire
+            // the obsolete nodes so the new revision contains only the normalized specifications.
+            foreach (var node in treeNodes)
+                if (node != tree) objects.Add(new PdfWriteObject(node, new PdfNull()));
+
+            associated.Add(addition);
+            changed["AF"] = Store(oldAf, new PdfArray(associated));
+            var metadata = new PdfDictionary(new Dictionary<string, PdfValue>
+            {
+                ["Type"] = new PdfName("Metadata"), ["Subtype"] = new PdfName("XML")
+            });
+            changed["Metadata"] = Store(Entry(catalog, "Metadata"), metadata, packet);
+            EnsureOutputIntent(changed, conversion);
+            if (document.index.HeaderVersion < 17 && (Entry(catalog, "Version") is not { } version ||
+                document.Value(version, syntax) is not PdfName { Value: "1.7" or "2.0" }))
+                changed["Version"] = new PdfName("1.7");
+            objects.Add(new PdfWriteObject(document.index.Root, new PdfDictionary(changed)));
+            return objects;
+
+            void Associate(PdfRef reference)
+            {
+                if (registered.Add(reference)) associated.Add(reference);
+            }
+
+            PdfRef Fix(PdfRef reference, PdfDictionary spec)
+            {
+                if (fixedSpecs.Add(reference))
+                {
+                    var normalized = Normalize(spec);
+                    if (!ReferenceEquals(normalized, spec)) objects.Add(new PdfWriteObject(reference, normalized));
+                }
+                return reference;
+            }
+
+            PdfDictionary Normalize(PdfDictionary spec)
+            {
+                var files = document.Dictionary(Entry(spec, "EF")!, syntax);
+                foreach (var stream in files.Entries.Values.OfType<PdfRef>())
+                {
+                    if (!fixedStreams.Add(stream)) continue;
+                    var obj = document.index.Resolve(stream, syntax);
+                    if (obj.StreamOffset is not { } offset || obj.Value is not PdfDictionary header)
+                        throw Malformed("An embedded file is not a stream.");
+                    if (Entry(header, "F") is not null) throw Unsupported("External embedded-file data is unsupported.");
+                    if (Entry(header, "Subtype") is not null) continue;
+                    long size = PdfStreams.Integer(header, "Length", r => document.index.Resolve(r, syntax));
+                    if (size < 0) throw Malformed("Negative embedded stream length.");
+                    if (size > PdfStreams.MaxDecodedBytes || size > availableForCopies)
+                        throw new PdfException(PdfErrorCode.LimitExceeded, "Embedded stream exceeds the archival copy limit.");
+                    availableForCopies -= size;
+                    syntax.VerifyStreamEnd(offset, size);
+                    syntax.ChargeEncoded(size);
+                    var encoded = document.input is ReadOnlyPdfMemory borrowed
+                        ? borrowed.Bytes.Slice(checked((int)offset), (int)size)
+                        : syntax.ReadBytes(offset, (int)size);
+                    objects.Add(new PdfWriteObject(stream, Set(header, "Subtype", new PdfName("application/octet-stream")),
+                        encoded));
+                }
+                return Entry(spec, "AFRelationship") is null ? Set(spec, "AFRelationship", new PdfName("Unspecified")) : spec;
+            }
+
+            void VisitTree(PdfValue token, int depth)
+            {
+                syntax.Cancellation.ThrowIfCancellationRequested();
+                if (depth > PdfSyntax.MaxDepth)
+                    throw new PdfException(PdfErrorCode.LimitExceeded, "EmbeddedFiles tree exceeds the nesting limit.");
+                if (token is PdfRef reference && !treeNodes.Add(reference)) throw Malformed("Repeated EmbeddedFiles node.");
+                var node = document.Dictionary(token, syntax);
+                if (Entry(node, "Kids") is { } kids)
+                    foreach (var child in Array(kids).Items) VisitTree(child, depth + 1);
+                if (Entry(node, "Names") is not { } leaf) return;
+                var items = Array(leaf).Items;
+                if (items.Count % 2 != 0) throw Malformed("Unpaired EmbeddedFiles entries.");
+                for (int i = 0; i < items.Count; i += 2)
+                {
+                    syntax.Cancellation.ThrowIfCancellationRequested();
+                    if (pairs.Count >= PdfSyntax.MaxValueCount / 2 - 1)
+                        throw new PdfException(PdfErrorCode.LimitExceeded, "Flattened EmbeddedFiles tree exceeds the object item limit.");
+                    if (items[i] is not PdfString name) throw Malformed("Expected an EmbeddedFiles key string.");
+                    var file = items[i + 1];
+                    var spec = document.Dictionary(file, syntax);
+                    if (Entry(spec, "EF") is not null)
+                    {
+                        var shared = file is PdfRef existing ? Fix(existing, spec) : Add(Normalize(spec));
+                        Associate(shared);
+                        file = shared;
+                    }
+                    pairs.Add((name, file));
+                }
+            }
+        }
+
+        private void EnsureOutputIntent(Dictionary<string, PdfValue> catalog, PdfA3ConversionOptions conversion)
+        {
+            var original = catalog.GetValueOrDefault("OutputIntents");
+            List<PdfValue> intents = original is null or PdfNull ? [] : Array(original).Items.ToList();
+            PdfDictionary? donor = null;
+            foreach (var value in intents)
+            {
+                var intent = document.Dictionary(value, syntax);
+                if (Entry(intent, "S") is PdfName { Value: "GTS_PDFA1" }) return;
+                if (Entry(intent, "DestOutputProfile") is not null) donor ??= intent;
+            }
+            var fields = new Dictionary<string, PdfValue>
+            {
+                ["Type"] = new PdfName("OutputIntent"), ["S"] = new PdfName("GTS_PDFA1")
+            };
+            if (donor is not null)
+            {
+                foreach (string field in (string[])["DestOutputProfile", "OutputConditionIdentifier", "OutputCondition", "RegistryName", "Info"])
+                    if (Entry(donor, field) is { } value) fields[field] = value;
+            }
+            else
+            {
+                if (conversion.FallbackSrgbProfile.IsEmpty)
+                    throw new ArgumentException("This carrier requires a fallback sRGB ICC profile.", nameof(conversion));
+                var profile = new PdfDictionary(new Dictionary<string, PdfValue> { ["N"] = new PdfInteger(3) });
+                fields["DestOutputProfile"] = Add(profile, conversion.FallbackSrgbProfile);
+                fields["Info"] = fields["OutputConditionIdentifier"] = new PdfString(Encoding.ASCII.GetBytes("sRGB IEC61966-2.1"));
+            }
+            intents.Add(Add(new PdfDictionary(fields)));
+            catalog["OutputIntents"] = Store(original, new PdfArray(intents));
+        }
+
+        // Revise existing indirect objects at their original number and generation. A fresh
+        // stream requires an indirect reference even when its catalog entry was absent.
+        private PdfValue Store(PdfValue? original, PdfValue replacement, ReadOnlyMemory<byte>? data = null)
+        {
+            if (original is not PdfRef reference) return data is null ? replacement : Add(replacement, data);
+            objects.Add(new PdfWriteObject(reference, replacement, data));
+            return reference;
+        }
+    }
+}

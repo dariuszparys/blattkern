@@ -112,3 +112,42 @@ jobs:
           name: consumer-${{ matrix.rid }}
           path: artifacts/consumer/report.json
           if-no-files-found: error
+
+  raitung:
+    name: Raitung public API comparison
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: dariuszparys/raitung
+          ref: 57fa70272d86f19f01b3017396a59ae2e59af3d8
+          path: artifacts/raitung/reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: Blattkern-package
+          path: artifacts/package
+      - name: Test the Windows archive through Raitung
+        run: |
+          (cd artifacts/package && sha256sum -c SHA256SUMS)
+          work="$PWD/artifacts/raitung"
+          git clone --quiet "$work/reference" "$work/candidate"
+          python3 integration/install.py "$work/candidate" artifacts/package/*.nupkg
+          (cd "$work/candidate" && sh eng/fetch-test-inputs.sh && dotnet test --solution Raitung.slnx)
+          cp integration/CarrierExportTests.cs "$work/reference/tests/Raitung.Pdf.Tests/"
+          CARRIER_EXPORT="$work/generated" RAITUNG_PDF_EXPORT_DIR="$work/reference-hybrids" \
+            dotnet run --project "$work/reference/tests/Raitung.Pdf.Tests" -c Release -- \
+            -class Raitung.Pdf.Tests.CarrierExportTests -class Raitung.Pdf.Tests.ConformanceExportTests
+          python3 integration/compare.py "$work/reference" "$work/candidate" "$work/parity" \
+            --include "$work/generated" --include "$work/reference-hybrids"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: Raitung-comparison
+          path: artifacts/raitung/parity/comparison.tsv
+          if-no-files-found: warn

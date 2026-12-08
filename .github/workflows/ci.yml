@@ -1,4 +1,4 @@
-name: Prerelease package
+name: Package verification
 
 on:
   pull_request:

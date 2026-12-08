@@ -8,13 +8,13 @@ To reproduce from the repository root, pack once and use that archive on each ta
 
 ```sh
 dotnet pack src/Blattkern -c Release -o artifacts/packages
-bash tests/package-consumer.sh artifacts/package-checks/osx-arm64 artifacts/packages/Blattkern.0.1.0-alpha.1.nupkg
+bash tests/package-consumer.sh artifacts/package-checks/osx-arm64 artifacts/packages/Blattkern.0.2.0.nupkg
 ```
 
 On an x64 Linux host with the SDK, Native AOT prerequisites, Python, qpdf, Poppler and `file` installed, run the following command. The environment variable also runs the writer layout checks against the published native executable.
 
 ```sh
-CHECK_WRITER_LAYOUTS=1 bash tests/package-consumer.sh artifacts/package-checks/linux-x64 artifacts/packages/Blattkern.0.1.0-alpha.1.nupkg
+CHECK_WRITER_LAYOUTS=1 bash tests/package-consumer.sh artifacts/package-checks/linux-x64 artifacts/packages/Blattkern.0.2.0.nupkg
 ```
 
 For Windows x64, use the .NET 10 SDK, Python 3 and Visual Studio with Desktop development with C++. From a PowerShell prompt in the repository root, verify an extracted CI artifact with the following command. The directory supplied as the second argument must contain one `.nupkg`.
@@ -23,4 +23,4 @@ For Windows x64, use the .NET 10 SDK, Python 3 and Visual Studio with Desktop de
 python tests/package-consumer.py artifacts/package-checks/win-x64 artifacts/packages
 ```
 
-The [prerelease workflow](../../.github/workflows/ci.yml) uploads the current package and a separate JSON report for each of its three consumer platforms.
+The [package verification workflow](../../.github/workflows/ci.yml) uploads the current package and a separate JSON report for each of its three consumer platforms.

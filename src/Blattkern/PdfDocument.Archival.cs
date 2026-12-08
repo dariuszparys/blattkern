@@ -20,16 +20,27 @@ public sealed partial class PdfDocument
             List<PdfValue> associated = oldAf is null ? [] : Array(oldAf).Items.ToList();
             var registered = associated.OfType<PdfRef>().ToHashSet();
 
+            bool promotedAssociation = false;
             for (int i = 0; i < associated.Count; i++)
             {
                 if (associated[i] is PdfDictionary direct && Entry(direct, "EF") is not null)
+                {
                     associated[i] = Add(Normalize(direct));
+                    promotedAssociation = true;
+                }
             }
+            if (promotedAssociation && oldAf is PdfRef afReference)
+                objects.Add(new PdfWriteObject(afReference, new PdfArray(associated.ToArray())));
 
             var oldNames = Entry(catalog, "Names");
             var names = oldNames is null ? new PdfDictionary(new Dictionary<string, PdfValue>()) : document.Dictionary(oldNames, syntax);
             var tree = Entry(names, "EmbeddedFiles");
-            if (tree is not null) VisitTree(tree, 1);
+            if (tree is not null)
+            {
+                var normalized = VisitTree(tree, 1);
+                if (!ReferenceEquals(normalized, tree) && oldNames is PdfRef namesReference)
+                    objects.Add(new PdfWriteObject(namesReference, Set(names, "EmbeddedFiles", normalized)));
+            }
 
             // Include Filespecs reachable through annotations and standalone Filespecs. PDF/A validators
             // also inspect live objects which the catalog no longer references.
@@ -57,21 +68,17 @@ public sealed partial class PdfDocument
             }
 
             var updatedTree = new PdfDictionary(new Dictionary<string, PdfValue> { ["Names"] = new PdfArray(sorted) });
-            var changedNames = Set(names, "EmbeddedFiles", Store(tree, updatedTree));
-            changed["Names"] = Store(oldNames, changedNames);
-
-            // Direct Filespecs from old leaf nodes have moved to shared indirect objects. Retire
-            // the obsolete nodes so the new revision contains only the normalized specifications.
-            foreach (var node in treeNodes)
-                if (node != tree) objects.Add(new PdfWriteObject(node, new PdfNull()));
-
+            // The catalog's arrays, dictionaries and metadata stream can have unrelated owners.
+            // Add invoice-specific entries only to private copies of those containers.
+            var changedNames = Set(names, "EmbeddedFiles", CopyOnWrite(tree, updatedTree));
+            changed["Names"] = CopyOnWrite(oldNames, changedNames);
             associated.Add(addition);
-            changed["AF"] = Store(oldAf, new PdfArray(associated));
+            changed["AF"] = CopyOnWrite(oldAf, new PdfArray(associated));
             var metadata = new PdfDictionary(new Dictionary<string, PdfValue>
             {
                 ["Type"] = new PdfName("Metadata"), ["Subtype"] = new PdfName("XML")
             });
-            changed["Metadata"] = Store(Entry(catalog, "Metadata"), metadata, packet);
+            changed["Metadata"] = Add(metadata, packet);
             EnsureOutputIntent(changed, conversion);
             if (document.index.HeaderVersion < 17 && (Entry(catalog, "Version") is not { } version ||
                 document.Value(version, syntax) is not PdfName { Value: "1.7" or "2.0" }))
@@ -121,18 +128,54 @@ public sealed partial class PdfDocument
                 return Entry(spec, "AFRelationship") is null ? Set(spec, "AFRelationship", new PdfName("Unspecified")) : spec;
             }
 
-            void VisitTree(PdfValue token, int depth)
+            PdfValue VisitTree(PdfValue token, int depth)
             {
                 syntax.Cancellation.ThrowIfCancellationRequested();
                 if (depth > PdfSyntax.MaxDepth)
                     throw new PdfException(PdfErrorCode.LimitExceeded, "EmbeddedFiles tree exceeds the nesting limit.");
                 if (token is PdfRef reference && !treeNodes.Add(reference)) throw Malformed("Repeated EmbeddedFiles node.");
-                var node = document.Dictionary(token, syntax);
+                var original = document.Dictionary(token, syntax);
+                var node = original;
                 if (Entry(node, "Kids") is { } kids)
-                    foreach (var child in Array(kids).Items) VisitTree(child, depth + 1);
-                if (Entry(node, "Names") is not { } leaf) return;
-                var items = Array(leaf).Items;
+                {
+                    var children = Array(kids).Items;
+                    PdfValue[]? normalizedKids = null;
+                    for (int i = 0; i < children.Count; i++)
+                    {
+                        var child = VisitTree(children[i], depth + 1);
+                        if (!ReferenceEquals(child, children[i]))
+                        {
+                            normalizedKids ??= children.ToArray();
+                            normalizedKids[i] = child;
+                        }
+                    }
+                    NormalizeArray("Kids", kids, normalizedKids);
+                }
+
+                if (Entry(node, "Names") is { } leaf)
+                    NormalizeArray("Names", leaf, CollectFiles(Array(leaf).Items));
+                if (ReferenceEquals(node, original)) return token;
+                if (token is not PdfRef nodeReference) return node;
+                objects.Add(new PdfWriteObject(nodeReference, node));
+                return token;
+
+                // Keep old keys and child nodes available to other owners. Only promote legacy
+                // direct Filespecs to references, so even the old tree points at registered files.
+                void NormalizeArray(string name, PdfValue originalArray, PdfValue[]? normalized)
+                {
+                    if (normalized is null) return;
+                    var replacement = new PdfArray(normalized);
+                    if (originalArray is PdfRef reference)
+                        objects.Add(new PdfWriteObject(reference, replacement));
+                    else
+                        node = Set(node, name, replacement);
+                }
+            }
+
+            PdfValue[]? CollectFiles(IReadOnlyList<PdfValue> items)
+            {
                 if (items.Count % 2 != 0) throw Malformed("Unpaired EmbeddedFiles entries.");
+                PdfValue[]? normalizedItems = null;
                 for (int i = 0; i < items.Count; i += 2)
                 {
                     syntax.Cancellation.ThrowIfCancellationRequested();
@@ -145,10 +188,17 @@ public sealed partial class PdfDocument
                     {
                         var shared = file is PdfRef existing ? Fix(existing, spec) : Add(Normalize(spec));
                         Associate(shared);
+                        if (file is PdfDictionary)
+                        {
+                            normalizedItems ??= items.ToArray();
+                            normalizedItems[i + 1] = shared;
+                        }
                         file = shared;
                     }
                     pairs.Add((name, file));
                 }
+
+                return normalizedItems;
             }
         }
 
@@ -181,16 +231,7 @@ public sealed partial class PdfDocument
                 fields["Info"] = fields["OutputConditionIdentifier"] = new PdfString(Encoding.ASCII.GetBytes("sRGB IEC61966-2.1"));
             }
             intents.Add(Add(new PdfDictionary(fields)));
-            catalog["OutputIntents"] = Store(original, new PdfArray(intents));
-        }
-
-        // Revise existing indirect objects at their original number and generation. A fresh
-        // stream requires an indirect reference even when its catalog entry was absent.
-        private PdfValue Store(PdfValue? original, PdfValue replacement, ReadOnlyMemory<byte>? data = null)
-        {
-            if (original is not PdfRef reference) return data is null ? replacement : Add(replacement, data);
-            objects.Add(new PdfWriteObject(reference, replacement, data));
-            return reference;
+            catalog["OutputIntents"] = CopyOnWrite(original, new PdfArray(intents));
         }
     }
 }

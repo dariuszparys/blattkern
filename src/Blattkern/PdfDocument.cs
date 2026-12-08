@@ -4,9 +4,9 @@ namespace Blattkern;
 
 public sealed class PdfAttachmentHandle
 {
-    internal PdfAttachmentHandle(object owner, PdfRef reference) => (Owner, Reference) = (owner, reference);
+    internal PdfAttachmentHandle(object owner, PdfValue reference) => (Owner, Reference) = (owner, reference);
     internal object Owner { get; }
-    internal PdfRef Reference { get; }
+    internal PdfValue Reference { get; }
 }
 
 public sealed partial class PdfDocument : IDisposable
@@ -54,6 +54,38 @@ public sealed partial class PdfDocument : IDisposable
 
         using var syntax = new PdfSyntax(input, cancellationToken);
         return attachments = new AttachmentDiscovery(this, syntax, cancellationToken).Read();
+    }
+
+    /// <summary>Lists all document-level file specifications, including direct dictionaries and references
+    /// without embedded data. Tree key positions follow stored traversal order even in an unsorted tree.
+    /// Payload and media metadata are not resolved during this operation.</summary>
+    public IReadOnlyList<PdfAttachment> ListFileSpecifications(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var syntax = new PdfSyntax(input, cancellationToken);
+        return new AttachmentDiscovery(this, syntax, cancellationToken, specifications: true).Read();
+    }
+
+    /// <summary>Reads the Unicode embedded payload when present, then the standard one. Returns null when
+    /// the specification has no embedded stream. The returned bytes are owned by the caller.</summary>
+    public ReadOnlyMemory<byte>? ReadEmbeddedFile(PdfAttachmentHandle handle, CancellationToken cancellationToken = default)
+    {
+        ValidateHandle(handle);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var syntax = new PdfSyntax(input, cancellationToken);
+        var file = Dictionary(handle.Reference, syntax);
+        if (file.Entries.GetValueOrDefault("EF") is not { } entry || Value(entry, syntax) is not PdfDictionary embedded)
+            return null;
+        var stream = Stream("UF") ?? Stream("F");
+        return stream is null ? (ReadOnlyMemory<byte>?)null : PdfStreams.ReadEmbedded(stream, syntax, r => index.Resolve(r, syntax));
+
+        PdfIndirect? Stream(string key)
+        {
+            if (embedded.Entries.GetValueOrDefault(key) is not PdfRef reference) return null;
+            var target = index.Resolve(reference, syntax);
+            return target.StreamOffset.HasValue ? target : null;
+        }
     }
 
     public void CopyAttachmentTo(PdfAttachmentHandle handle, Stream destination, CancellationToken cancellationToken = default)

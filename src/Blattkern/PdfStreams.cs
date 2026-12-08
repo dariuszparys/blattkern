@@ -3,7 +3,7 @@ using System.IO.Compression;
 
 namespace Blattkern;
 
-internal static class PdfStreams
+internal static partial class PdfStreams
 {
     internal const int MaxDecodedBytes = 64 << 20;
     private readonly record struct Encoding(long Offset, long Length, bool Flate, bool Png);

@@ -99,16 +99,17 @@ internal sealed class PdfSyntax : IDisposable
         };
     }
 
-    private PdfSyntax(PdfSyntax parent, byte[] bytes, int start, int count)
+    private PdfSyntax(PdfSyntax parent, ReadOnlyMemory<byte> bytes)
     {
         budget = parent.budget;
         cancellation = parent.cancellation;
-        window = bytes.AsMemory(start, count);
-        windowLength = count;
-        Length = count;
+        window = bytes;
+        windowLength = bytes.Length;
+        Length = bytes.Length;
     }
 
-    internal PdfSyntax DecodedSlice(byte[] bytes, int start, int count) => new(this, bytes, start, count);
+    internal PdfSyntax DecodedSlice(byte[] bytes, int start, int count) => new(this, bytes.AsMemory(start, count));
+    internal PdfSyntax DecodedSlice(ReadOnlyMemory<byte> bytes) => new(this, bytes);
     internal PdfObjectStreams.Container? CachedContainer { get; set; }
     internal CancellationToken Cancellation => cancellation;
 

@@ -193,7 +193,7 @@ internal sealed class PdfIndex
         var header = syntax.ReadSpan(0, 9);
         if (!header.StartsWith("%PDF-"u8) || header[6] != '.' || header[8] is not (10 or 13))
             throw Malformed("Invalid PDF header.");
-        if (!(header[5] == '1' && header[7] is >= (byte)'4' and <= (byte)'7') &&
+        if (!(header[5] == '1' && header[7] is >= (byte)'0' and <= (byte)'7') &&
             !(header[5] == '2' && header[7] == '0'))
             throw new PdfException(PdfErrorCode.UnsupportedFeature, "Unsupported PDF version.");
         return (header[5] - '0') * 10 + header[7] - '0';

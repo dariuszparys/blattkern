@@ -1,0 +1,121 @@
+"""Build and run independent JIT and Native AOT consumers against one Blattkern package."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import xml.etree.ElementTree as ET
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ["-c", "Release", "--disable-build-servers", "-m:1"]
+
+
+def host_rid():
+    info = subprocess.check_output(["dotnet", "--info"], text=True, cwd=ROOT,
+                                   env={**os.environ, "DOTNET_CLI_UI_LANGUAGE": "en-US"})
+    match = re.search(r"^\s*RID:\s*(\S+)", info, re.MULTILINE)
+    if not match or match[1] not in {"linux-x64", "osx-arm64", "win-x64"}:
+        raise ValueError(f"Unsupported test RID: {match[1] if match else 'unknown'}")
+    return match[1]
+
+
+def sole_package(directory):
+    packages = list(directory.glob("*.nupkg"))
+    if len(packages) != 1:
+        raise ValueError(f"Expected exactly one .nupkg in {directory}, found {len(packages)}.")
+    return packages[0]
+
+
+def prepare_package(work, feed, supplied):
+    if supplied is None:
+        source = ROOT / "src/Blattkern"
+        copied = work / "src/Blattkern"
+        copied.mkdir(parents=True)
+        for path in [*source.glob("*.cs"), source / "Blattkern.csproj"]:
+            shutil.copy2(path, copied)
+        shutil.copy2(ROOT / "README.md", work)
+        subprocess.run(["dotnet", "pack", copied, *BUILD, "-o", feed], check=True, cwd=ROOT)
+    else:
+        shutil.copy2(sole_package(supplied) if supplied.is_dir() else supplied, feed)
+
+    with zipfile.ZipFile(sole_package(feed)) as archive:
+        if "lib/net10.0/Blattkern.dll" not in archive.namelist():
+            raise ValueError("Missing lib/net10.0/Blattkern.dll in package.")
+        [spec] = [name for name in archive.namelist() if name.endswith(".nuspec")]
+        metadata = ET.fromstring(archive.read(spec)).find("{*}metadata")
+        if metadata is None or metadata.findtext("{*}id") != "Blattkern" or metadata.findall(".//{*}dependency"):
+            raise ValueError("Expected the Blattkern package without runtime dependencies.")
+        version = metadata.findtext("{*}version")
+        if not version:
+            raise ValueError("Package version is missing.")
+        return version
+
+
+def write_restore_config(work, feed):
+    # Keep SDK packs available from the active package cache. The specific Blattkern mapping
+    # takes precedence over both wildcard sources; builds also get a fresh global packages directory.
+    cache = Path(os.environ.get("NUGET_PACKAGES") or Path.home() / ".nuget/packages").resolve()
+    if not cache.is_dir():
+        cache = work / "empty-cache"
+        cache.mkdir()
+    config = ET.Element("configuration")
+    sources = ET.SubElement(config, "packageSources")
+    ET.SubElement(sources, "clear")
+    mapping = ET.SubElement(config, "packageSourceMapping")
+    for key, value, pattern in [("built", feed, "Blattkern"), ("cached", cache, "*"),
+                                ("nuget.org", "https://api.nuget.org/v3/index.json", "*")]:
+        ET.SubElement(sources, "add", key=key, value=str(value))
+        source = ET.SubElement(mapping, "packageSource", key=key)
+        ET.SubElement(source, "package", pattern=pattern)
+    path = work / "NuGet.Config"
+    ET.ElementTree(config).write(path, encoding="utf-8", xml_declaration=True)
+    return path
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report_directory", nargs="?", type=Path)
+    parser.add_argument("package", nargs="?", type=Path, help=".nupkg file or directory containing one package")
+    args = parser.parse_args()
+    rid = host_rid()
+    output = (args.report_directory or ROOT / "artifacts/package-checks" / rid).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory() as temporary:
+        work = Path(temporary).resolve()
+        feed = work / "feed"
+        feed.mkdir()
+        version = prepare_package(work, feed, args.package)
+        consumer = work / "consumer"
+        consumer.mkdir()
+        shutil.copy2(ROOT / "src/Blattkern.Cli/Program.cs", consumer)
+        project = ET.fromstring("""<Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
+            <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+            <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+            <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+            <IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+          </PropertyGroup>
+        </Project>""")
+        ET.SubElement(ET.SubElement(project, "ItemGroup"), "PackageReference", Include="Blattkern", Version=f"[{version}]")
+        ET.ElementTree(project).write(consumer / "Consumer.csproj", encoding="utf-8", xml_declaration=True)
+        env = {**os.environ, "NUGET_PACKAGES": str(work / "packages")}
+        restore_config = f"-p:RestoreConfigFile={write_restore_config(work, feed)}"
+        jit, native = work / "jit", work / "native"
+        subprocess.run(["dotnet", "build", consumer, *BUILD, restore_config, "-o", jit], check=True, cwd=ROOT, env=env)
+        subprocess.run(["dotnet", "publish", consumer, *BUILD, restore_config, "-r", rid,
+                        "-p:PublishAot=true", "-o", native], check=True, cwd=ROOT, env=env)
+        executable = "Consumer.exe" if rid == "win-x64" else "Consumer"
+        subprocess.run([sys.executable, ROOT / "tests/package_roundtrip.py", jit / executable,
+                        native / executable, feed, rid, output / "report.json"], check=True, cwd=ROOT)
+        if os.environ.get("CHECK_WRITER_LAYOUTS") == "1":
+            subprocess.run([sys.executable, ROOT / "tests/writer.py", native / executable], check=True, cwd=ROOT)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,150 @@
+# Blattkern — Native AOT PDF Library Technical Specification
+
+**Status** Opt-in prerelease · **Package** `Blattkern` `0.1.0-alpha.1` · **Target** .NET 10 / C# 14 · **Proposed license** Apache-2.0
+
+## 1. Product and first use case
+
+Build a standalone managed PDF library for fast, low-allocation inspection and targeted updates. The first useful workflow is to open an existing PDF, list and extract its document-level attachments, and append an embedded file without rendering or rewriting the pages. Raitung is the first consumer, not a dependency or a constraint on the core API.
+
+The public release requires a reusable NuGet package, a Native AOT smoke-test CLI, publicly reproducible benchmarks and documented format limits. This repository records the prerelease evidence for warm, in-memory invoice extraction against Raitung’s pinned PdfPig-based implementation. [Release decision and feature matrix](../benchmarks/RELEASE-DECISION.md)
+
+### In scope
+
+| Area | v0.1 contract |
+| --- | --- |
+| Input | Unencrypted, seekable PDFs using a documented subset of PDF 1.4–1.7 and 2.0, from memory, a file or a stream |
+| Structure | Classic cross-reference tables, xref streams, hybrid references, object streams and revision chains |
+| Reading | Document-level EmbeddedFiles name tree and catalog AF array, attachment metadata and decoded bytes, and access to the catalog XMP packet |
+| Writing | Add one document-level attachment per operation by incremental update; optional caller-supplied replacement XMP packet |
+| Integration | Raitung round trip with one pinned Factur-X profile on known-good PDF/A-3b carriers, verified externally |
+| Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
+
+### Out of scope
+
+Rendering, layout and text extraction, OCR, font interpretation, annotations and page-level attachments, forms, redaction, encryption, editing digitally signed files, full rewrites, PDF repair, PDF/A conversion and an internal PDF/A validator. Do not promise support for every object/filter combination merely because a file opens. PDF/A conformance is not inferred from XMP or the presence of an attachment.
+
+## 2. Architecture
+
+| Layer | Responsibility |
+| --- | --- |
+| Byte source | Positional reads with 64-bit offsets and bounded slices; allow a zero-copy read path for caller-owned memory; do not copy the full input merely to open it |
+| Syntax | Span-based tokenization of PDF names, strings, numbers, arrays, dictionaries, references and stream headers; preserve raw forms where needed for faithful rewrite of touched structures |
+| Index | Read xref sections at open and resolve referenced objects on demand by object number and generation |
+| Document | Build only the reachable graph needed for the catalog, name tree, associated files and metadata; expose attachment descriptors, not parser internals |
+| Writer | Plan and validate one update before output; preserve untouched dictionaries and references; serialize new and revised objects and append a minimal xref/trailer |
+| Consumer adapter | Raitung supplies invoice XML bytes and profile-specific filename, MIME type, AF relationship and XMP; the core does not interpret invoice data |
+
+No global mutable caches. A document instance is disposable and not thread-safe in v0.1. Independent documents may be processed concurrently. Use pooled scratch buffers only where measurements justify them. Borrowed buffers must not escape their lifetime. Keep Bash, BenchmarkDotNet and external validators in tooling or tests, not in the distributed package.
+
+### Reader rules
+
+1. Locate the final `%%EOF` and `startxref`. Resolve entries newest first by object number, including free entries that mask older live objects. In a hybrid revision consult the primary table, its `/XRefStm` companion, then the table trailer’s `/Prev`. Treat conflicting definitions within the same table/companion pair as unsupported in v0.1. Check offset bounds and cycles. A linearized PDF can legitimately have a forward `/Prev` from its first-page section. [ISO 32000-1, §§7.5.5–7.5.8 and Annex F](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf)
+2. Resolve the effective trailer and reject encrypted input at open (`ProtectedDocument`). A higher catalog `/Version` can raise the header version. For xref streams, validate the `/W` field widths, the `/Index` ranges (default `[0 /Size]`) and the decoded record count. For a compressed object, check generation zero, the object-stream `/N` and `/First`, and the object number at the indexed slot. Attachment discovery and extraction never traverse page content.
+3. Use the encoded `/Length` to delimit stream data and verify the closing token at that boundary. Accept indirect lengths on ordinary streams. Support unfiltered data and a single `/FlateDecode`, including its one-element array form. Predictor 1 (no prediction) works on all required streams. Xref streams also support PNG predictors 10–15 with one 8-bit component and one complete xref record per row. Exercise every PNG row filter. Other predictors or filter chains on a requested stream return `UnsupportedFeature`. Listing an attachment never requires decoding its payload.
+4. Walk both the catalog’s `/Names` → `/EmbeddedFiles` tree and `/AF` array. List each embedded Filespec reference once, aggregating its tree keys and discovery flags. Distinct Filespecs remain distinct even if their names or payloads match. Preserve each tree key and its traversal position separately from the `/UF` and `/F` names. For display prefer `/UF`, then `/F`, then the first tree key. List in first-key order, followed by AF-only entries in array order. Skip external-only associations.
+5. Extract through the Filespec’s `/EF` dictionary. Accept `/EF/F` when a Unicode display name is present, and `/EF/UF` when supplied. If these point to different streams, v0.1 reports `UnsupportedFeature` for that extraction. The same applies to a stream dictionary with its own `/F` pointing to external data. Treat a dangling stream reference or malformed tree on the requested path as `MalformedPdf`. Never search external locations or scan the file to repair an offset.
+
+### Incremental writer rules
+
+| Carrier | Attachment registration | Filename entries |
+| --- | --- | --- |
+| Ordinary PDF 1.4–1.6 | EmbeddedFiles name tree only | Printable ASCII `/F` |
+| Ordinary PDF 1.7 | EmbeddedFiles name tree only | `/F` and Unicode `/UF` |
+| PDF 2.0 | Name tree, plus catalog `/AF` when a relationship is supplied | `/F` and `/UF` |
+| Explicit PDF/A-3 pilot (PDF 1.7 carrier) | Both registrations and a profile-appropriate relationship | `/F` and `/UF` |
+
+A requested association writes `/AFRelationship` on the same indirect Filespec that both registrations reference. Reject incompatible carrier/relationship combinations before output. Encode the parameter-free MIME type as a PDF name, so `text/xml` becomes `/text#2Fxml`. [PDF Association guidance on associated files](https://pdfa.org/resource/pdf-2-0-application-note-002-associated-files/) · [ISO 32000-2 syntax corrections, Tables 43–45](https://pdf-issues.pdfa.org/32000-2-2020/clause07.html)
+
+- Copy the original bytes verbatim as the prefix of a **new output**. Append new and revised indirect objects, the xref and trailer information, `startxref` and `%%EOF`. Write a binary revision only when the original header has the binary-data comment required by the effective PDF version. Ordinary text-only carriers without that marker accept text-only revisions. The explicit PDF/A-3 workflow requires four high bytes immediately after the second line’s percent sign, even for text-only revisions. [ISO 32000-2 syntax corrections, §7.5.2](https://pdf-issues.pdfa.org/32000-2-2020/clause07.html) · [Writer header checks](../tests/writer_bounds.py)
+- Revisions of existing objects retain their number and generation, including objects moved out of an object stream. Allocate fresh numbers from the previous `/Size`. Preserve applicable trailer entries, including `/Root` and existing `/Info`. Set `/Prev` to the previous primary xref offset and `/Size` to one greater than the highest object number across all revisions.
+- Write the new and revised objects outside object streams. When the latest primary xref is a table (including hybrid inputs), append a classic table. The previous table still locates its own companion. When the latest primary xref is a stream, append an xref stream with its own entry. Recompute section-specific keys and offsets. Reject values that cannot fit a classic entry. [ISO 32000-1, §§7.5.4–7.5.8](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=48)
+- Use the filename as the new tree key. Encode printable ASCII directly and other supported names as UTF-16BE with a BOM. For a Unicode filename, retain the original in `/UF` and replace each non-ASCII scalar with an underscore in the `/F` fallback. Point both `/EF` entries at the same stream when both names are present. Compare keys by unsigned PDF string bytes after lexical unescaping. A shorter equal prefix sorts first. Reject an existing identical key with `DuplicateAttachment`. Maintain non-root `/Limits` and preserve sibling name trees, prior associations and unrelated catalog entries.
+- Preserve catalog XMP by default. A caller-supplied complete packet goes into a new `/Type /Metadata`, `/Subtype /XML` stream referenced by the updated catalog. The caller owns the packet’s meaning. Preserve the carrier’s output intents, fonts and page content.
+- Preserve the first byte string of a valid trailer `/ID`. If the ID is absent where optional, derive the first 16 bytes from SHA-256 of the original file. For the updated second ID use the first 16 bytes of SHA-256 over the output from offset zero through the last appended non-xref object, inclusive of its terminating line ending. Reject a malformed ID or a carrier missing a profile-required ID. Use invariant formatting, fixed object order, uncompressed new payloads and only caller-supplied timestamps. Identical inputs and options must yield identical bytes on the same library/runtime build.
+- Reject signed inputs for writing, including certification signatures and document timestamps. Check catalog permissions and the AcroForm field tree, including inherited `/FT /Sig` and its signature value, across the revision history. An empty signature field alone does not establish a signature. Refuse the update when protection status cannot be established within the limits. Linearized inputs are read-only in v0.1. Earlier revisions remain readable, which rules out deletion and redaction by this writer.
+
+## 3. Public API
+
+This example opens a caller-owned seekable stream, copies the first attachment if present and writes a new PDF with one added attachment. [Reader API](../src/Blattkern/PdfDocument.cs) · [Writer API](../src/Blattkern/PdfDocument.Write.cs)
+
+~~~csharp
+using Blattkern;
+
+using var pdf = PdfDocument.Open(input, leaveOpen: true, cancellationToken: cancellationToken);
+
+IReadOnlyList<PdfAttachment> attachments = pdf.ListAttachments(cancellationToken);
+if (attachments.Count > 0)
+{
+    // Use the handle, never the display name as a filesystem path.
+    pdf.CopyAttachmentTo(attachments[0].Handle, destination, cancellationToken);
+}
+
+pdf.WriteWithAttachment(
+    request: new PdfAttachmentRequest(fileName, mediaType, content, contentLength),
+    destination: updatedPdf,
+    options: PdfWriteOptions.Default,
+    cancellationToken: cancellationToken);
+~~~
+
+- **Opening.** Provide path, `ReadOnlyMemory<byte>` and readable, seekable `Stream` overloads. Each represents a complete PDF starting at offset zero. Borrowed memory and stream contents must stay stable until disposal. Operations may change the source stream position. The path overload owns its file handle. The stream overload closes its source on disposal unless `leaveOpen` is set.
+- **Discovery.** Return an empty list when no embedded files are present. Each descriptor exposes the document-scoped handle, display name, aliases and discovery flags from §2, plus available MIME type, relationship and declared decoded size. Treat the size as unverified metadata until extraction. Foreign handles are argument errors. Operations after disposal throw `ObjectDisposedException`. Consumers select among matching descriptors before requesting bytes.
+- **Reading bytes.** `CopyAttachmentTo` writes decoded bytes to a writable destination at its current position. `ReadAttachment(handle, cancellationToken)` returns owned decoded bytes as `ReadOnlyMemory<byte>` that remain valid after document disposal. Both paths enforce the same limits. `TryCopyCatalogXmpTo(destination, cancellationToken)` copies the decoded metadata packet under the same limits and returns false only when absent. An unreadable packet produces a diagnostic.
+- **Writing.** `PdfAttachmentRequest` takes a filename, MIME type, readable stream and nonnegative `long contentLength`. The relationship and modification time are optional for ordinary attachments. Consume exactly the declared length from the current cursor, looping on short reads and throwing `EndOfStreamException` on premature EOF. The content may be non-seekable and stays open. `PdfWriteOptions` selects the carrier workflow and accepts an optional complete XMP packet.
+- **Destinations.** All output streams stay open and must use separate storage from the PDF and attachment inputs. Reject detectable aliases. A whole-PDF destination must be empty and at offset zero on entry. For a non-seekable sink the caller guarantees that condition and the writer tracks emitted bytes. After failure or cancellation a stream may contain a prefix. The file overload writes to a unique temporary sibling, closes it, then publishes it without overwriting an existing file. On failure it cleans up its own temporary file.
+- **Errors.** A typed exception identifies expected PDF failures with a stable code (`MalformedPdf`, `UnsupportedFeature`, `LimitExceeded`, `DuplicateAttachment` or `ProtectedDocument`). I/O failures, caller argument errors and cancellation retain their .NET semantics. Report an offset or object ID when useful. Diagnostics omit attachment contents by default.
+
+## 4. Resource limits and privacy
+
+Treat every PDF and attachment as untrusted. Enforce checked arithmetic, bounded recursion or explicit stacks, bounded caches and a single operation budget across nested work. Count decoded bytes cumulatively, including object streams and xref data, not only the final attachment. Limit source bytes, revision count, object count, tree depth, object-stream expansion and decoded bytes. Check cancellation during long reads and decompression. No JavaScript, external file lookup, URI fetch, or automatic extraction to disk.
+
+**Prerelease limits.** Allow 512 MiB per input or output PDF, 64 revisions, 250,000 xref entries examined across sections and 64 levels of nesting. Each operation may read up to 512 MiB of encoded stream data and decode up to 256 MiB in total, with a 64 MiB decoded limit per stream. Cap a new attachment at 64 MiB and a replacement XMP packet at 4 MiB. Count work against the budget even when several references lead to the same data being decoded again. Validate declared counts, lengths and computed ranges before allocating. A sparse `/Size` alone must never trigger allocation proportional to its value.
+
+Preflight declared write sizes, and account for the original prefix, new objects and trailer in the output limit. Enforce limits during copying and decoding as well as during planning. Exceeding a resource ceiling yields `LimitExceeded`. Use synthetic or clearly redistributable fixtures and keep customer invoices out of public tests and benchmarks. The frozen corpus includes a 62,913,801-byte invoice, and the boundary tests cover the decoded-stream and whole-output limits. [Corpus manifest](../benchmarks/corpus/manifest.json) · [Owned extraction checks](../tests/ReaderChecks/OwnedAttachmentChecks.cs) · [Writer boundary checks](../tests/WriterChecks/Program.cs)
+
+## 5. Raitung integration
+
+The verified pilot uses **Factur-X 1.09.2 / ZUGFeRD 2.5.2, EN 16931**. Its redistributable German invoice has matching visible PDF and CII XML content. The input is a verified PDF/A-3b carrier at effective PDF 1.7 with an output intent and no existing invoice attachment. The pilot manifest pins the fixture origin, hashes, Raitung commit, validation artefacts and tool versions. [Pilot manifest](../pilot/reports/manifest.json) · [Official joint publication](https://fnfe-mpe.org/factur-x/factur-x_en/) · [Raitung’s profile definitions](https://github.com/dariuszparys/raitung/blob/57fa70272d86f19f01b3017396a59ae2e59af3d8/src/Raitung/CodeLists/InvoiceProfiles.cs)
+
+1. Keep the adapter opt-in. For `HybridPdf.Extract`, trim each tree key, `/UF` and `/F` and compare case-insensitively. Rank `factur-x.xml`, `zugferd-invoice.xml`, then `xrechnung.xml`. For equal rank prefer an AF-associated candidate, then the earliest matching entry in Raitung’s traversal order. Preserve the consumer’s null result for a missing invoice. Before adding an invoice, reject any recognized existing invoice name. The core’s duplicate-key check alone cannot catch these aliases. [Raitung extraction and selection](https://github.com/dariuszparys/raitung/blob/57fa70272d86f19f01b3017396a59ae2e59af3d8/src/Raitung.Pdf/HybridPdf.cs)
+2. Read the carrier XMP and let Raitung merge its Factur-X extension schema and properties, preserving unrelated metadata. Supply the complete packet, the XML bytes and an explicit timestamp for `/Params/ModDate`. For this fixture use `factur-x.xml`, `text/xml` and `/Alternative`. Assert XMP `DocumentType=INVOICE`, `DocumentFileName=factur-x.xml`, `Version=1.0` and `ConformanceLevel=EN 16931`. [Raitung hybrid writer](https://github.com/dariuszparys/raitung/blob/57fa70272d86f19f01b3017396a59ae2e59af3d8/src/Raitung.Pdf/Internal/HybridWriter.cs)
+3. Validate **both** the carrier and the result with `verapdf --flavour 3b`. Require a completed, compliant report for each. Reopen the result independently, check that the tree and catalog `/AF` point to the same Filespec and that its filename, relationship and MIME type agree with the pilot settings. Compare the extracted XML byte-for-byte with the input and run Raitung’s profile-specific XSD and business-rule validation on those extracted bytes. Retain the reports and input/output hashes. [veraPDF CLI and report fields](https://docs.verapdf.org/cli/validation/)
+4. Route only the covered carriers through the adapter after parity tests pass. Raitung retains its existing path for other inputs, its carrier preflight, output-intent handling and PdfPig-based visible-text extraction for `CheckConsistency`. Replacing visible-text extraction requires a separate milestone.
+
+## 6. Benchmark and release gates
+
+Measure **open + extract one invoice**, **list only**, and **append one attachment** separately. Freeze a corpus covering classic xref, xref/object streams, prior revisions, many pages and large embedded files before timing. Use Raitung commit `57fa70272d86f19f01b3017396a59ae2e59af3d8` with its exact PdfPig pin for the initial baseline. [Raitung package versions](https://github.com/dariuszparys/raitung/blob/57fa70272d86f19f01b3017396a59ae2e59af3d8/Directory.Packages.props)
+
+For extraction, compare `HybridPdf.Extract(byte[])` with a fresh document that selects the same invoice and materializes the same decoded bytes. Verify the payload hash outside the timed interval. Compare `HybridPdf.Create` with the adapter only when both perform equivalent preflight, metadata and output work. Report the core append benchmark separately. Match runtime mode, input and destination strategy for every ratio. Separate file I/O and whole-process startup from in-memory timings.
+
+**Decision threshold.** On the declared extraction corpus, aim for elapsed time and managed allocated bytes each at or below 50% of baseline. Take the median per fixture and the geometric mean of the per-fixture ratios for each metric. If either allocation median is zero, apply the 50% test directly to that byte pair and aggregate the remaining positive pairs. Publish every row, including errors. A missing or incorrect payload invalidates the comparison. Record fixture hashes and sizes, machine/OS/CPU, SDK, runtime mode, exact commits, commands, warm/cold definitions and raw results. Report tail latency only for a suitable measured workload. If correctness passes but the speed target misses, label the package experimental and profile before making performance claims.
+
+The optimized extractor passed both gates on the nine pinned PDFs under Release JIT on macOS arm64. Elapsed time was 30.08% of the pinned baseline and managed allocation on the calling thread was 36.14%, using the geometric means above. The release decision approves the existing opt-in Raitung pilot. [Measured results](../benchmarks/results/2026-12-08-optimized/summary.md) · [Raw samples](../benchmarks/results/2026-12-08-optimized/raw.csv) · [Release decision](../benchmarks/RELEASE-DECISION.md)
+
+### Acceptance checklist
+
+- [x] **Reader.** Cover table, stream and hybrid xrefs, mixed and repeated revisions, a freed object shadowing an older definition, linearization, compressed Filespecs and all supported predictors. Include nested name trees, aliases, AF-only entries, duplicate display names, escaped and Unicode filenames, and a binary payload containing the literal bytes `endstream`. Verify exact decoded hashes. [Fixture and CLI checks](../tests/smoke.py) · [Discovery and handle checks](../tests/ReaderChecks/Program.cs)
+- [x] **Writer.** On every supported fixture layout append twice with different keys, checking each input is the exact prefix of its output. Repeating an identical operation on the same input gives the same hash. Verify `/Info`, unrelated name trees, page references and existing or replaced XMP. Require `qpdf --suppress-recovery --check output.pdf` to exit cleanly. List tree keys with `--list-attachments` and compare the hash from `--show-attachment=<key>` with the expected bytes for each old and new tree entry. Inspect catalog-only associations separately. [qpdf and Poppler layout checks](../tests/writer.py) · [Writer API and XMP checks](../tests/WriterChecks/Program.cs) · [qpdf inspection options](https://qpdf.readthedocs.io/en/stable/cli.html#option-show-attachment)
+- [x] **Failure handling.** Assert stable diagnostics for conflicting xref entries, stale generations, truncated streams, duplicate keys, unsupported filters and protected inputs. Exercise limits exactly at and one past the boundary, cancellation during copying, short reads and premature EOF. A listing must succeed when only a payload’s filter is unsupported. Test linearized read success and write refusal, signed versus empty signature fields, and a competing file publisher. Check buffer cleanup and that a failed file operation publishes no partial output. [Reader error cases](../tests/smoke.py) · [Writer history and limits](../tests/writer_bounds.py) · [File publication and cancellation](../tests/WriterChecks/Program.cs)
+- [x] **Invoice pilot.** Run the carrier, attachment/XMP and extracted-invoice checks from §5. Archive all reports against the exact fixture hashes. [Carrier veraPDF report](../pilot/reports/verapdf-carrier.xml) · [Result veraPDF report](../pilot/reports/verapdf-invoice.xml) · [Invoice validation](../pilot/reports/invoice-validation.json) · [Fixture and report hashes](../pilot/reports/manifest.json)
+- [x] **Deployment.** Pack the `net10.0` library with `IsAotCompatible=true` and inspect the NuGet dependency list. Build the smoke CLI from that package with `PublishAot=true`. Fail on trimming or AOT warnings in the library and consumer. Extract a golden payload, append another attachment, reopen and verify both hashes in JIT and Native AOT. The original reports cover macOS arm64 on Apple silicon and Linux x64 under emulation. CI packs on Windows x64 and verifies the same archive on Windows x64, Linux x64 and macOS arm64. [CI workflow](../.github/workflows/ci.yml) · [Package verification script](../tests/package-consumer.py) · [macOS report](../benchmarks/results/2026-12-08-optimized/package-osx-arm64.json) · [Linux report](../benchmarks/results/2026-12-08-optimized/package-linux-x64.json) · [Runner details](../tests/reports/README.md)
+- [x] **Release decision.** Record the benchmark report, feature matrix and unsupported cases in this repository. Passing benchmarks cannot waive a correctness gate. [Measurements](../benchmarks/results/2026-12-08-optimized/summary.md) · [Verified scope and unsupported cases](../benchmarks/RELEASE-DECISION.md#scope-of-the-prerelease)
+- [ ] **Public release.** Publish the reusable NuGet package and make the benchmark report, corpus, raw results, reproduction commands and supported-feature matrix publicly accessible.
+
+## 7. Implementation milestones
+
+| Completed step | Outcome | Evidence |
+| --- | --- | --- |
+| 1. Vertical slice | The Native AOT CLI extracts the golden XML from a classic-xref PDF. The pinned Raitung run establishes the original baseline. | [Classic fixture](../fixtures/classic-invoice.pdf) · [Expected SHA-256](../fixtures/factur-x.xml.sha256) · [Baseline samples](../benchmarks/raitung-classic.csv) |
+| 2. Reader coverage | Xref streams, hybrid references, compressed objects, revisions and bounded name-tree/AF discovery are covered. | [Generated fixtures](../fixtures/reader_cases.py) · [Extraction and error checks](../tests/smoke.py) · [Discovery checks](../tests/ReaderChecks/Program.cs) |
+| 3. Incremental writer | Appends preserve the original prefix. Independent readers checked repeated writes across 22 fixture layouts. | [Layout checks](../tests/writer.py) · [Recorded verification](../benchmarks/RELEASE-DECISION.md#scope-of-the-prerelease) |
+| 4. Consumer pilot | The pinned Factur-X invoice completed the PDF/A-3b and invoice-validation round trip. Package consumers passed JIT and Native AOT checks on both recorded targets. | [Pilot reports and reproduction](../pilot/README.md) · [macOS package report](../benchmarks/results/2026-12-08-optimized/package-osx-arm64.json) · [Linux package report](../benchmarks/results/2026-12-08-optimized/package-linux-x64.json) |
+| 5. Release decision | Allocation profiling led to an optimized extractor that met both corpus targets. The decision retains the opt-in prerelease and existing pilot scope. | [Initial measurements](../benchmarks/results/2026-12-08/summary.md) · [Optimized measurements](../benchmarks/results/2026-12-08-optimized/summary.md) · [Release decision](../benchmarks/RELEASE-DECISION.md) |
+
+The first issue also established the CLI’s distinct failure outcomes for a missing attachment and a truncated PDF. Both cases remain in the smoke suite. [Empty fixture](../fixtures/no-attachment.pdf) · [Truncated fixture](../fixtures/truncated.pdf) · [CLI checks](../tests/smoke.py)
+
+## References
+
+- [ISO 32000-2 and corrections](https://pdfa.org/resource/iso-32000-2/), with PDF 1.7 behavior governed by ISO 32000-1. Verify the supported feature matrix against the normative editions and relevant errata.
+- [ISO 19005-3: PDF/A-3](https://www.iso.org/standard/57229.html) and [veraPDF validation rules](https://docs.verapdf.org/validation/).
+- [Microsoft Native AOT guidance](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/) and [Raitung](https://github.com/dariuszparys/raitung).
+- Implementation references: [hayro-syntax](https://docs.rs/hayro-syntax/latest/hayro_syntax/) for reader design, [lopdf](https://docs.rs/lopdf/latest/lopdf/) for object/index models, and [LibPDF](https://github.com/LibPDF-js/core) for incremental edits. Prefer an original C# implementation. Review file-level licenses and retain required notices before copying code or importing fixtures. These projects are references, not runtime dependencies.

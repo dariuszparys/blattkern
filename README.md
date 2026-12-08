@@ -4,6 +4,10 @@ Blattkern is a .NET 10 library for listing, extracting and appending document-le
 
 **Release status: opt-in prerelease (0.1.0-alpha.1).** On nine hash-pinned PDFs, warm in-memory extraction used 36.14% of the pinned Raitung baseline’s managed allocation and 30.08% of its elapsed time. Both met the 50% target. The Raitung pilot covers the externally validated carriers. [Release decision and feature matrix](benchmarks/RELEASE-DECISION.md) · [Per-fixture measurements](benchmarks/results/2026-12-08-optimized/summary.md)
 
+## Get the private prerelease
+
+Open a successful **Prerelease package** run for the commit you want and download **Blattkern-package** under **Artifacts**. The Windows x64 runner creates the `.nupkg` once. Windows x64, Linux x64 and macOS arm64 then verify its SHA-256 and test it with JIT and Native AOT. Each platform uploads its own consumer report. The artifact includes `SHA256SUMS`; you can compare it with `Get-FileHash *.nupkg -Algorithm SHA256` in PowerShell or run `shasum -a 256 -c SHA256SUMS` on macOS. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
+
 ## Extract the fixture
 
 From the repository root, build and publish the CLI on the machine where it will run. Use the .NET 10 SDK and the platform’s Native AOT compiler prerequisites. [Native AOT build prerequisites](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/#prerequisites)

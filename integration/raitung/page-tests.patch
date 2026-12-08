@@ -1,0 +1,41 @@
+--- a/tests/Raitung.Pdf.Tests/PageTextTests.cs
++++ b/tests/Raitung.Pdf.Tests/PageTextTests.cs
+@@ -1,7 +1,10 @@
+ using Raitung.Pdf.Internal;
+ using Raitung.Pdf.Tests.Carriers;
+-using UglyToad.PdfPig.Content;
+-using UglyToad.PdfPig.Core;
++using Blattkern;
++using TextRenderingMode = Blattkern.PdfTextRenderingMode;
++using TextOrientation = Blattkern.PdfGlyphOrientation;
++using PdfPoint = Blattkern.PdfPagePoint;
++using PdfRectangle = Blattkern.PdfPageBounds;
+ using UglyToad.PdfPig.Tokens;
+ 
+ namespace Raitung.Pdf.Tests;
+@@ -123,11 +126,12 @@
+     [Fact]
+     public void Page_that_cannot_be_read_is_reported_and_the_others_are_read()
+     {
+-        using var carrier = Carrier.Open(CarrierFactory.PagesImagesTransparency());
+-
++        using var carrier = PdfDocument.Open(CarrierFactory.PagesImagesTransparency(), TestContext.Current.CancellationToken);
++
++        var pages = carrier.ReadPageEvidence(TestContext.Current.CancellationToken);
+         var text = PageTextReader.Read(3, number => number == 2
+-            ? throw new InvalidOperationException("Unreadable content.")
+-            : carrier.Document.GetPage(number));
++            ? new PdfPageEvidence(2, default, 0, [], 0, PdfErrorCode.MalformedPdf)
++            : pages[number - 1]);
+ 
+         Assert.Equal(TextReadability.PageNotReadable, text.Readability);
+         Assert.Equal([2], text.UnreadablePages);
+@@ -289,7 +293,7 @@
+ 
+     private static DocumentText Read(byte[] pdf)
+     {
+-        using var carrier = Carrier.Open(pdf);
++        using var carrier = PdfDocument.Open(pdf);
+         return PageTextReader.Read(carrier);
+     }
+ 

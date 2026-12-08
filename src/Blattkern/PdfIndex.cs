@@ -49,7 +49,7 @@ internal sealed class PdfIndex
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Too many PDF revisions.");
 
             syntax.Position = offset;
-            bool table = syntax.ReadBytes(offset, 1)[0] == 'x' && syntax.TryReadKeyword("xref");
+            bool table = syntax.ReadSpan(offset, 1)[0] == 'x' && syntax.TryReadKeyword("xref");
             var section = table ? ReadTable(syntax, cancellationToken, ref entryBudget) :
                 ReadXrefStream(syntax, offset, cancellationToken, ref entryBudget);
             long size = ReadSize(section.Trailer);
@@ -106,7 +106,9 @@ internal sealed class PdfIndex
                 // Only the primary trailer links to the preceding revision.
             }
             if (section.Stream != null) CheckStreamIdentity(section.Stream, offset, section.Entries, unindexedStreams);
-            if (next != null || offset != latestOffset) history.Add(section);
+            bool singleSection = next == null && offset == latestOffset;
+            if (singleSection) entries = section.Entries;
+            else history.Add(section);
 
             foreach (var (number, entry) in section.Entries)
             {
@@ -115,7 +117,8 @@ internal sealed class PdfIndex
                 if (entry.Kind == EntryKind.Free && entry.First >= size) throw Malformed("Invalid free-list object number.");
                 if (table && offset == latestOffset && !forward && entry.Kind == EntryKind.Direct && entry.First >= offset)
                     throw Malformed("Object offset is beyond its cross-reference table.");
-                entries.TryAdd(number, entry); // The first (newest) definition wins, including a free entry.
+                // A sole section already is the complete index. In a chain, newer entries mask older ones.
+                if (!singleSection) entries.TryAdd(number, entry);
             }
             if (table && !linearizedMain && next == null && companionOffset == null)
             {
@@ -147,7 +150,7 @@ internal sealed class PdfIndex
 
     internal void CheckAppendedSection(byte[] tail, long offset, CancellationToken token)
     {
-        var syntax = new PdfSyntax(tail, offset, appendBudget, token);
+        using var syntax = new PdfSyntax(tail, offset, appendBudget, token);
         int available = remainingEntries;
         if (UsesXrefStream)
             ReadXrefStream(syntax, offset, token, ref available);
@@ -187,7 +190,7 @@ internal sealed class PdfIndex
         if (syntax.Length > MaxPdfBytes)
             throw new PdfException(PdfErrorCode.LimitExceeded, "PDF exceeds the input size limit.");
         if (syntax.Length < 9) throw Malformed("Missing PDF header.");
-        ReadOnlySpan<byte> header = syntax.ReadBytes(0, 9);
+        var header = syntax.ReadSpan(0, 9);
         if (!header.StartsWith("%PDF-"u8) || header[6] != '.' || header[8] is not (10 or 13))
             throw Malformed("Invalid PDF header.");
         if (!(header[5] == '1' && header[7] is >= (byte)'4' and <= (byte)'7') &&
@@ -212,11 +215,11 @@ internal sealed class PdfIndex
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Too many cross-reference subsections.");
             long rowOffset = AfterSubsectionHeader(syntax);
             int rowBytes = checked((int)count * 20);
-            var rows = syntax.ReadBytes(rowOffset, rowBytes);
+            var rows = syntax.ReadSpan(rowOffset, rowBytes);
             for (int i = 0; i < (int)count; i++)
             {
                 if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
-                var row = rows.AsSpan(i * 20, 20);
+                var row = rows.Slice(i * 20, 20);
                 if (row[10] != ' ' || row[16] != ' ' || row[17] is not ((byte)'n' or (byte)'f') ||
                     !((row[18] == 13 && row[19] == 10) || (row[18] == ' ' && row[19] is 10 or 13)))
                     throw Malformed("Invalid cross-reference record.");
@@ -402,7 +405,7 @@ internal sealed class PdfIndex
     {
         // The first fixed-width row starts immediately after the subsection header's EOL.
         long start = syntax.Position;
-        var prefix = syntax.ReadBytes(start, (int)Math.Min(256, syntax.Length - start));
+        var prefix = syntax.ReadSpan(start, (int)Math.Min(256, syntax.Length - start));
         int i = 0;
         while (i < prefix.Length && prefix[i] is 9 or 32) i++;
         if (i == prefix.Length || prefix[i] is not (10 or 13))
@@ -416,7 +419,7 @@ internal sealed class PdfIndex
         // The supported slice requires a complete footer within the final 4 KiB.
         int count = (int)Math.Min(4096, syntax.Length);
         long start = syntax.Length - count;
-        ReadOnlySpan<byte> tail = syntax.ReadBytes(start, count);
+        var tail = syntax.ReadSpan(start, count);
         int end = tail.Length;
         while (end > 0 && IsWhite(tail[end - 1])) end--;
         if (!tail[..end].EndsWith("%%EOF"u8)) throw Malformed("Missing final PDF EOF marker.");
@@ -429,7 +432,7 @@ internal sealed class PdfIndex
         if (!tail[..end].EndsWith("startxref"u8)) throw Malformed("Missing final startxref.");
         int marker = end - 9;
         if (start + marker == 0 ||
-            !IsWhite(marker == 0 ? syntax.ReadBytes(start - 1, 1)[0] : tail[marker - 1]) ||
+            !IsWhite(marker == 0 ? syntax.ReadSpan(start - 1, 1)[0] : tail[marker - 1]) ||
             offset < 9 || offset >= start + marker)
             throw Malformed("Invalid startxref offset.");
         return (offset, start + marker);

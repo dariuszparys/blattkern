@@ -56,12 +56,12 @@ internal static class RaitungPilot
     internal static EmbeddedInvoice? ExtractCandidate(byte[] input)
     {
         using var pdf = PdfDocument.Open(input);
-        if (Select(pdf.ListAttachments()) is not { } match) return null;
-        using var bytes = new MemoryStream();
-        pdf.CopyAttachmentTo(match.File.Handle, bytes);
+        var attachments = pdf.ListAttachments();
+        if (Select(attachments) is not { } match) return null;
+        var xml = pdf.ReadAttachment(match.File.Handle);
         return new EmbeddedInvoice
         {
-            Xml = bytes.ToArray(), FileName = match.Name,
+            Xml = xml, FileName = match.Name,
             IsAssociatedFile = match.File.Sources.HasFlag(PdfAttachmentSources.CatalogAf),
             Relationship = Enum.TryParse<AttachmentRelationship>(match.File.Relationship, out var value) ? value : null
         };

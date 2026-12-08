@@ -4,6 +4,7 @@ namespace Blattkern;
 internal sealed class ReadOnlyPdfMemory(ReadOnlyMemory<byte> bytes) : Stream
 {
     private long position;
+    internal ReadOnlyMemory<byte> Bytes => bytes;
     internal bool Overlaps(ReadOnlySpan<byte> buffer) => bytes.Span.Overlaps(buffer);
     public override bool CanRead => true;
     public override bool CanSeek => true;

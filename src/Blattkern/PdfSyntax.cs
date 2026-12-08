@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 
@@ -21,16 +22,18 @@ internal sealed record PdfIndirect(PdfRef Reference, PdfValue Value, long? Strea
     internal bool IsCompressed { get; init; }
 }
 
-internal sealed class PdfSyntax
+internal sealed class PdfSyntax : IDisposable
 {
     internal const int MaxDepth = 64;
     internal const int MaxValueCount = 65_536;
     internal const int MaxTokenLength = 65_536;
     internal const int MaxStringLength = 1 << 20;
     internal const int MaxObjectSyntaxLength = 4 << 20;
+    private const int CopyChunkSize = 64 << 10;
     private readonly Stream? input;
     private readonly CancellationToken cancellation;
-    private readonly byte[] window;
+    private ReadOnlyMemory<byte> window;
+    private byte[]? refillBuffer;
     private readonly OperationBudget budget;
     private long windowStart;
     private int windowLength;
@@ -65,11 +68,20 @@ internal sealed class PdfSyntax
 
     public PdfSyntax(Stream input, CancellationToken cancellationToken = default)
     {
-        this.input = input;
         cancellation = cancellationToken;
-        window = new byte[8192];
         budget = new OperationBudget();
         Length = input.Length;
+        if (input is ReadOnlyPdfMemory borrowed)
+        {
+            window = borrowed.Bytes;
+            windowLength = window.Length;
+        }
+        else
+        {
+            this.input = input;
+            refillBuffer = ArrayPool<byte>.Shared.Rent(8192);
+            window = refillBuffer;
+        }
     }
 
     // Parse a planned xref section in memory at the absolute offset it will have in the file.
@@ -91,15 +103,23 @@ internal sealed class PdfSyntax
     {
         budget = parent.budget;
         cancellation = parent.cancellation;
-        window = bytes;
-        windowStart = -start;
-        windowLength = start + count;
+        window = bytes.AsMemory(start, count);
+        windowLength = count;
         Length = count;
     }
 
     internal PdfSyntax DecodedSlice(byte[] bytes, int start, int count) => new(this, bytes, start, count);
     internal PdfObjectStreams.Container? CachedContainer { get; set; }
     internal CancellationToken Cancellation => cancellation;
+
+    public void Dispose()
+    {
+        if (refillBuffer is not { } buffer) return;
+        refillBuffer = null;
+        window = default;
+        windowLength = 0;
+        ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+    }
 
     internal void ChargeEncoded(long bytes)
     {
@@ -146,15 +166,24 @@ internal sealed class PdfSyntax
         return result;
     }
 
+    // The returned range stays valid across other positional reads, including refills of a stream-backed cursor.
+    internal ReadOnlySpan<byte> ReadSpan(long offset, int count)
+    {
+        CheckRange(offset, count);
+        cancellation.ThrowIfCancellationRequested();
+        return input == null ? window.Span.Slice((int)(offset - windowStart), count) : ReadBytes(offset, count);
+    }
+
     internal void ReadBytes(long offset, Span<byte> result)
     {
         CheckRange(offset, result.Length);
         int copied = 0;
         while (copied < result.Length)
         {
+            cancellation.ThrowIfCancellationRequested();
             int available = LoadWindow(offset + copied);
-            int length = Math.Min(available, result.Length - copied);
-            window.AsSpan((int)(offset + copied - windowStart), length).CopyTo(result[copied..]);
+            int length = Math.Min(Math.Min(available, CopyChunkSize), result.Length - copied);
+            window.Span.Slice((int)(offset + copied - windowStart), length).CopyTo(result[copied..]);
             copied += length;
         }
     }
@@ -167,9 +196,11 @@ internal sealed class PdfSyntax
         while (count > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            cancellation.ThrowIfCancellationRequested();
             int available = LoadWindow(offset);
-            int length = (int)Math.Min(available, count);
-            destination.Write(window, (int)(offset - windowStart), length);
+            int length = (int)Math.Min(Math.Min(available, CopyChunkSize), count);
+            int start = (int)(offset - windowStart);
+            destination.Write(window.Span.Slice(start, length));
             offset += length;
             count -= length;
         }
@@ -517,7 +548,7 @@ internal sealed class PdfSyntax
         if (length == 0)
             return string.Empty;
         if (start >= windowStart && position - windowStart <= windowLength)
-            return Encoding.Latin1.GetString(window, (int)(start - windowStart), length);
+            return Encoding.Latin1.GetString(window.Span.Slice((int)(start - windowStart), length));
         return Encoding.Latin1.GetString(ReadBytes(start, length));
     }
 
@@ -581,7 +612,7 @@ internal sealed class PdfSyntax
             LoadWindow(position);
             index = 0;
         }
-        return window[(int)index];
+        return window.Span[(int)index];
     }
 
     private int LoadWindow(long offset)
@@ -590,10 +621,10 @@ internal sealed class PdfSyntax
         if (index >= 0 && index < windowLength)
             return windowLength - (int)index;
         cancellation.ThrowIfCancellationRequested();
-        if (input == null) throw Malformed("Offset outside the available syntax window", offset);
+        if (input == null || refillBuffer == null) throw Malformed("Offset outside the available syntax window", offset);
         input.Position = offset;
         windowStart = offset;
-        windowLength = input.Read(window, 0, (int)Math.Min(window.Length, Length - offset));
+        windowLength = input.Read(refillBuffer, 0, (int)Math.Min(refillBuffer.Length, Length - offset));
         if (windowLength == 0)
             throw Malformed("Unexpected end of PDF source", offset);
         return windowLength;
@@ -601,7 +632,7 @@ internal sealed class PdfSyntax
 
     private void CheckRange(long offset, long count)
     {
-        if (offset < 0 || count < 0 || offset > Length || count > Length - offset)
+        if (offset < (input == null ? windowStart : 0) || count < 0 || offset > Length || count > Length - offset)
             throw Malformed("Byte range outside the PDF source", offset);
     }
 

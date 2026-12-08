@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 
 namespace Blattkern;
@@ -11,6 +12,12 @@ internal static class PdfStreams
     {
         var encoding = Inspect(obj, syntax, resolve, 0);
         Decode(syntax, encoding, destination);
+    }
+
+    internal static ReadOnlyMemory<byte> ReadOwned(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect> resolve)
+    {
+        var encoding = Inspect(obj, syntax, resolve, 0);
+        return Decode(syntax, encoding, destination: null);
     }
 
     internal static byte[] ReadXref(PdfIndirect obj, PdfSyntax syntax, int recordWidth, int recordCount)
@@ -128,40 +135,70 @@ internal static class PdfStreams
         return new Encoding(offset, length, true, true);
     }
 
-    private static void Decode(PdfSyntax syntax, Encoding encoding, Stream destination, int? expectedBytes = null)
+    private static ReadOnlyMemory<byte> Decode(PdfSyntax syntax, Encoding encoding, Stream? destination, int? expectedBytes = null)
     {
         syntax.Cancellation.ThrowIfCancellationRequested();
         syntax.ChargeEncoded(encoding.Length);
-        if (!encoding.Flate)
+        if (encoding.Flate) return Inflate(syntax, encoding, destination, expectedBytes);
+
+        if (encoding.Length > MaxDecodedBytes) throw Limit("Stream exceeds the decoded size limit.");
+        syntax.ChargeDecoded(encoding.Length);
+        if (destination != null)
         {
-            if (encoding.Length > MaxDecodedBytes) throw Limit("Stream exceeds the decoded size limit.");
-            syntax.ChargeDecoded(encoding.Length);
             syntax.CopyBytesTo(encoding.Offset, encoding.Length, destination, syntax.Cancellation);
-            return;
+            return default;
         }
 
+        // Inspect verified the unfiltered stream's physical boundaries. /Params/Size is only metadata.
+        var owned = GC.AllocateUninitializedArray<byte>((int)encoding.Length);
+        syntax.ReadBytes(encoding.Offset, owned.AsSpan());
+        syntax.Cancellation.ThrowIfCancellationRequested();
+        return owned;
+    }
+
+    private static ReadOnlyMemory<byte> Inflate(PdfSyntax syntax, Encoding encoding, Stream? destination, int? expectedBytes)
+    {
         using var source = new FlateInput(syntax, encoding.Offset, encoding.Length);
         using var decoder = new ZLibStream(source, CompressionMode.Decompress);
-        byte[] chunk = new byte[8192];
-        long total = 0;
-        while (true)
+        const int chunkSize = 8192;
+        byte[] chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
+        byte[] owned = [];
+        int total = 0;
+        try
         {
-            syntax.Cancellation.ThrowIfCancellationRequested();
-            int count;
-            try { count = decoder.Read(chunk); }
-            catch (InvalidDataException) { throw Malformed("Invalid FlateDecode data."); }
-            if (count == 0) break;
-            total += count;
-            if (total > MaxDecodedBytes) throw Limit("Stream exceeds the decoded size limit.");
-            if (expectedBytes.HasValue && total > expectedBytes.Value)
-                throw Malformed("Excess cross-reference stream data.");
-            syntax.ChargeDecoded(count);
-            destination.Write(chunk, 0, count);
+            while (true)
+            {
+                syntax.Cancellation.ThrowIfCancellationRequested();
+                int count;
+                try { count = decoder.Read(chunk.AsSpan(0, chunkSize)); }
+                catch (InvalidDataException) { throw Malformed("Invalid FlateDecode data."); }
+                if (count == 0) break;
+                int next = total + count;
+                if (next > MaxDecodedBytes) throw Limit("Stream exceeds the decoded size limit.");
+                if (expectedBytes.HasValue && next > expectedBytes.Value)
+                    throw Malformed("Excess cross-reference stream data.");
+                syntax.ChargeDecoded(count);
+                if (destination != null)
+                    destination.Write(chunk.AsSpan(0, count));
+                else
+                {
+                    if (next > owned.Length)
+                        Array.Resize(ref owned, Math.Min(MaxDecodedBytes, Math.Max(next, owned.Length * 2)));
+                    chunk.AsSpan(0, count).CopyTo(owned.AsSpan(total));
+                }
+                total = next;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk, clearArray: true);
         }
         if (source.Position != encoding.Length)
             throw Malformed("Unexpected bytes after the FlateDecode data.");
         if (expectedBytes.HasValue && total != expectedBytes.Value)
             throw Malformed("Truncated cross-reference stream records.");
+        syntax.Cancellation.ThrowIfCancellationRequested();
+        return destination == null ? owned.AsMemory(0, total) : default;
     }
 
     // An inflater requesting additional input after /Length has not seen a complete

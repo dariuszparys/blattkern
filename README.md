@@ -35,6 +35,8 @@ using var output = new MemoryStream();
 pdf.CopyAttachmentTo(invoice.Handle, output);
 ```
 
+When a caller needs the complete payload in memory, `pdf.ReadAttachment(invoice.Handle)` returns an owned `ReadOnlyMemory<byte>` that remains valid after disposal. The reader sizes unfiltered results from the verified stream length. Flate results grow as decoding progresses, up to the decoded-stream limit. Both APIs enforce the same format, size and cancellation checks.
+
 Discovery walks the catalog’s EmbeddedFiles name tree in byte-key order, then its `/AF` array in array order. A Filespec registered more than once has one handle. Its `Sources` flags identify the registrations and `NameTreeKeys` retains each alias’s bytes, text when decodable, and traversal position. Distinct Filespecs with identical display names have separate handles. External-only associations are skipped. Listing inspects metadata without decoding attachment payloads.
 
 The reader accepts path, borrowed memory and seekable stream inputs. Keep the source stable for the document’s lifetime and use each document on one thread at a time. Supported filenames use printable ASCII or UTF-16BE with a byte-order mark. Streams may be unfiltered or use a single FlateDecode filter. Xref streams additionally support PNG predictors 10–15 for 8-bit, single-component rows matching the record width. A hybrid revision with conflicting table and companion entries produces `UnsupportedFeature`.

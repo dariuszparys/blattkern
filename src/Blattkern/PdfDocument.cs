@@ -23,7 +23,8 @@ public sealed partial class PdfDocument : IDisposable
         this.input = input;
         this.leaveOpen = leaveOpen;
         cancellationToken.ThrowIfCancellationRequested();
-        index = new PdfIndex(new PdfSyntax(input, cancellationToken), cancellationToken);
+        using var syntax = new PdfSyntax(input, cancellationToken);
+        index = new PdfIndex(syntax, cancellationToken);
     }
 
     public static PdfDocument Open(string path, CancellationToken cancellationToken = default)
@@ -51,21 +52,42 @@ public sealed partial class PdfDocument : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         if (attachments != null) return attachments;
 
-        var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = new PdfSyntax(input, cancellationToken);
         return attachments = new AttachmentDiscovery(this, syntax, cancellationToken).Read();
     }
 
     public void CopyAttachmentTo(PdfAttachmentHandle handle, Stream destination, CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
-        ArgumentNullException.ThrowIfNull(handle);
+        ValidateHandle(handle);
         ArgumentNullException.ThrowIfNull(destination);
-        if (!ReferenceEquals(handle.Owner, handleOwner))
-            throw new ArgumentException("The handle belongs to another document.", nameof(handle));
         if (!destination.CanWrite || IsSource(destination))
             throw new ArgumentException("Destination must be writable and separate from the PDF source.", nameof(destination));
         cancellationToken.ThrowIfCancellationRequested();
-        var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = new PdfSyntax(input, cancellationToken);
+        var target = AttachmentStream(handle, syntax);
+        PdfStreams.CopyDecoded(target, syntax, r => index.Resolve(r, syntax), destination);
+    }
+
+    /// <summary>Returns owned, decoded attachment bytes that remain valid after the document is disposed.</summary>
+    public ReadOnlyMemory<byte> ReadAttachment(PdfAttachmentHandle handle, CancellationToken cancellationToken = default)
+    {
+        ValidateHandle(handle);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var syntax = new PdfSyntax(input, cancellationToken);
+        var target = AttachmentStream(handle, syntax);
+        return PdfStreams.ReadOwned(target, syntax, r => index.Resolve(r, syntax));
+    }
+
+    private void ValidateHandle(PdfAttachmentHandle handle)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(handle);
+        if (!ReferenceEquals(handle.Owner, handleOwner))
+            throw new ArgumentException("The handle belongs to another document.", nameof(handle));
+    }
+
+    private PdfIndirect AttachmentStream(PdfAttachmentHandle handle, PdfSyntax syntax)
+    {
         var file = Dictionary(handle.Reference, syntax);
         if (file.Entries.GetValueOrDefault("EF") is not { } embedded)
             throw Malformed("Missing embedded-file dictionary.");
@@ -75,8 +97,7 @@ public sealed partial class PdfDocument : IDisposable
         if (unicode != null && standard != null && unicode != standard)
             throw Unsupported("Filespec selects different embedded streams for F and UF.");
         var reference = unicode ?? standard ?? throw Malformed("Missing embedded-file stream reference.");
-        var target = index.Resolve(reference, syntax);
-        PdfStreams.CopyDecoded(target, syntax, r => index.Resolve(r, syntax), destination);
+        return index.Resolve(reference, syntax);
     }
 
     public void Dispose()

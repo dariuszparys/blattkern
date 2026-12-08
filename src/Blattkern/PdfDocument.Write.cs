@@ -12,7 +12,7 @@ public sealed partial class PdfDocument
         if (!destination.CanWrite || IsSource(destination))
             throw new ArgumentException("XMP destination must be writable and separate from the source.", nameof(destination));
         cancellationToken.ThrowIfCancellationRequested();
-        var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = new PdfSyntax(input, cancellationToken);
         var catalog = Dictionary(index.Root, syntax);
         if (OptionalRef(catalog, "Metadata") is not { } reference) return false;
         var metadata = index.Resolve(reference, syntax);
@@ -48,7 +48,7 @@ public sealed partial class PdfDocument
         }
         cancellationToken.ThrowIfCancellationRequested();
         ValidateRequest(request, options);
-        var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = new PdfSyntax(input, cancellationToken);
         PdfWriteProtection.Check(index, syntax);
         var content = new byte[(int)request.ContentLength];
         var objects = PlanAttachment(request, options, content, syntax);

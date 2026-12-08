@@ -19,7 +19,10 @@ internal static class PreflightChecks
         ];
         using var pdf = PdfDocument.Open(TestPdfFile.Build(objects));
         var report = pdf.InspectPdfA3Carrier();
+        // The writer cannot establish the signature status of an XFA form, so the inspection reports it as signed.
         PdfA3Finding[] expected = [
+            new(PdfA3FindingKind.DigitallySigned, "The PDF is signed, certified or timestamped, or its signature status cannot be established, " +
+                "so an update would alter a protected document: Cannot establish signature status of the interactive form."),
             new(PdfA3FindingKind.UnsupportedAttachment, "The object 8 0 R holds an embedded file's specification as a direct dictionary."),
             new(PdfA3FindingKind.ForbiddenFormSetting, "The interactive form sets NeedAppearances to true."),
             new(PdfA3FindingKind.ForbiddenFormSetting, "The interactive form contains XFA."),

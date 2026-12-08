@@ -23,7 +23,9 @@ internal sealed class PdfIndex
     private enum EntryKind { Free, Direct, Compressed, Unavailable }
     // For compressed entries First is the container object number, Second is the slot.
     private readonly record struct Entry(EntryKind Kind, long First, int Second);
-    private sealed record Section(PdfDictionary Trailer, Dictionary<int, Entry> Entries, int Subsections, PdfRef? Stream = null);
+    // The main section of a linearized file completes its first-page section. Together they form one revision.
+    private sealed record Section(PdfDictionary Trailer, Dictionary<int, Entry> Entries, int Subsections, PdfRef? Stream = null,
+        bool CompletedByNewer = false);
     private readonly record struct ObjectRange(int First, int Count);
 
     internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken, bool allowEmptyPassword = false)
@@ -120,7 +122,7 @@ internal sealed class PdfIndex
             if (section.Stream != null) CheckStreamIdentity(section.Stream, offset, section.Entries, unindexedStreams);
             bool singleSection = next == null && offset == latestOffset;
             if (singleSection) entries = section.Entries;
-            else history.Add(section);
+            else history.Add(linearizedMain ? section with { CompletedByNewer = true } : section);
 
             foreach (var (number, entry) in section.Entries)
             {
@@ -189,18 +191,25 @@ internal sealed class PdfIndex
         }
         var snapshot = new Dictionary<int, Entry>();
         PdfRef? root = null;
-        for (int i = history.Count - 1; i >= 0; i--)
+        try
         {
-            syntax.Cancellation.ThrowIfCancellationRequested();
-            var section = history[i];
-            foreach (var (number, entry) in section.Entries) snapshot[number] = entry;
-            if (section.Trailer.Entries.GetValueOrDefault("Root") is { } value && value is not PdfNull)
-                root = value as PdfRef ?? throw Malformed("Invalid historical catalog reference.");
-            // An unchanged container can refer to an indirect length redefined by this revision.
-            syntax.CachedContainer = null;
-            visit(root ?? throw Malformed("Missing historical catalog reference."), reference => Resolve(reference, syntax, snapshot));
+            for (int i = history.Count - 1; i >= 0; i--)
+            {
+                syntax.Cancellation.ThrowIfCancellationRequested();
+                var section = history[i];
+                foreach (var (number, entry) in section.Entries) snapshot[number] = entry;
+                if (section.Trailer.Entries.GetValueOrDefault("Root") is { } value && value is not PdfNull)
+                    root = value as PdfRef ?? throw Malformed("Invalid historical catalog reference.");
+                if (section.CompletedByNewer) continue;
+                // An unchanged container can refer to an indirect length redefined by this revision.
+                syntax.CachedContainer = null;
+                visit(root ?? throw Malformed("Missing historical catalog reference."), reference => Resolve(reference, syntax, snapshot));
+            }
         }
-        syntax.CachedContainer = null;
+        finally
+        {
+            syntax.CachedContainer = null;
+        }
     }
 
     private static int ValidateHeader(PdfSyntax syntax)

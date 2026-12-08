@@ -8,11 +8,13 @@ CheckStreamsAndUnicode(carrier);
 CheckVersions(carrier);
 CheckPdfA3Limits(carrier);
 CheckArchivalConversion(carrier);
+CheckLinearized(File.ReadAllBytes(Path.Combine(args[0], "reader", "forward-prev.pdf")), 1);
+CheckLinearized(LinearizedCarrier(), 0);
 CheckMetadata(carrier);
 CheckFilePublication(carrier);
 CheckSizeLimits(carrier);
 CheckWholeOutputLimit(carrier);
-Console.WriteLine("Verified writer API streams, Unicode, versions, metadata, atomic publishing and size limits.");
+Console.WriteLine("Verified writer API streams, Unicode, versions, metadata, linearized carriers, atomic publishing and size limits.");
 
 static void CheckStreamsAndUnicode(byte[] carrier)
 {
@@ -171,6 +173,95 @@ static void CheckArchivalConversion(byte[] carrier)
         requireExistingProfile);
     Check(preserved.AsSpan(0, output.Length).SequenceEqual(output) && preserved.AsSpan(output.Length).IndexOf("profile-sentinel"u8) < 0,
         "Existing output intent is reused without a fallback");
+}
+
+// A linearized carrier gets an ordinary incremental update. Its first-page section is the previous section.
+static void CheckLinearized(byte[] carrier, int existing)
+{
+    using var pdf = PdfDocument.Open(carrier);
+    byte[] first = Write(pdf, Text("extra.txt", "first"));
+    Check(first.AsSpan(0, carrier.Length).SequenceEqual(carrier), "Linearized carrier is the exact prefix");
+    Check(first.AsSpan().SequenceEqual(Write(pdf, Text("extra.txt", "first"))), "Deterministic linearized update");
+    Check(TrailerInteger(first, "Prev") == StartXref(carrier), "Update chains to the first-page section");
+    // Opening checks that /Size is one past the highest object number of every section.
+    using var reopened = PdfDocument.Open(first);
+    var files = reopened.ListAttachments();
+    Check(files.Count == existing + 1 &&
+        reopened.ReadAttachment(files.Single(file => file.DisplayName == "extra.txt").Handle).Span.SequenceEqual("first"u8),
+        "Linearized update reopens with the new attachment");
+    byte[] second = Write(reopened, Text("more.txt", "second"));
+    Check(second.AsSpan(0, first.Length).SequenceEqual(first) && TrailerInteger(second, "Prev") == StartXref(first),
+        "Second update chains to the first update");
+    using (var twice = PdfDocument.Open(second)) Check(twice.ListAttachments().Count == existing + 2, "Second update attachments");
+
+    var options = new PdfWriteOptions
+    {
+        Conversion = new PdfA3ConversionOptions("profile-sentinel"u8.ToArray()),
+        ReplacementXmp = "<archival/>"u8.ToArray()
+    };
+    var request = Text("invoice.xml", "<invoice/>") with { Relationship = "Alternative", ModificationTime = DateTimeOffset.UnixEpoch };
+    byte[] archival = Write(pdf, request, options);
+    Check(archival.AsSpan(0, carrier.Length).SequenceEqual(carrier) && TrailerInteger(archival, "Prev") == StartXref(carrier),
+        "Archival update keeps the linearized prefix");
+    using var converted = PdfDocument.Open(archival);
+    var invoice = converted.ListAttachments().Single(file => file.DisplayName == "invoice.xml");
+    Check(invoice.Sources == (PdfAttachmentSources.EmbeddedFiles | PdfAttachmentSources.CatalogAf) &&
+        converted.ReadAttachment(invoice.Handle).Span.SequenceEqual("<invoice/>"u8), "Archival registration on a linearized carrier");
+}
+
+static PdfAttachmentRequest Text(string name, string content)
+{
+    var bytes = Encoding.ASCII.GetBytes(content);
+    return new PdfAttachmentRequest(name, "text/plain", new MemoryStream(bytes), bytes.Length);
+}
+
+static long StartXref(byte[] pdf)
+{
+    string text = Encoding.Latin1.GetString(pdf);
+    return long.Parse(text[(text.LastIndexOf("startxref\n", StringComparison.Ordinal) + 10)..].Split('\n')[0],
+        CultureInfo.InvariantCulture);
+}
+
+static long TrailerInteger(byte[] pdf, string key)
+{
+    string text = Encoding.Latin1.GetString(pdf);
+    int start = text.IndexOf($"/{key} ", text.LastIndexOf("trailer", StringComparison.Ordinal), StringComparison.Ordinal) + key.Length + 2;
+    return long.Parse(text[start..].Split(' ', '>')[0], CultureInfo.InvariantCulture);
+}
+
+// A minimal Annex F layout without attachments: the linearization dictionary and the first-page section come first.
+// The catalog lives in the main section, whose trailer has no /Root, and the final startxref points to the first page.
+static byte[] LinearizedCarrier()
+{
+    string[] main = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>",
+    ];
+    // Fixed-width numbers keep every offset stable between the draft and the final layout.
+    string Layout(long length, long mainXref)
+    {
+        var text = new StringBuilder("%PDF-1.7\n%\u00bf\u00f7\u00a2\u00fe\n");
+        long dictionary = text.Length;
+        text.Append(CultureInfo.InvariantCulture,
+            $"4 0 obj\n<< /Linearized 1 /L {length:D10} /H [0 0] /O 3 /E 0 /N 1 /T {mainXref:D10} >>\nendobj\n");
+        long firstXref = text.Length;
+        text.Append(CultureInfo.InvariantCulture, $"xref\n4 1\n{dictionary:D10} 00000 n \ntrailer\n");
+        text.Append(CultureInfo.InvariantCulture,
+            $"<< /Size 5 /Root 1 0 R /Prev {mainXref:D10} /ID [<0123456789abcdef> <0123456789abcdef>] >>\nstartxref\n0\n%%EOF\n");
+        var offsets = new List<long>();
+        for (int i = 0; i < main.Length; i++)
+        {
+            offsets.Add(text.Length);
+            text.Append(CultureInfo.InvariantCulture, $"{i + 1} 0 obj\n{main[i]}\nendobj\n");
+        }
+        text.Append("xref\n0 4\n0000000000 65535 f \n");
+        foreach (long offset in offsets) text.Append(CultureInfo.InvariantCulture, $"{offset:D10} 00000 n \n");
+        text.Append(CultureInfo.InvariantCulture, $"trailer\n<< /Size 4 >>\nstartxref\n{firstXref}\n%%EOF\n");
+        return text.ToString();
+    }
+    string draft = Layout(0, 0);
+    return Encoding.Latin1.GetBytes(Layout(draft.Length, draft.LastIndexOf("xref\n0 4\n", StringComparison.Ordinal)));
 }
 
 static void CheckFilePublication(byte[] carrier)

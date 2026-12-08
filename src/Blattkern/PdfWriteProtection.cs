@@ -4,27 +4,29 @@ internal static class PdfWriteProtection
 {
     internal static void Check(PdfIndex index, PdfSyntax syntax)
     {
+        if (FindSignature(index, syntax) is { } reason) throw Protected(reason);
+    }
+
+    /// <summary>
+    /// Returns why the writer refuses the document as signed, or null when no revision has a signature.
+    /// Certification, document timestamps, signed fields and an unclear status all count as signed.
+    /// </summary>
+    internal static string? FindSignature(PdfIndex index, PdfSyntax syntax)
+    {
         syntax.Cancellation.ThrowIfCancellationRequested();
-        if (index.IsLinearized || HasLinearizationDictionary(syntax))
-            throw new PdfException(PdfErrorCode.UnsupportedFeature, "Linearized PDFs are read-only.");
         try
         {
             index.VisitRevisions(syntax, (root, resolve) => CheckCatalog(root, resolve, syntax.Cancellation));
+            return null;
+        }
+        catch (PdfException error) when (error.Code == PdfErrorCode.ProtectedDocument)
+        {
+            return error.Message;
         }
         catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature)
         {
-            throw Protected("Cannot establish signature status from the form or permissions in a revision.");
+            return "Cannot establish signature status from the form or permissions in a revision.";
         }
-    }
-
-    private static bool HasLinearizationDictionary(PdfSyntax syntax)
-    {
-        syntax.Position = 0;
-        string first = syntax.ReadToken();
-        if (first[0] is < '0' or > '9') return false;
-        var obj = syntax.ReadIndirect(syntax.Position - first.Length);
-        return obj.Value is PdfDictionary dictionary &&
-            dictionary.Entries.GetValueOrDefault("Linearized") is not (null or PdfNull);
     }
 
     private static void CheckCatalog(PdfRef root, Func<PdfRef, PdfIndirect> resolve, CancellationToken token)

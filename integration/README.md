@@ -17,7 +17,7 @@ The candidate adapter replaces the PDF implementation inside a **disposable** Ra
 
 `ReadPageEvidence` returns the displayed crop rectangle, rotation, image count, and glyphs in painting order with Unicode, baseline endpoints, point size, rendering mode and orientation. Blank pages, image-only pages and per-page errors are distinct. The reader handles simple fonts and Identity-H CID fonts, including ToUnicode mappings and CID width arrays. Vertical composite fonts, inherited ToUnicode CMaps and unavailable standard-font metrics can yield a per-page unsupported-feature diagnostic. Resource limits and cancellation propagate to the caller.
 
-Raitung's read operations use the opt-in empty-user-password reader. It supports the implemented Standard revision 6 AESV3 profile on a classic single revision, verifies extraction permission and authenticates the permissions dictionary. Preflight on an authenticated document reports encryption first and then inspects its contents. The writer rejects encrypted, signed and linearized input. The public preflight is a content eligibility check. An otherwise eligible signed carrier can therefore pass preflight and fail at the write with `ProtectedDocument`.
+Raitung's read operations use the opt-in empty-user-password reader. It supports the implemented Standard revision 6 AESV3 profile on a classic single revision, verifies extraction permission and authenticates the permissions dictionary. Preflight on an authenticated document reports encryption first and then inspects its contents. The writer rejects encrypted and signed input. `InspectPdfA3Carrier` reports a signed carrier, or one whose signature status cannot be established, as a `DigitallySigned` finding. The adapter maps it by name to `PdfProblemKind.DigitallySigned`, so `HybridPdf.Check` and `HybridPdf.Create` reject it before writing. The installer adds that member to the pinned checkout, as Raitung's own switch to Blattkern does. A linearized carrier gets an ordinary incremental update, as with the reference writer. The result is no longer linearized, which PDF/A-3 does not require.
 
 ## Reproduce the comparison
 
@@ -30,7 +30,7 @@ git clone https://github.com/dariuszparys/raitung.git "$work/reference"
 git -C "$work/reference" checkout --detach 57fa70272d86f19f01b3017396a59ae2e59af3d8
 git clone "$work/reference" "$work/candidate"
 dotnet pack src/Blattkern -c Release -o "$work/feed"
-python3 integration/install.py "$work/candidate" "$work/feed/Blattkern.0.2.0-alpha.1.nupkg"
+python3 integration/install.py "$work/candidate" "$work/feed/Blattkern.0.2.0-alpha.2.nupkg"
 (cd "$work/candidate" && just fetch-test-inputs && just build && just test && just pack && just publish-sample && just conformance)
 cp integration/CarrierExportTests.cs "$work/reference/tests/Raitung.Pdf.Tests/"
 CARRIER_EXPORT="$work/generated" RAITUNG_PDF_EXPORT_DIR="$work/reference-hybrids" \

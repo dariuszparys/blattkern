@@ -7,6 +7,12 @@ public enum PdfA3FindingKind
 {
     UnsupportedAttachment, FontNotEmbedded, DeviceColourNotCovered, ForbiddenFilter, ForbiddenXObject,
     ForbiddenGraphicsState, ForbiddenAction, ForbiddenAnnotation, ForbiddenFormSetting, Encrypted,
+
+    /// <summary>
+    /// A revision has a certification signature, a document timestamp or a signed signature field, or its signature
+    /// status cannot be established. The writer refuses such a carrier with <see cref="PdfErrorCode.ProtectedDocument"/>.
+    /// </summary>
+    DigitallySigned,
 }
 
 /// <summary>A finding from inspecting a carrier's existing PDF objects and page operations.</summary>
@@ -18,6 +24,9 @@ public sealed record PdfA3Inspection(string Header, bool HasPdfA3Header,
 
 public sealed partial class PdfDocument
 {
+    private const string SignedMessage =
+        "The PDF is signed, certified or timestamped, or its signature status cannot be established, so an update would alter a protected document: ";
+
     /// <summary>
     /// Inspects the carrier header, existing files, page resources, drawing operations and indexed objects.
     /// The default output intent for a carrier without a reusable profile is RGB.
@@ -34,12 +43,14 @@ public sealed partial class PdfDocument
         bool validHeader = index.HeaderVersion < 20 && pos + 5 <= start.Length && start[pos] == '%' &&
             start.Slice(pos + 1, 4).IndexOfAnyInRange((byte)0, (byte)127) < 0;
 
+        var protection = new List<PdfA3Finding>();
+        if (IsEncrypted)
+            protection.Add(new PdfA3Finding(PdfA3FindingKind.Encrypted, "The PDF is encrypted; PDF/A forbids encryption."));
+        if (PdfWriteProtection.FindSignature(index, syntax) is { } reason)
+            protection.Add(new PdfA3Finding(PdfA3FindingKind.DigitallySigned, SignedMessage + reason));
+
         var check = new PdfA3ContentInspector(objects);
         var findings = check.InspectContent(check.HandledFilespecOwners());
-        if (IsEncrypted)
-        {
-            findings = [new PdfA3Finding(PdfA3FindingKind.Encrypted, "The PDF is encrypted; PDF/A forbids encryption."), .. findings];
-        }
-        return new PdfA3Inspection(version, validHeader, findings);
+        return new PdfA3Inspection(version, validHeader, protection.Count == 0 ? findings : [.. protection, .. findings]);
     }
 }

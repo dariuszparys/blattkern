@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "fixtures": [
+    {
+      "id": "classic",
+      "category": "structure",
+      "path": "classic.pdf",
+      "sourcePdf": "fixtures/classic-invoice.pdf",
+      "sourceInvoice": "fixtures/factur-x.xml",
+      "pages": 1,
+      "pdfBytes": 1121,
+      "pdfSha256": "c8a9d07d9100b59e0223b3332c1068d621200d18cc94fdb407488cc3db6782d9",
+      "invoiceName": "factur-x.xml",
+      "invoiceBytes": 458,
+      "invoiceSha256": "613ef6ad31133c8be9acf813719b41dea43f5c975f0cb4eb1ef90cb9d79a8dde",
+      "invoiceAssociated": false,
+      "invoiceRelationship": null,
+      "attachmentCount": 1,
+      "expectedDisplayNames": [
+        "factur-x.xml"
+      ],
+      "operationsPerSample": 64
+    },
+    {
+      "id": "predictor",
+      "category": "structure",
+      "path": "predictor.pdf",
+      "sourcePdf": "fixtures/reader/xref-png-15.pdf",
+      "sourceInvoice": "fixtures/factur-x.xml",
+      "pages": 1,
+      "pdfBytes": 1187,
+      "pdfSha256": "048155d7e712688cc057929d8384460e551223dd41382fc7dbf4d4236cd19a4d",
+      "invoiceName": "factur-x.xml",
+      "invoiceBytes": 458,
+      "invoiceSha256": "613ef6ad31133c8be9acf813719b41dea43f5c975f0cb4eb1ef90cb9d79a8dde",
+      "invoiceAssociated": false,
+      "invoiceRelationship": null,
+      "attachmentCount": 1,
+      "expectedDisplayNames": [
+        "factur-x.xml"
+      ],
+      "operationsPerSample": 64
+    },
+    {
+      "id": "object-stream",
+      "category": "structure",
+      "path": "object-stream.pdf",
+      "sourcePdf": "fixtures/reader/object-stream.pdf",
+      "sourceInvoice": "fixtures/factur-x.xml",
+      "pages": 1,
+      "pdfBytes": 1031,
+      "pdfSha256": "c93eb5dcb224c7a7699094bea2d4bad78c68e8a035ddb96af5ce52cec4115b34",
+      "invoiceName": "factur-x.xml",
+      "invoiceBytes": 458,
+      "invoiceSha256": "613ef6ad31133c8be9acf813719b41dea43f5c975f0cb4eb1ef90cb9d79a8dde",
+      "invoiceAssociated": false,
+      "invoiceRelationship": null,
+      "attachmentCount": 1,
+      "expectedDisplayNames": [
+        "factur-x.xml"
+      ],
+      "operationsPerSample": 64
+    },
+    {
+      "id": "hybrid",
+      "category": "structure",
+      "path": "hybrid.pdf",
+      "sourcePdf": "fixtures/reader/hybrid-companion.pdf",
+      "sourceInvoice": "fixtures/factur-x.xml",
+      "pages": 1,
+      "pdfBytes": 1500,
+      "pdfSha256": "748dc8124aea7572c2fdb755d3edbe8d39f5144cc6831f5e0d3f6c16c38c2fa1",
+      "invoiceName": "factur-x.xml",
+      "invoiceBytes": 458,
+      "invoiceSha256": "613ef6ad31133c8be9acf813719b41dea43f5c975f0cb4eb1ef90cb9d79a8dde",
+      "invoiceAssociated": false,
+      "invoiceRelationship": null,
+      "attachmentCount": 1,
+      "expectedDisplayNames": [
+        "factur-x.xml"
+      ],
+      "operationsPerSample": 64
+    },
+    {
+      "id": "mixed-revisions",
+      "category": "structure",
+      "path": "mixed-revisions.pdf",
+      "sourcePdf": "fixtures/reader/mixed-revisions.pdf",
+      "sourceInvoice": "fixtures/factur-x.xml",
+      "pages": 1,
+      "pdfBytes": 1587,
+      "pdfSha256": "01be998a9a713d3d305c70f9c82a0ffaad818ecf77198115bd624aeccea8bdd5",
+      "invoiceName": "factur-x.xml",
+      "invoiceBytes": 458,
+      "invoiceSha256": "613ef6ad31133c8be9acf813719b41dea43f5c975f0cb4eb1ef90cb9d79a8dde",
+      "invoiceAssociated": false,
+      "invoiceRelationship": null,
+      "attachmentCount": 1,
+      "expectedDisplayNames": [
+        "factur-x.xml"
+      ],
+      "operationsPerSample": 64
+    },
+    {
+      "id": "tree-af",
+      "category": "structure",
+      "path": "tree-af.pdf",
+      "sourcePdf": "fixtures/reader/tree-associated.pdf",
+      "sourceInvoice": "fixtures/factur-x.xml",
+      "pages": 1,
+      "pdfBytes": 2566,
+      "pdfSha256": "9f17dfd52e3782ffaa38ad8b82a7f4550ff4584ebf8faaf7322bf5662c3d78fa",
+      "invoiceName": "factur-x.xml",
+      "invoiceBytes": 458,
+      "invoiceSha256": "613ef6ad31133c8be9acf813719b41dea43f5c975f0cb4eb1ef90cb9d79a8dde",
+      "invoiceAssociated": true,
+      "invoiceRelationship": "Alternative",
+      "attachmentCount": 4,
+      "expectedDisplayNames": [
+        "factur-x.xml",
+        "duplicate.xml",
+        "duplicate.xml",
+        "annexe-é(1).xml"
+      ],
+      "operationsPerSample": 64
+    },
+    {
+      "id": "pilot",
+      "category": "pilot",
+      "path": "pilot.pdf",
+      "sourcePdf": "pilot/reports/invoice.pdf",
+      "sourceInvoice": "pilot/fixtures/factur-x.xml",
+      "pages": 1,
+      "pdfBytes": 24255,
+      "pdfSha256": "02bd9878bbe980d357c7f676a483dcc2dbb20cbc8aa28c185861c376fbe4427e",
+      "invoiceName": "factur-x.xml",
+      "invoiceBytes": 4963,
+      "invoiceSha256": "2edac0f68fbbf2bb4262d51c5214420e73908341712d5d924395c7f06430b958",
+      "invoiceAssociated": true,
+      "invoiceRelationship": "Alternative",
+      "attachmentCount": 1,
+      "expectedDisplayNames": [
+        "factur-x.xml"
+      ],
+      "operationsPerSample": 16
+    },
+    {
+      "id": "many-pages",
+      "category": "page-scale",
+      "path": "many-pages.pdf",
+      "sourceInvoice": "pilot/fixtures/factur-x.xml",
+      "pages": 1024,
+      "pdfBytes": 266578,
+      "pdfSha256": "8dcb95737fb6885cba594359b49359ac4eb78bb6de5fd21e0d76ad0f0d1070df",
+      "invoiceName": "factur-x.xml",
+      "invoiceBytes": 4963,
+      "invoiceSha256": "2edac0f68fbbf2bb4262d51c5214420e73908341712d5d924395c7f06430b958",
+      "invoiceAssociated": false,
+      "invoiceRelationship": null,
+      "attachmentCount": 1,
+      "expectedDisplayNames": [
+        "factur-x.xml"
+      ],
+      "operationsPerSample": 8
+    },
+    {
+      "id": "near-limit",
+      "category": "payload-scale",
+      "path": "near-limit.pdf",
+      "pages": 1,
+      "pdfBytes": 62914503,
+      "pdfSha256": "9a064ee664888c1b3cedef3065bdc77592edf6a99740a9948eec5af12a6cd443",
+      "invoiceName": "factur-x.xml",
+      "invoiceBytes": 62913801,
+      "invoiceSha256": "68d3528f99927d4ae7f926f272957c37d198f09deb2b4427436ab1c177c5f909",
+      "invoiceAssociated": false,
+      "invoiceRelationship": null,
+      "attachmentCount": 1,
+      "expectedDisplayNames": [
+        "factur-x.xml"
+      ],
+      "operationsPerSample": 1
+    }
+  ]
+}

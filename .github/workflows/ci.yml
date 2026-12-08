@@ -8,13 +8,29 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 env:
   DOTNET_VERSION: '10.0.403'
 
 jobs:
   build:
-    name: Build, test and pack
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.job }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            job: Build, test and pack (win-x64)
+            cli: Blattkern.Cli.exe
+            python: python
+          - runner: ubuntu-24.04
+            job: Build and test (linux-x64)
+            cli: Blattkern.Cli
+            python: python3
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
@@ -29,16 +45,20 @@ jobs:
           dotnet run --project tests/ReaderChecks -c Release --no-build -- fixtures
           dotnet run --project tests/WriterChecks -c Release --no-build -- fixtures
       - name: Check fixture hashes, diagnostics and writer limits
+        env:
+          CLI: src/Blattkern.Cli/bin/Release/net10.0/${{ matrix.cli }}
+          PYTHON: ${{ matrix.python }}
         run: |
-          cli=src/Blattkern.Cli/bin/Release/net10.0/Blattkern.Cli
-          python3 tests/smoke.py "$cli"
-          python3 tests/writer_bounds.py "$cli"
+          "$PYTHON" tests/smoke.py "$CLI"
+          "$PYTHON" tests/writer_bounds.py "$CLI"
       - name: Pack and checksum the library
+        if: runner.os == 'Windows'
         run: |
           dotnet pack src/Blattkern -c Release --no-build -o artifacts/package
           cd artifacts/package
-          sha256sum ./*.nupkg > SHA256SUMS
+          sha256sum --binary ./*.nupkg > SHA256SUMS
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: runner.os == 'Windows'
         with:
           name: Blattkern-package
           path: artifacts/package/
@@ -55,6 +75,8 @@ jobs:
             runner: ubuntu-24.04
           - rid: osx-arm64
             runner: macos-15
+          - rid: win-x64
+            runner: windows-2025
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -74,11 +96,17 @@ jobs:
           path: artifacts/package
       - name: Verify the downloaded package checksum
         working-directory: artifacts/package
-        run: shasum -a 256 -c SHA256SUMS
+        run: |
+          if command -v sha256sum > /dev/null; then
+            sha256sum -c SHA256SUMS
+          else
+            shasum -a 256 -c SHA256SUMS
+          fi
       - name: Verify JIT and Native AOT consumers
         env:
           CHECK_WRITER_LAYOUTS: ${{ runner.os == 'Linux' && '1' || '0' }}
-        run: bash tests/package-consumer.sh artifacts/consumer artifacts/package/*.nupkg
+          PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
+        run: '"$PYTHON" tests/package-consumer.py artifacts/consumer artifacts/package'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: consumer-${{ matrix.rid }}

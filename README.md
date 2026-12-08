@@ -6,7 +6,7 @@ Blattkern is a .NET 10 library for listing, extracting and appending document-le
 
 ## Get the private prerelease
 
-Open a successful **Prerelease package** run for the commit you want and download **Blattkern-package** under **Artifacts**. Extract the archive and run `shasum -a 256 -c SHA256SUMS` from that directory. The two consumer jobs test that same NuGet package on Linux x64 and macOS arm64 with JIT and Native AOT. Each job uploads its package hash and round-trip results as a separate report. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
+Open a successful **Prerelease package** run for the commit you want and download **Blattkern-package** under **Artifacts**. The Windows x64 runner creates the `.nupkg` once. Windows x64, Linux x64 and macOS arm64 then verify its SHA-256 and test it with JIT and Native AOT. Each platform uploads its own consumer report. The artifact includes `SHA256SUMS`; you can compare it with `Get-FileHash *.nupkg -Algorithm SHA256` in PowerShell or run `shasum -a 256 -c SHA256SUMS` on macOS. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
 
 ## Extract the fixture
 

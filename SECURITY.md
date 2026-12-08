@@ -10,7 +10,7 @@ A PDF that Blattkern rejects although it is valid, or reads differently from oth
 
 ## Supported versions
 
-Only the latest published version receives fixes. Blattkern is a prerelease; fixes ship in a new prerelease version.
+Only the latest published version receives fixes.
 
 ## Report a vulnerability
 

@@ -6,7 +6,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.2.0-alpha.2</Version>
+    <Version>0.2.0</Version>
     <Description>Dependency-free .NET 10 PDF library for embedded files, PDF/A-3 associated files, catalog XMP and incremental updates. Reads xref tables and streams, object streams and revision chains within fixed resource limits. Native AOT compatible.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>

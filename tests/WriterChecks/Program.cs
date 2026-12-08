@@ -8,6 +8,8 @@ CheckStreamsAndUnicode(carrier);
 CheckVersions(carrier);
 CheckPdfA3Limits(carrier);
 CheckArchivalConversion(carrier);
+CheckSharedArchivalContainers();
+CheckLegacySharedTree();
 CheckLinearized(File.ReadAllBytes(Path.Combine(args[0], "reader", "forward-prev.pdf")), 1);
 CheckLinearized(LinearizedCarrier(), 0);
 CheckMetadata(carrier);
@@ -173,6 +175,85 @@ static void CheckArchivalConversion(byte[] carrier)
         requireExistingProfile);
     Check(preserved.AsSpan(0, output.Length).SequenceEqual(output) && preserved.AsSpan(output.Length).IndexOf("profile-sentinel"u8) < 0,
         "Existing output intent is reused without a fallback");
+}
+
+static void CheckSharedArchivalContainers()
+{
+    // Optimizers can deduplicate equal objects even when their owners use them for different purposes.
+    // The empty annotation list is also the catalog's association and output-intent arrays; the page
+    // and the catalog share metadata, and the empty destination tree is also the embedded-files tree.
+    byte[] carrier = TestPdfFile.Build([
+        "<< /Type /Catalog /Pages 2 0 R /AF 4 0 R /OutputIntents 4 0 R /Metadata 5 0 R /Names 6 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Annots 4 0 R /Metadata 5 0 R >>",
+        "[]",
+        "<< /Type /Metadata /Subtype /XML /Length 6 >>\nstream\n<old/>\nendstream",
+        "<< /Dests 7 0 R /EmbeddedFiles 7 0 R >>",
+        "<< /Names [] >>",
+    ]);
+    using var original = PdfDocument.Open(carrier);
+    var request = Text("invoice.xml", "<invoice/>") with
+    {
+        Relationship = "Alternative", ModificationTime = DateTimeOffset.UnixEpoch
+    };
+    var options = new PdfWriteOptions
+    {
+        Conversion = new PdfA3ConversionOptions("profile"u8.ToArray()), ReplacementXmp = "<new/>"u8.ToArray()
+    };
+    byte[] output = Write(original, request, options);
+    var update = Encoding.Latin1.GetString(output.AsSpan(carrier.Length));
+    foreach (int number in new[] { 4, 5, 6, 7 })
+        Check(!update.Contains($"\n{number} 0 obj\n", StringComparison.Ordinal), $"Shared original object {number} was revised");
+
+    using var reopened = PdfDocument.Open(output);
+    Check(reopened.InspectPdfA3Carrier().Findings.Count == 0, "Adding the invoice leaves the page annotations empty");
+    var file = reopened.ListAttachments().Single();
+    Check(file.Sources == (PdfAttachmentSources.EmbeddedFiles | PdfAttachmentSources.CatalogAf) &&
+        reopened.ReadAttachment(file.Handle).Span.SequenceEqual("<invoice/>"u8), "Catalog points to the new invoice");
+    using var xmp = new MemoryStream();
+    Check(reopened.TryCopyCatalogXmpTo(xmp) && xmp.ToArray().AsSpan().SequenceEqual("<new/>"u8), "Catalog points to the new XMP");
+}
+
+static void CheckLegacySharedTree()
+{
+    const string file = "<< /Type /Filespec /F (old.xml) /UF (old.xml) /EF << /F 5 0 R >> >>";
+    // The catalog's private alias retains the old names dictionary. Its inline child node holds
+    // an inline Filespec, a layout historically accepted by archival conversion.
+    byte[] carrier = TestPdfFile.Build([
+        "<< /Type /Catalog /Pages 2 0 R /Names 4 0 R /BK_OriginalNames 4 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>",
+        $"<< /EmbeddedFiles << /Kids [<< /Names [(old.xml) {file}] >>] >> >>",
+        "<< /Type /EmbeddedFile /Length 3 >>\nstream\nold\nendstream",
+    ]);
+    using var original = PdfDocument.Open(carrier);
+    byte[] output = Write(original, Text("new.xml", "new") with
+    {
+        Relationship = "Data", ModificationTime = DateTimeOffset.UnixEpoch
+    }, new PdfWriteOptions
+    {
+        Conversion = new PdfA3ConversionOptions("profile"u8.ToArray()), ReplacementXmp = "<new/>"u8.ToArray()
+    });
+    using var reopened = PdfDocument.Open(output);
+    var files = reopened.ListAttachments();
+    var old = files.Single(f => f.DisplayName == "old.xml");
+    Check(files.Count == 2 && old.Relationship == "Unspecified" &&
+        old.Sources == (PdfAttachmentSources.EmbeddedFiles | PdfAttachmentSources.CatalogAf) &&
+        reopened.ReadAttachment(old.Handle).Span.SequenceEqual("old"u8), "Existing Filespec is normalized and registered");
+
+    // The old names object still contains just its original key. It now points at the same
+    // normalized Filespec as the active catalog, and the original embedded payload stays intact.
+    string update = Encoding.Latin1.GetString(output.AsSpan(carrier.Length));
+    const string objectHeader = "\n4 0 obj\n";
+    int start = update.IndexOf(objectHeader, StringComparison.Ordinal);
+    Check(start >= 0, "Original names object was normalized");
+    int end = update.IndexOf("\nendobj", start, StringComparison.Ordinal);
+    string retained = update[(start + objectHeader.Length)..end];
+    string key = $"<{Convert.ToHexString("old.xml"u8)}>";
+    var reference = System.Text.RegularExpressions.Regex.Match(retained,
+        $$"""^<< /EmbeddedFiles << /Kids \[<< /Names \[{{key}} (\d+ 0 R)\] >>\] >> >>$""");
+    Check(reference.Success && update.IndexOf($"{key} {reference.Groups[1].Value}", end, StringComparison.Ordinal) >= 0,
+        "The original tree and active catalog share the normalized file without adding new keys to the original");
 }
 
 // A linearized carrier gets an ordinary incremental update. Its first-page section is the previous section.

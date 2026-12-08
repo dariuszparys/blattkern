@@ -211,7 +211,8 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax)
                 var orientation = Math.Abs(dy) < epsilon ? (dx >= 0 ? PdfGlyphOrientation.Horizontal : PdfGlyphOrientation.Rotate180) :
                     Math.Abs(dx) < epsilon ? (dy < 0 ? PdfGlyphOrientation.Rotate90 : PdfGlyphOrientation.Rotate270) : PdfGlyphOrientation.Other;
                 if (!double.IsFinite(start.X + start.Y + end.X + end.Y + size)) throw Bad("Non-finite glyph coordinates.");
-                output.Glyphs.Add(new(glyph.Text, start, end, size, graphics.Mode, orientation, output.Glyphs.Count));
+                output.Glyphs.Add(new(glyph.Text, start, end, size, graphics.Mode, orientation, output.Glyphs.Count)
+                    { HasUnicodeMapping = glyph.HasUnicodeMapping });
                 double spacing = graphics.CharSpacing + (glyph.WordSpace ? graphics.WordSpacing : 0);
                 text = text.Translate(width + spacing * graphics.Scale, 0);
             }

@@ -2,7 +2,7 @@
 
 Blattkern is a .NET 10 library for the files embedded in a PDF. It lists, extracts and appends document-level attachments, reads and replaces the catalog XMP packet, and writes PDF/A-3 associated files. It changes a PDF only by appending an incremental revision, so the original bytes stay intact. The package has no dependencies beyond the .NET runtime and works in Native AOT and trimmed applications.
 
-**This is a prerelease.** The public API can change between `0.x` versions. [Repository](https://github.com/dariuszparys/blattkern) · [Technical specification](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md)
+[Repository](https://github.com/dariuszparys/blattkern) · [Technical specification](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md)
 
 ## Extract an attachment
 
@@ -16,7 +16,7 @@ ReadOnlyMemory<byte> xml = pdf.ReadAttachment(invoice.Handle);
 
 `PdfDocument.Open` accepts a path, a `ReadOnlyMemory<byte>` or a seekable stream. Keep the source unchanged while the document is open, and use each document on one thread at a time. `CopyAttachmentTo` streams a payload into a destination instead of returning it.
 
-`ListAttachments` walks the catalog's EmbeddedFiles name tree in key order, then its `/AF` array. A file specification registered in both places has one handle, and `Sources` says where it was found. `ListFileSpecifications` also returns specifications without embedded data, together with both filenames, the MIME type and the AF relationship. `ReadEmbeddedFile` returns null for a specification without a payload.
+`ListAttachments` walks the catalog's EmbeddedFiles name tree in key order, then its `/AF` array. A file specification registered in both places has one handle, and `Sources` says where it was found. `ListAttachments` reads the MIME type and declared size from the embedded stream header when available. `ListFileSpecifications` also lists specifications without embedded data. It returns the filenames and AF relationship and leaves `MediaType` and `DeclaredSize` unset. `ReadEmbeddedFile` returns null for a specification without a payload.
 
 ## Append an attachment
 
@@ -34,7 +34,7 @@ The writer copies the input as the exact prefix of the output and appends one re
 
 ## Read page text positions
 
-`ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. It reports glyph positions, not lines or reading order.
+`ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. If an Identity-H code lacks a ToUnicode entry or a simple font uses an unrecognized glyph name, the reader substitutes U+FFFD and sets `HasUnicodeMapping` to false. Its position and dimensions are still available. It reports glyph positions, not lines or reading order.
 
 ## Supported input
 

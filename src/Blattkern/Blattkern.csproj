@@ -7,6 +7,7 @@
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
     <Version>0.3.0</Version>
+    <PackageReleaseNotes>ReadAttachment and CopyAttachmentTo now support the same filter chains as ReadEmbeddedFile, including Flate, ASCIIHex, ASCII85 and LZW. Attachment extraction rejects missing ASCII end markers and malformed multi-filter parameters. See https://github.com/dariuszparys/blattkern/releases/tag/v0.3.0 for CLI examples and full release notes.</PackageReleaseNotes>
     <Description>Dependency-free .NET 10 PDF library for embedded files, PDF/A-3 associated files, catalog XMP and incremental updates. Reads xref tables and streams, object streams and revision chains within fixed resource limits. Native AOT compatible.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>

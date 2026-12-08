@@ -2,21 +2,23 @@
 
 Blattkern is a .NET 10 library for listing, extracting and appending document-level PDF attachments. It reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. It uses the .NET runtime libraries and supports Native AOT consumers.
 
-Blattkern 0.3 adds a JSON attachment inventory, extraction by index and support for the same attachment filters across all extraction APIs. The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. Raitung uses Blattkern as its PDF backend and keeps profile selection, XMP construction, XML validation and consistency comparisons itself. [Raitung](https://github.com/dariuszparys/raitung) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
+Blattkern 0.3.0 lets you select an attachment even when several share a filename. Use `list --json` to see each attachment’s zero-based index, then `extract --index` to select it. All three library extraction APIs now decode the same attachment filters. [0.3.0 release notes](https://github.com/dariuszparys/blattkern/releases/tag/v0.3.0)
+
+The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. Raitung uses Blattkern as its PDF backend and keeps profile selection, XMP construction, XML validation and consistency comparisons itself. [Raitung](https://github.com/dariuszparys/raitung) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
 
 ## Install
 
 ```sh
-dotnet add package Blattkern
+dotnet add package Blattkern --version 0.3.0
 ```
 
-The package README covers the library API, supported input and limits. [Package README](src/Blattkern/README.md)
+The package README covers the library API, supported input and limits. [Blattkern 0.3.0 on NuGet](https://www.nuget.org/packages/Blattkern/0.3.0) · [Package README](src/Blattkern/README.md)
 
 To test the package of a particular commit, open a successful **Package verification** run for it and download **Blattkern-package** under **Artifacts**. The Windows x64 runner creates the `.nupkg` and `.snupkg` once. Windows x64, Linux x64 and macOS arm64 then verify the SHA-256 and test the package with JIT and Native AOT. Each platform uploads its own consumer report. The artifact includes `SHA256SUMS`; you can compare it with `Get-FileHash *.nupkg -Algorithm SHA256` in PowerShell or run `shasum -a 256 -c SHA256SUMS` on macOS. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
 
 ## Publish a release
 
-Set the new `Version` in `src/Blattkern/Blattkern.csproj`, merge it, then push a matching tag such as `v0.2.0`. The release workflow checks the tag against the version, runs the package verification workflow for the tag and pushes the verified Windows-built package to nuget.org through Trusted Publishing. A version that is already on nuget.org is skipped. [Release workflow](.github/workflows/release.yml)
+Set the new `Version` in `src/Blattkern/Blattkern.csproj`, merge it, then push a matching `v<version>` tag. The release workflow checks the tag against the version, runs the package verification workflow for the tag and pushes the verified Windows-built package to nuget.org through Trusted Publishing. A version that is already on nuget.org is skipped. [Release workflow](.github/workflows/release.yml)
 
 ## List and extract attachments
 

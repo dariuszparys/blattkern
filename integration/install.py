@@ -118,7 +118,28 @@ def install(checkout, package, stage):
         test_source = "tests/Raitung.Pdf.Tests/PageTextTests.cs"
         (checkout / test_source).write_text(original(test_source))
         subprocess.run(["git", "-C", checkout, "apply", HERE / "raitung/page-tests.patch"], check=True)
-        shutil.copyfile(HERE / "raitung-tests/WriterProfileTests.cs", checkout / "tests/Raitung.Pdf.Tests/WriterProfileTests.cs")
+        for test in sorted((HERE / "raitung-tests").glob("*.cs")):
+            shutil.copyfile(test, checkout / "tests/Raitung.Pdf.Tests" / test.name)
+        shutil.copyfile(HERE / "raitung/PdfStreamInput.cs", pdf / "Internal/PdfStreamInput.cs")
+        hybrid = replace_once(hybrid, "ReadAll(carrier), ReadAll(invoiceXml)",
+            "PdfStreamInput.Read(carrier, PdfStreamInput.MaximumPdfBytes), PdfStreamInput.Read(invoiceXml, PdfStreamInput.MaximumAttachmentBytes)")
+        hybrid = hybrid.replace("ReadAll(pdf)", "PdfStreamInput.Read(pdf, PdfStreamInput.MaximumPdfBytes)")
+        hybrid = hybrid[:hybrid.index("    private static byte[] ReadAll(Stream stream)")].rstrip() + "\n}\n"
+        validation_project = "src/Raitung.Validation.Pdf/Raitung.Validation.Pdf.csproj"
+        (checkout / validation_project).write_text(replace_once(original(validation_project), "</Project>",
+            '<ItemGroup><Compile Include="../Raitung.Pdf/Internal/PdfStreamInput.cs" Link="Internal/PdfStreamInput.cs" /></ItemGroup>\n</Project>'))
+        validation = "src/Raitung.Validation.Pdf/InvoiceValidatorPdfExtensions.cs"
+        source = original(validation)
+        a = source.index("        using var buffer = new MemoryStream();")
+        b = source.index("\n    }", a)
+        (checkout / validation).write_text("using Raitung.Pdf.Internal;\n" + source[:a] + """        try
+        {
+            return validator.ValidatePdf(PdfStreamInput.Read(pdf, PdfStreamInput.MaximumPdfBytes, preserveMemoryPosition: false));
+        }
+        catch (HybridPdfException exception)
+        {
+            return FormatFailure($"The PDF cannot be read: {exception.Message}");
+        }""" + source[b:])
         # Keep every original packaging assertion, changing the expected exact PDF backend dependency.
         test_packages = "eng/test_packages.py"
         (checkout / test_packages).write_text(original(test_packages).replace("PdfPig", "Blattkern").replace("pdfpig", "blattkern"))

@@ -40,11 +40,13 @@ python3 integration/compare.py "$work/reference" "$work/candidate" "$work/parity
   --include "$work/generated" --include "$work/reference-hybrids"
 python3 integration/benchmark.py "$work/parity"
 python3 integration/check-writer.py "$work/candidate/eng/out/pdf/files"
+bash integration/profiles/validate.sh "$work/parity/candidate-build/bin/Probe/release" \
+  "$work/candidate" "$work/generated/questpdf-simple.pdf" "$work/profiles"
 bash pilot/run.sh "$work/reference"
 bash benchmarks/run-corpus.sh "$work/reference"
 ```
 
-To test an existing package, place that archive alone in the feed and skip `dotnet pack`. The comparison verifies its SHA-512 against the NuGet restore graph. Full mode removes the former production reader and writer. The conformance export's unchecked writer for negative probes goes through the same candidate writer. The AOT sample takes its default carrier from a bundled synthetic blank-page fixture. Explicit carriers still pass through the sample's normal argument.
+To test an existing package, place that archive alone in the feed and skip `dotnet pack`. The comparison verifies its SHA-512 against the NuGet restore graph. Full mode removes the former production reader and writer. The conformance export's unchecked writer for negative probes goes through the same candidate writer. The AOT sample takes its default carrier from a bundled synthetic blank-page fixture. Explicit carriers still pass through the sample's normal argument. The stream adapters cap PDF input at 512 MiB and new attachments at 64 MiB while retaining Raitung's cursor and ownership behavior.
 
 The comparison writes per-file input SHA-256, operation, backend names, expected and actual public results, and difference details to `comparison.tsv`. Successful creates must retain the original prefix, reproduce their own bytes at the fixed timestamp and preserve the input XML on independent reopen. Reference and candidate PDFs may encode equivalent revisions differently. The comparison exits nonzero for an unexpected mismatch. The report retains the deliberate refusals on nine malformed or over-limit fixtures, identified by input, operation and required diagnostic. These rows remain marked as differences. The local reports and downloaded PDFs belong under `artifacts/`.
 

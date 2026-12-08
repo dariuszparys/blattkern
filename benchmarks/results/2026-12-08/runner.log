@@ -1,0 +1,10 @@
+runtime=.NET 10.0.14 arch=Arm64 server_gc=False stopwatch_frequency_hz=1000000000 samples=31 warmup_batches=2
+fixture=classic operations_per_sample=64
+fixture=predictor operations_per_sample=64
+fixture=object-stream operations_per_sample=64
+fixture=hybrid operations_per_sample=64
+fixture=mixed-revisions operations_per_sample=64
+fixture=tree-af operations_per_sample=64
+fixture=pilot operations_per_sample=16
+fixture=many-pages operations_per_sample=8
+fixture=near-limit operations_per_sample=1

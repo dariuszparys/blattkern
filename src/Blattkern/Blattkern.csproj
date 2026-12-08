@@ -6,7 +6,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Version>0.1.0-alpha.1</Version>
-    <Description>Read and append document-level PDF attachments with incremental updates and optional catalog XMP replacement.</Description>
+    <Description>Experimental .NET library for reading and appending document-level PDF attachments with incremental updates and optional catalog XMP replacement.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>

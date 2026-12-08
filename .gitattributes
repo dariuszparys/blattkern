@@ -4,3 +4,5 @@ fixtures/*.sha256 text eol=lf
 pilot/fixtures/*.xml text eol=lf
 pilot/reports/*.xml text eol=lf
 pilot/reports/*.json text eol=lf
+benchmarks/results/**/*.csv text eol=lf
+benchmarks/results/**/*.json text eol=lf

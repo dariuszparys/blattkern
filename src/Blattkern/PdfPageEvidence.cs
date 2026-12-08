@@ -14,7 +14,11 @@ public enum PdfTextRenderingMode { Fill, Stroke, FillStroke, Neither, FillClip, 
 
 /// <summary>A glyph in painting order. Unicode can contain several characters, for instance a ligature.</summary>
 public readonly record struct PdfPageGlyph(string Unicode, PdfPagePoint Start, PdfPagePoint End, double PointSize,
-    PdfTextRenderingMode RenderingMode, PdfGlyphOrientation Orientation, int Sequence);
+    PdfTextRenderingMode RenderingMode, PdfGlyphOrientation Orientation, int Sequence)
+{
+    /// <summary>False when the font does not supply a supported Unicode mapping and the reader substitutes U+FFFD.</summary>
+    public bool HasUnicodeMapping { get; init; } = true;
+}
 
 /// <summary>Owned page evidence. A failed page has an empty glyph list and its own diagnostic.</summary>
 public sealed record PdfPageEvidence(int Number, PdfPageBounds CropBox, int Rotation, IReadOnlyList<PdfPageGlyph> Glyphs,

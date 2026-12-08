@@ -14,9 +14,9 @@ internal sealed class PdfGlyphFont
     private readonly double defaultWidth;
     private readonly string? simpleEncoding;
     private readonly string? standardFont;
-    private readonly Dictionary<int, string> differences = [];
+    private readonly Dictionary<int, string?> differences = [];
     private readonly record struct WidthRange(int First, int Last, double Width, double[]? Widths = null);
-    internal readonly record struct Glyph(string Text, double Width, bool WordSpace);
+    internal readonly record struct Glyph(string Text, double Width, bool WordSpace, bool HasUnicodeMapping);
 
     internal PdfGlyphFont(PdfInspectionObjects objects, PdfSyntax syntax, PdfDictionary font, ref int remainingFontMappings)
     {
@@ -55,10 +55,10 @@ internal sealed class PdfGlyphFont
         int code = composite ? BinaryPrimitives.ReadUInt16BigEndian(bytes) : bytes[0];
         bytes = bytes[length..];
         string? value = unicode.GetValueOrDefault(code);
-        if (value is null)
-        {
-            value = composite ? ((char)code).ToString() : differences.GetValueOrDefault(code) ?? SimpleCharacter(code);
-        }
+        if (value is null && !composite && !differences.TryGetValue(code, out value))
+            value = SimpleCharacter(code);
+        bool hasUnicodeMapping = value is not null;
+        value ??= "\uFFFD";
         int lo = 0, hi = widths.Count - 1;
         while (lo <= hi)
         {
@@ -66,9 +66,9 @@ internal sealed class PdfGlyphFont
             var range = widths[mid];
             if (code < range.First) hi = mid - 1;
             else if (code > range.Last) lo = mid + 1;
-            else return new(value, range.Widths?[code - range.First] ?? range.Width, !composite && code == 32);
+            else return new(value, range.Widths?[code - range.First] ?? range.Width, !composite && code == 32, hasUnicodeMapping);
         }
-        return new(value, standardFont == null ? defaultWidth : StandardWidth(standardFont, code), !composite && code == 32);
+        return new(value, standardFont == null ? defaultWidth : StandardWidth(standardFont, code), !composite && code == 32, hasUnicodeMapping);
     }
 
     private void ReadCidWidths(IReadOnlyList<PdfValue> entries, PdfInspectionObjects objects)
@@ -188,7 +188,7 @@ internal sealed class PdfGlyphFont
         throw Unsupported("Missing Unicode mapping for a non-ASCII simple font character.");
     }
 
-    private static string GlyphName(string name)
+    private static string? GlyphName(string name)
     {
         if (name.Length == 1) return name;
         if (name.Length == 7 && name.StartsWith("uni", StringComparison.Ordinal) &&
@@ -227,7 +227,7 @@ internal sealed class PdfGlyphFont
             "Adieresis" => "Ä",
             "Odieresis" => "Ö",
             "Udieresis" => "Ü",
-            _ => "\uFFFD"
+            _ => null
         };
     }
 

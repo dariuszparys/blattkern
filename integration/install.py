@@ -106,6 +106,17 @@ def install(checkout, package, stage):
             throw new HybridPdfException([new PdfProblem(PdfProblemKind.Unreadable,
                 $"The PDF cannot be updated ({exception.Code}): {exception.Message}")], exception);
         }""" + hybrid[b:]
+        # Blattkern reports signed carriers as a finding, and the adapter maps finding kinds by name.
+        # Raitung's own switch to Blattkern adds the same public member.
+        kinds = "src/Raitung.Pdf/PdfProblemKind.cs"
+        (checkout / kinds).write_text(replace_once(original(kinds), "    UnsupportedAttachment,\n}", """    UnsupportedAttachment,
+
+    /// <summary>
+    /// The PDF has a certification signature, a document timestamp or a signed signature field in any revision, or its
+    /// signature status cannot be established. An appended update would alter a signed document, so it is refused.
+    /// </summary>
+    DigitallySigned,
+}"""))
         for name in ("Carrier", "ContentCheck", "HybridWriter", "LastSection", "PdfObjects", "PdfUpdate", "Preflight"):
             (pdf / f"Internal/{name}.cs").unlink(missing_ok=True)
         for name in ("PreflightAdapter", "WriterAdapter", "PageTextReader"):

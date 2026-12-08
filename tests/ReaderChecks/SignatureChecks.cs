@@ -1,0 +1,87 @@
+using System.Globalization;
+using System.Text;
+using Blattkern;
+
+// The carrier inspection reports exactly the signed carriers the writer refuses, with the writer's reason.
+internal static class SignatureChecks
+{
+    private const string Prefix =
+        "The PDF is signed, certified or timestamped, or its signature status cannot be established, so an update would alter a protected document: ";
+
+    internal static void Run(string fixtures)
+    {
+        const string page = "<< /Type /Pages /Count 1 /Kids [3 0 R] >>";
+        const string leaf = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>";
+        const string form = "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>";
+
+        Signed(Pdf([
+            "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> >>", page, leaf,
+            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]),
+            "Catalog permissions indicate a protected document.");
+        Signed(Pdf([form, page, leaf, "<< /FT /Sig /T (approval) /V 5 0 R >>",
+            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]),
+            "A form field contains a signature or document timestamp.");
+        Signed(Pdf([form, page, leaf, "<< /FT /Sig /Kids [5 0 R] >>",
+            "<< /Parent 4 0 R /V << /Type /DocTimeStamp /SubFilter /ETSI.RFC3161 /Contents <ab> >> >>"]),
+            "A form field contains a signature or document timestamp.");
+        // A signature in an earlier revision still counts after a later revision removes the value.
+        Signed(Revise(Pdf([form, page, leaf, "<< /FT /Sig /T (approval) /V 5 0 R >>",
+            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]), 4, "<< /FT /Sig /T (approval) >>"),
+            "A form field contains a signature or document timestamp.");
+        Signed(Pdf(["<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields 9 0 R >> >>", page, leaf]),
+            "Cannot establish signature status from the form or permissions in a revision.");
+
+        Unsigned(Pdf([form, page, leaf, "<< /FT /Sig /T (unsigned) >>"]), "An empty signature field");
+        Unsigned(Pdf(["<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP null >> >>", page, leaf]),
+            "Null catalog permissions");
+        Unsigned(File.ReadAllBytes(Path.Combine(fixtures, "reader", "forward-prev.pdf")), "A linearized carrier");
+    }
+
+    private static byte[] Pdf(string[] objects) => TestPdfFile.Build(objects, version: "1.7");
+
+    private static void Signed(byte[] pdf, string reason)
+    {
+        using var document = PdfDocument.Open(pdf);
+        var findings = document.InspectPdfA3Carrier().Findings.Where(finding => finding.Kind == PdfA3FindingKind.DigitallySigned).ToList();
+        if (findings is not [{ } finding] || finding.Message != Prefix + reason)
+            throw new InvalidDataException($"Expected one signed finding for '{reason}': {string.Join(", ", findings)}");
+        using var content = new MemoryStream("x"u8.ToArray());
+        using var output = new MemoryStream();
+        try
+        {
+            document.WriteWithAttachment(new PdfAttachmentRequest("new.txt", "text/plain", content, 1), output);
+        }
+        catch (PdfException error) when (error.Code == PdfErrorCode.ProtectedDocument && error.Message == reason)
+        {
+            if (output.Length != 0) throw new InvalidDataException("Refused write modified its destination.");
+            return;
+        }
+        throw new InvalidDataException($"The writer accepted a carrier the inspection reported as signed: {reason}");
+    }
+
+    private static void Unsigned(byte[] pdf, string description)
+    {
+        using var document = PdfDocument.Open(pdf);
+        if (document.InspectPdfA3Carrier().Findings.Any(finding => finding.Kind == PdfA3FindingKind.DigitallySigned))
+            throw new InvalidDataException($"{description} was reported as signed.");
+        using var content = new MemoryStream("x"u8.ToArray());
+        using var output = new MemoryStream();
+        document.WriteWithAttachment(new PdfAttachmentRequest("new.txt", "text/plain", content, 1), output);
+    }
+
+    // Appends a classic revision that redefines one object of a TestPdfFile carrier.
+    private static byte[] Revise(byte[] carrier, int number, string value)
+    {
+        string original = Encoding.Latin1.GetString(carrier);
+        long prev = long.Parse(original[(original.LastIndexOf("startxref\n", StringComparison.Ordinal) + 10)..].Split('\n')[0],
+            CultureInfo.InvariantCulture);
+        string size = original[(original.LastIndexOf("/Size ", StringComparison.Ordinal) + 6)..].Split(' ')[0];
+        var text = new StringBuilder(original);
+        long offset = text.Length;
+        text.Append(CultureInfo.InvariantCulture, $"{number} 0 obj\n{value}\nendobj\n");
+        long xref = text.Length;
+        text.Append(CultureInfo.InvariantCulture, $"xref\n{number} 1\n{offset:D10} 00000 n \n");
+        text.Append(CultureInfo.InvariantCulture, $"trailer\n<< /Size {size} /Root 1 0 R /Prev {prev} >>\nstartxref\n{xref}\n%%EOF\n");
+        return Encoding.Latin1.GetBytes(text.ToString());
+    }
+}

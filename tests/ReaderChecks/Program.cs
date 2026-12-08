@@ -7,6 +7,7 @@ OwnedAttachmentChecks.Run(args[0]);
 PageEvidenceChecks.Run();
 LzwChecks.Run();
 PreflightChecks.Run();
+SignatureChecks.Run(args[0]);
 EmptyPasswordChecks.Run();
 string source = Path.Combine(args[0], "reader", "tree-associated.pdf");
 byte[] expected = File.ReadAllBytes(Path.Combine(args[0], "factur-x.xml"));

@@ -154,8 +154,14 @@ def main():
         reader = FIXTURES / "reader"
         layouts.extend(reader / name for name in (
             "object-stream.pdf", "hybrid-companion.pdf", "hybrid-empty-table.pdf", "mixed-revisions.pdf",
-            "tree-associated.pdf", "catalog-only.pdf", "tree-depth-64.pdf", "unsupported-payload.pdf"))
+            "tree-associated.pdf", "catalog-only.pdf", "tree-depth-64.pdf", "unsupported-payload.pdf", "forward-prev.pdf"))
         layouts.extend(sorted(reader.glob("xref-png-*.pdf")))
+        # Linearized carriers get an ordinary update chained to the first-page section, with and without xref streams.
+        for name, source, extra in [("linearized-empty", "no-attachment.pdf", []),
+                                    ("linearized-xref-stream", "classic-invoice.pdf", ["--object-streams=generate"])]:
+            layouts.append(temp / (name + ".pdf"))
+            run("qpdf", "--linearize", "--deterministic-id", *extra, FIXTURES / source, layouts[-1])
+            qpdf(layouts[-1], "--check-linearization")
         rich = classic_pdf([
             b"<< /Type /Catalog /Pages 2 0 R /Names 4 0 R /Metadata 5 0 R /Lang (de-DE) /Nested << /Keep 1.234567890123456789 >> >>",
             PAGES, PAGE.replace(b"/Resources", b"/Contents 7 0 R /Resources"),
@@ -200,7 +206,6 @@ def main():
                             b"<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"])
         reject(cli, fixture("certified", cert, temp), temp, "ProtectedDocument")
         reject(cli, fixture("malformed-id", simple.replace(b"/Root 1 0 R >>", b"/Root 1 0 R /ID [42 43] >>"), temp), temp, "MalformedPdf")
-        reject(cli, reader / "forward-prev.pdf", temp, "UnsupportedFeature")
         reject(cli, layouts[1], temp, "DuplicateAttachment", "factur-x.xml")
         reject(cli, reader / "tree-associated.pdf", temp, "DuplicateAttachment", "f-key")
         empty = classic_pdf([b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",

@@ -65,6 +65,7 @@ internal static class PreflightAdapter
         }
 
         CheckXmp(document, problems);
+        // Each finding kind other than Encrypted has a PdfProblemKind of the same name, including DigitallySigned.
         foreach (var finding in inspection.Findings)
         {
             if (finding.Kind != PdfA3FindingKind.Encrypted)

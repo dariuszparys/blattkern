@@ -1,4 +1,4 @@
-# Publishes Blattkern to nuget.org when a tag like v0.2.0-alpha.1 is pushed. The tag must match the version in
+# Publishes Blattkern to nuget.org when a tag like v0.2.0-alpha.2 is pushed. The tag must match the version in
 # src/Blattkern/Blattkern.csproj. The pushed package is the one the Prerelease package workflow packed on Windows
 # for that tag and verified on Windows, Linux, macOS and through Raitung.
 # Uses nuget.org Trusted Publishing: no API key is stored. Setup (once):

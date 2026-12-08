@@ -2,7 +2,7 @@
 
 Blattkern is a .NET 10 library for listing, extracting and appending document-level PDF attachments. It reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. It uses the .NET runtime libraries and supports Native AOT consumers.
 
-**Prerelease `0.2.0-alpha.1`.** Blattkern provides file specifications, archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. The Raitung integration keeps profile selection, XMP construction, XML validation and consistency comparisons in the consumer. [Integration, coverage and reproduction](integration/README.md) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
+**Prerelease `0.2.0-alpha.2`.** Blattkern provides file specifications, archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. The Raitung integration keeps profile selection, XMP construction, XML validation and consistency comparisons in the consumer. [Integration, coverage and reproduction](integration/README.md) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
 
 ## Install
 
@@ -16,7 +16,7 @@ To test the package of a particular commit, open a successful **Prerelease packa
 
 ## Publish a release
 
-Set the new `Version` in `src/Blattkern/Blattkern.csproj`, merge it, then push a matching tag such as `v0.2.0-alpha.1`. The release workflow checks the tag against the version, runs the complete Prerelease package workflow for the tag and pushes the verified Windows-built package to nuget.org through Trusted Publishing. A version that is already on nuget.org is skipped. [Release workflow](.github/workflows/release.yml)
+Set the new `Version` in `src/Blattkern/Blattkern.csproj`, merge it, then push a matching tag such as `v0.2.0-alpha.2`. The release workflow checks the tag against the version, runs the complete Prerelease package workflow for the tag and pushes the verified Windows-built package to nuget.org through Trusted Publishing. A version that is already on nuget.org is skipped. [Release workflow](.github/workflows/release.yml)
 
 ## Extract the fixture
 
@@ -78,7 +78,7 @@ The writer copies the input bytes as the exact prefix of a new PDF and appends o
 | PDF 2.0 | Name tree, plus catalog `/AF` when the request includes a relationship |
 | Explicit PDF/A-3 workflow on PDF 1.7 | Name tree and catalog `/AF` with a caller-supplied relationship and modification time |
 
-`TryCopyCatalogXmpTo` reads the existing metadata. Supply a complete packet in `PdfWriteOptions.ReplacementXmp` to replace it. A binary addition requires a binary marker in the source header. The writer refuses encrypted, signed and linearized inputs and checks the signature history before adding a revision. The PDF/A-3 workflow expects an externally validated carrier.
+`TryCopyCatalogXmpTo` reads the existing metadata. Supply a complete packet in `PdfWriteOptions.ReplacementXmp` to replace it. A binary addition requires a binary marker in the source header. The writer refuses encrypted and signed inputs and checks the signature history before adding a revision. `InspectPdfA3Carrier` reports a signed input as a `DigitallySigned` finding, so a pre-flight can reject it before writing. A linearized input gets an ordinary incremental update chained to its first-page section. The result is valid but no longer linearized. The PDF/A-3 workflow expects an externally validated carrier.
 
 ## Verify the writer and consumer
 

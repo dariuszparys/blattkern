@@ -30,7 +30,7 @@ pdf.WriteWithAttachment(
 
 The writer copies the input as the exact prefix of the output and appends one revision. Write to a new file path or to a separate, empty stream. Set `PdfWriteOptions.ReplacementXmp` to replace the catalog metadata, and `IsPdfA3` with a relationship and modification time on the request to register a PDF/A-3 associated file. `TryCopyCatalogXmpTo` reads the existing packet.
 
-`InspectPdfA3Carrier` reports content that prevents a PDF/A-3b attachment update, such as unembedded fonts, forbidden actions or device colour without an output intent. `PdfWriteOptions.Conversion` adds an output intent and archival registrations to a carrier you have checked. Validate the result with an external PDF/A validator such as veraPDF.
+`InspectPdfA3Carrier` reports content that prevents a PDF/A-3b attachment update, such as unembedded fonts, forbidden actions or device colour without an output intent. A `DigitallySigned` finding marks a carrier with a certification signature, a document timestamp or a signed field in any revision, which the writer refuses. `PdfWriteOptions.Conversion` adds an output intent and archival registrations to a carrier you have checked. Validate the result with an external PDF/A validator such as veraPDF.
 
 ## Read page text positions
 
@@ -46,7 +46,7 @@ The writer copies the input as the exact prefix of the output and appends one re
 | Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
 | Encryption | Reading only, with `OpenReadOnlyWithEmptyPassword`: Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table |
 
-The writer refuses encrypted, signed and linearized input. Rendering, PDF creation, page editing, forms, signing and repair of damaged files are outside the library's scope.
+The writer refuses encrypted and signed input. A linearized input gets an ordinary incremental update, so the result is a valid PDF that is no longer linearized. Rendering, PDF creation, page editing, forms, signing and repair of damaged files are outside the library's scope.
 
 ## Limits and errors
 

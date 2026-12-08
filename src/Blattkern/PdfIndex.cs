@@ -50,8 +50,17 @@ internal sealed class PdfIndex
 
             syntax.Position = offset;
             bool table = syntax.ReadSpan(offset, 1)[0] == 'x' && syntax.TryReadKeyword("xref");
-            var section = table ? ReadTable(syntax, cancellationToken, ref entryBudget) :
-                ReadXrefStream(syntax, offset, cancellationToken, ref entryBudget);
+            Section section;
+            try
+            {
+                section = table ? ReadTable(syntax, cancellationToken, ref entryBudget) :
+                    ReadXrefStream(syntax, offset, cancellationToken, ref entryBudget);
+            }
+            catch (PdfException exception) when (offset == latestOffset && exception.Code == PdfErrorCode.MalformedPdf)
+            {
+                exception.IsInvalidFinalCrossReference = true;
+                throw;
+            }
             long size = ReadSize(section.Trailer);
             if (offset == latestOffset)
             {
@@ -374,6 +383,12 @@ internal sealed class PdfIndex
         syntax.Position = saved;
     }
 
+    // Free rows mask historical definitions. Compressed objects always have generation zero.
+    internal IEnumerable<PdfRef> LiveReferences() =>
+        entries.Where(pair => pair.Value.Kind is EntryKind.Direct or EntryKind.Compressed)
+            .OrderBy(pair => pair.Key)
+            .Select(pair => new PdfRef(pair.Key, pair.Value.Kind == EntryKind.Direct ? pair.Value.Second : 0));
+
     internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax) => Resolve(reference, syntax, entries);
 
     private static PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries)
@@ -434,7 +449,7 @@ internal sealed class PdfIndex
         if (start + marker == 0 ||
             !IsWhite(marker == 0 ? syntax.ReadSpan(start - 1, 1)[0] : tail[marker - 1]) ||
             offset < 9 || offset >= start + marker)
-            throw Malformed("Invalid startxref offset.");
+            throw new PdfException(PdfErrorCode.MalformedPdf, "Invalid startxref offset.") { IsInvalidFinalCrossReference = true };
         return (offset, start + marker);
     }
 

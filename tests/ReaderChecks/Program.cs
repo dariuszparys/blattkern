@@ -4,6 +4,7 @@ if (args.Length != 1)
     throw new ArgumentException("Supply the path to the fixtures directory.");
 ParserInputChecks.Run(args[0]);
 OwnedAttachmentChecks.Run(args[0]);
+PreflightChecks.Run();
 string source = Path.Combine(args[0], "reader", "tree-associated.pdf");
 byte[] expected = File.ReadAllBytes(Path.Combine(args[0], "factur-x.xml"));
 using var pdf = PdfDocument.Open(File.ReadAllBytes(source));

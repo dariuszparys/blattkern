@@ -122,6 +122,14 @@ internal sealed class PdfSyntax : IDisposable
         ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
     }
 
+    // Parsed values and executed operators consume a common bound across all nested content streams.
+    internal void ChargeWorkItem()
+    {
+        if (budget.Values == 0)
+            throw Limit("Operation exceeds the total parsed value and operator limit");
+        budget.Values--;
+    }
+
     internal void ChargeEncoded(long bytes)
     {
         if (bytes < 0 || bytes > budget.EncodedBytes)
@@ -319,9 +327,7 @@ internal sealed class PdfSyntax : IDisposable
         cancellation.ThrowIfCancellationRequested();
         if (depth > MaxDepth || --remaining < 0)
             throw Limit("PDF object exceeds the depth or item limit");
-        if (budget.Values == 0)
-            throw Limit("Operation exceeds the total parsed value limit");
-        budget.Values--;
+        ChargeWorkItem();
         SkipTrivia();
         int first = Peek();
         switch (first)

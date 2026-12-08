@@ -5,13 +5,29 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
+    <Deterministic>true</Deterministic>
     <Version>0.2.0-alpha.1</Version>
-    <Description>.NET 10 PDF attachment reader, archival carrier inspector, incremental associated-file writer and positioned glyph reader.</Description>
+    <Description>Dependency-free .NET 10 PDF library for embedded files, PDF/A-3 associated files, catalog XMP and incremental updates. Reads xref tables and streams, object streams and revision chains within fixed resource limits. Native AOT compatible.</Description>
+    <PackageId>Blattkern</PackageId>
+    <Authors>Dariusz Parys</Authors>
+    <Copyright>Copyright (c) 2026 Dariusz Parys</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/dariuszparys/blattkern</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/dariuszparys/blattkern</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <PackageTags>pdf;pdf-a;pdf-a-3;attachments;embedded-files;xmp;incremental-update;factur-x;zugferd;native-aot</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE;../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../pilot/fixtures/Apache-2.0.txt" Pack="true" PackagePath="third-party/Raitung/" />
     <None Include="../../pilot/fixtures/Raitung-NOTICE.txt" Pack="true" PackagePath="third-party/Raitung/" />
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

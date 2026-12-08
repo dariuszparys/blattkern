@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call: # release.yml publishes the package this workflow builds and verifies
 
 permissions:
   contents: read
@@ -56,7 +57,7 @@ jobs:
         run: |
           dotnet pack src/Blattkern -c Release --no-build -o artifacts/package
           cd artifacts/package
-          sha256sum --binary ./*.nupkg > SHA256SUMS
+          sha256sum --binary ./*.nupkg ./*.snupkg > SHA256SUMS
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: runner.os == 'Windows'
         with:

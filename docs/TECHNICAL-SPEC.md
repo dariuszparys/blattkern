@@ -2,7 +2,7 @@
 
 **Status** Prerelease · **Package** `Blattkern` `0.2.0-alpha.2` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
 
-This specification describes the `0.2.0-alpha.2` package. It extends the `0.1.0-alpha.1` pilot contract with a file-specification reader, carrier inspection, archival carrier preparation, document information, positioned page glyphs and an opt-in empty-password reader. Sections 5 and 6 record the completed 0.1 pilot and its benchmarks. [0.2 API, bounds and integration evidence](../integration/README.md)
+This specification describes the `0.2.0-alpha.2` package. It extends the `0.1.0-alpha.1` pilot contract with a file-specification reader, carrier inspection, archival carrier preparation, document information, positioned page glyphs and an opt-in empty-password reader. Sections 5 and 6 record the completed 0.1 pilot and its benchmarks. [0.2 API, supported input and limits](../src/Blattkern/README.md)
 
 ## 1. Product and first use case
 
@@ -111,7 +111,7 @@ Preflight declared write sizes, and account for the original prefix, new objects
 
 ## 5. Raitung integration
 
-This section records the completed 0.1 pilot, which routed two verified carriers through an opt-in adapter. Since 0.2, Blattkern replaces Raitung’s PDF reader, writer and visible-text extraction in a disposable Raitung checkout. CI runs Raitung’s tests against the packed library and compares every public operation with the reference. [Backend comparison and reproduction](../integration/README.md)
+This section records the completed 0.1 pilot, which routed two verified carriers through an opt-in adapter. Since 0.2, Raitung uses Blattkern for its PDF reader, writer and visible-text extraction. Before the switch, a comparison ran Raitung’s tests against the packed library and compared every public operation with the pinned reference. Raitung’s own build and tests now check each Blattkern version when it updates its package pin, so the comparison tooling was removed. [Comparison tooling at its last commit](https://github.com/dariuszparys/blattkern/tree/5f529506d35a6ca1a9bb72b7b1da8361ca853f6d/integration) · [Raitung’s switch to Blattkern](https://github.com/dariuszparys/raitung/pull/23)
 
 The verified pilot uses **Factur-X 1.09.2 / ZUGFeRD 2.5.2, EN 16931**. Its redistributable German invoice has matching visible PDF and CII XML content. The input is a verified PDF/A-3b carrier at effective PDF 1.7 with an output intent and no existing invoice attachment. The pilot manifest pins the fixture origin, hashes, Raitung commit, validation artefacts and tool versions. [Pilot manifest](../pilot/reports/manifest.json) · [Official joint publication](https://fnfe-mpe.org/factur-x/factur-x_en/) · [Raitung’s profile definitions](https://github.com/dariuszparys/raitung/blob/57fa70272d86f19f01b3017396a59ae2e59af3d8/src/Raitung/CodeLists/InvoiceProfiles.cs)
 
@@ -122,7 +122,7 @@ The verified pilot uses **Factur-X 1.09.2 / ZUGFeRD 2.5.2, EN 16931**. Its redis
 
 ## 6. Benchmark and release gates
 
-These gates decided the 0.1 pilot. The integration README describes the separate 0.2 public-path benchmark.
+These gates decided the 0.1 pilot. The separate 0.2 public-path benchmark was part of the removed comparison tooling. [Comparison tooling at its last commit](https://github.com/dariuszparys/blattkern/tree/5f529506d35a6ca1a9bb72b7b1da8361ca853f6d/integration)
 
 Measure **open + extract one invoice**, **list only**, and **append one attachment** separately. Freeze a corpus covering classic xref, xref/object streams, prior revisions, many pages and large embedded files before timing. Use Raitung commit `57fa70272d86f19f01b3017396a59ae2e59af3d8` with its exact PdfPig pin for the initial baseline. [Raitung package versions](https://github.com/dariuszparys/raitung/blob/57fa70272d86f19f01b3017396a59ae2e59af3d8/Directory.Packages.props)
 
@@ -151,7 +151,7 @@ The optimized extractor passed both gates on the nine pinned PDFs under Release 
 | 3. Incremental writer | Appends preserve the original prefix. Independent readers checked repeated writes across 22 fixture layouts. | [Layout checks](../tests/writer.py) · [Recorded verification](../benchmarks/RELEASE-DECISION.md#scope-of-the-prerelease) |
 | 4. Consumer pilot | The pinned Factur-X invoice completed the PDF/A-3b and invoice-validation round trip. Package consumers passed JIT and Native AOT checks on both recorded targets. | [Pilot reports and reproduction](../pilot/README.md) · [macOS package report](../benchmarks/results/2026-12-08-optimized/package-osx-arm64.json) · [Linux package report](../benchmarks/results/2026-12-08-optimized/package-linux-x64.json) |
 | 5. Release decision | Allocation profiling led to an optimized extractor that met both corpus targets. The decision retains the opt-in prerelease and existing pilot scope. | [Initial measurements](../benchmarks/results/2026-12-08/summary.md) · [Optimized measurements](../benchmarks/results/2026-12-08-optimized/summary.md) · [Release decision](../benchmarks/RELEASE-DECISION.md) |
-| 6. Raitung backend | Blattkern 0.2 replaces Raitung’s PDF implementation in a disposable checkout. Raitung’s tests pass against the packed library, and the comparison records the deliberate refusals. | [Backend comparison](../integration/README.md) · [CI workflow](../.github/workflows/ci.yml) |
+| 6. Raitung backend | Blattkern 0.2 replaced Raitung’s PDF implementation. Raitung’s tests passed against the packed library, and the comparison recorded the deliberate refusals. | [Comparison tooling at its last commit](https://github.com/dariuszparys/blattkern/tree/5f529506d35a6ca1a9bb72b7b1da8361ca853f6d/integration) · [Raitung’s switch to Blattkern](https://github.com/dariuszparys/raitung/pull/23) |
 
 The first issue also established the CLI’s distinct failure outcomes for a missing attachment and a truncated PDF. Both cases remain in the smoke suite. [Empty fixture](../fixtures/no-attachment.pdf) · [Truncated fixture](../fixtures/truncated.pdf) · [CLI checks](../tests/smoke.py)
 

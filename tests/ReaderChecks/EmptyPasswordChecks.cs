@@ -20,7 +20,8 @@ internal static class EmptyPasswordChecks
         byte[] source = Make(Encryption);
         MustRefuse(() => PdfDocument.Open(source).Dispose());
         using var document = PdfDocument.OpenReadOnlyWithEmptyPassword(source);
-        MustRefuse(() => document.InspectPdfA3Carrier());
+        if (!document.IsEncrypted || document.InspectPdfA3Carrier().Findings is not [{ Kind: PdfA3FindingKind.Encrypted }])
+            throw new InvalidDataException("Authenticated inspection must still reject an encrypted carrier.");
         var item = document.ListFileSpecifications().Single();
         if (item.UnicodeFileName != "hello.txt" ||
             document.ReadEmbeddedFile(item.Handle) is not { } plain || !plain.Span.SequenceEqual("hello"u8))

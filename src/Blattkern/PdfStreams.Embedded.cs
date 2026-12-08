@@ -39,6 +39,11 @@ internal static partial class PdfStreams
                 using var buffer = syntax.DecodedSlice(data);
                 data = Inflate(buffer, new Encoding(0, data.Length, true, false), destination: null, expectedBytes: null);
             }
+            else if (name.Value is "LZWDecode" or "LZW")
+            {
+                long earlyChange = settings is PdfDictionary options ? Integer(options, "EarlyChange", resolve, 1) : 1;
+                data = DecodeLzw(data.Span, earlyChange, syntax);
+            }
             else
                 data = DecodeAscii(data.Span, name.Value, syntax);
         }

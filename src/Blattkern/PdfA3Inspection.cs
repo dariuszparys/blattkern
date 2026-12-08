@@ -6,7 +6,7 @@ namespace Blattkern;
 public enum PdfA3FindingKind
 {
     UnsupportedAttachment, FontNotEmbedded, DeviceColourNotCovered, ForbiddenFilter, ForbiddenXObject,
-    ForbiddenGraphicsState, ForbiddenAction, ForbiddenAnnotation, ForbiddenFormSetting,
+    ForbiddenGraphicsState, ForbiddenAction, ForbiddenAnnotation, ForbiddenFormSetting, Encrypted,
 }
 
 /// <summary>A finding from inspecting a carrier's existing PDF objects and page operations.</summary>
@@ -26,8 +26,6 @@ public sealed partial class PdfDocument
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        if (index.Security is not null)
-            throw new PdfException(PdfErrorCode.ProtectedDocument, "PDF/A forbids encryption.");
         using var syntax = new PdfSyntax(input, cancellationToken);
         var objects = new PdfInspectionObjects(index, syntax);
         var start = syntax.ReadSpan(0, (int)Math.Min(16, syntax.Length));
@@ -37,6 +35,11 @@ public sealed partial class PdfDocument
             start.Slice(pos + 1, 4).IndexOfAnyInRange((byte)0, (byte)127) < 0;
 
         var check = new PdfA3ContentInspector(objects);
-        return new PdfA3Inspection(version, validHeader, check.InspectContent(check.HandledFilespecOwners()));
+        var findings = check.InspectContent(check.HandledFilespecOwners());
+        if (IsEncrypted)
+        {
+            findings = [new PdfA3Finding(PdfA3FindingKind.Encrypted, "The PDF is encrypted; PDF/A forbids encryption."), .. findings];
+        }
+        return new PdfA3Inspection(version, validHeader, findings);
     }
 }

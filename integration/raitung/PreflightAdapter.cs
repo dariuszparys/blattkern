@@ -12,7 +12,7 @@ internal static class PreflightAdapter
         ArgumentNullException.ThrowIfNull(bytes);
         try
         {
-            using var document = PdfDocument.Open(bytes);
+            using var document = PdfDocument.OpenReadOnlyWithEmptyPassword(bytes);
             return Check(document);
         }
         catch (PdfException exception)
@@ -23,8 +23,27 @@ internal static class PreflightAdapter
 
     internal static List<PdfProblem> Check(PdfDocument document)
     {
-        var inspection = document.InspectPdfA3Carrier();
         var problems = new List<PdfProblem>();
+        if (document.IsEncrypted)
+        {
+            problems.Add(new PdfProblem(PdfProblemKind.Encrypted, "The PDF is encrypted; PDF/A forbids encryption."));
+        }
+
+        try
+        {
+            Inspect(document, problems);
+        }
+        catch (PdfException exception)
+        {
+            problems.Add(Problem(exception));
+        }
+
+        return problems;
+    }
+
+    private static void Inspect(PdfDocument document, List<PdfProblem> problems)
+    {
+        var inspection = document.InspectPdfA3Carrier();
         if (!inspection.HasPdfA3Header)
         {
             problems.Add(new PdfProblem(PdfProblemKind.UnsupportedHeader,
@@ -48,10 +67,11 @@ internal static class PreflightAdapter
         CheckXmp(document, problems);
         foreach (var finding in inspection.Findings)
         {
-            problems.Add(new PdfProblem(Enum.Parse<PdfProblemKind>(finding.Kind.ToString()), finding.Message));
+            if (finding.Kind != PdfA3FindingKind.Encrypted)
+            {
+                problems.Add(new PdfProblem(Enum.Parse<PdfProblemKind>(finding.Kind.ToString()), finding.Message));
+            }
         }
-
-        return problems;
     }
 
     private static PdfProblem Problem(PdfException exception)
@@ -63,7 +83,7 @@ internal static class PreflightAdapter
         }
 
         return exception.Code == PdfErrorCode.ProtectedDocument
-            ? new PdfProblem(PdfProblemKind.Encrypted, "The PDF is encrypted; PDF/A forbids encryption.")
+            ? new PdfProblem(PdfProblemKind.Encrypted, "The PDF is encrypted and needs a password to open.")
             : new PdfProblem(PdfProblemKind.Unreadable, $"The PDF cannot be read ({exception.Code}): {exception.Message}");
     }
 

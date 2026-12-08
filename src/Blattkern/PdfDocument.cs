@@ -29,6 +29,9 @@ public sealed partial class PdfDocument : IDisposable
         index = new PdfIndex(syntax, cancellationToken, allowEmptyPassword);
     }
 
+    /// <summary>Whether this document was opened from an encrypted PDF after authentication.</summary>
+    public bool IsEncrypted => index.Security is not null;
+
     public static PdfDocument Open(string path, CancellationToken cancellationToken = default)
     {
         var stream = File.OpenRead(path);

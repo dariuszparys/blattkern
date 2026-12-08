@@ -5,6 +5,7 @@ if (args.Length != 1)
 ParserInputChecks.Run(args[0]);
 OwnedAttachmentChecks.Run(args[0]);
 PageEvidenceChecks.Run();
+LzwChecks.Run();
 PreflightChecks.Run();
 EmptyPasswordChecks.Run();
 string source = Path.Combine(args[0], "reader", "tree-associated.pdf");

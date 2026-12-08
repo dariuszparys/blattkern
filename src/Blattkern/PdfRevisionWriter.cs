@@ -13,11 +13,12 @@ internal static class PdfRevisionWriter
     private readonly record struct XrefRow(PdfRef Reference, long Offset);
 
     internal static void Write(PdfIndex index, PdfSyntax syntax, IReadOnlyList<PdfWriteObject> objects,
-        Stream destination, bool requireId)
+        Stream destination, PdfWriteOptions options)
     {
         syntax.Cancellation.ThrowIfCancellationRequested();
         index.CheckAppendCapacity(checked(objects.Count + (index.UsesXrefStream ? 1 : 0)));
-        var existingId = PermanentId(index, syntax, requireId);
+        bool archival = options.IsPdfA3 || options.Conversion is not null;
+        var existingId = PermanentId(index, syntax, options.IsPdfA3);
         var parts = new List<ReadOnlyMemory<byte>> { LineFeed };
         var rows = new List<XrefRow>();
         long offset = syntax.Length + 1;
@@ -26,7 +27,7 @@ internal static class PdfRevisionWriter
         {
             syntax.Cancellation.ThrowIfCancellationRequested();
             if (rows.Count > 0 && rows[^1].Reference.Number == obj.Reference.Number)
-                throw new InvalidOperationException("Multiple revisions of the same object were planned.");
+                throw PdfIndex.Malformed("Conflicting roles for an indirect object in the attachment update.");
             rows.Add(new XrefRow(obj.Reference, offset));
             if (obj.Data is { } data)
             {
@@ -41,8 +42,8 @@ internal static class PdfRevisionWriter
             else Add(EncodeObject(obj.Reference, obj.Value, "\nendobj\n"));
         }
         if (rows.Count == 0) throw new InvalidOperationException("No revised objects were planned.");
-        if ((binary || requireId) && !HasBinaryMarker(index, syntax, requireId))
-            throw new PdfException(PdfErrorCode.UnsupportedFeature, requireId
+        if ((binary || archival) && !HasBinaryMarker(index, syntax, archival))
+            throw new PdfException(PdfErrorCode.UnsupportedFeature, archival
                 ? "PDF/A-3 requires four binary characters at the start of the header comment."
                 : "A binary revision requires a binary header comment.");
 
@@ -54,7 +55,7 @@ internal static class PdfRevisionWriter
             rows.Add(new XrefRow(new PdfRef((int)size, 0), xrefOffset));
             size++;
         }
-        if (requireId && size > int.MaxValue) throw Limit("Trailer size exceeds the PDF/A-3 integer limit.");
+        if (archival && size > int.MaxValue) throw Limit("Trailer size exceeds the PDF/A-3 integer limit.");
         // Hex-encoded IDs have fixed serialized lengths, so this is the exact final byte count.
         byte[] placeholder = new byte[16];
         byte[] preview = Tail(index, rows, size, xrefOffset, existingId ?? placeholder, placeholder);
@@ -72,7 +73,7 @@ internal static class PdfRevisionWriter
             destination.Write(chunk);
             position += count;
         }
-        byte[] firstId = existingId ?? hash.GetCurrentHash()[..16];
+        byte[]? firstId = existingId ?? (options.Conversion is null ? hash.GetCurrentHash()[..16] : null);
         foreach (var part in parts)
         {
             var remaining = part.Span;
@@ -85,7 +86,8 @@ internal static class PdfRevisionWriter
                 remaining = remaining[chunk.Length..];
             }
         }
-        byte[] finalTail = Tail(index, rows, size, xrefOffset, firstId, hash.GetHashAndReset()[..16]);
+        byte[] secondId = hash.GetHashAndReset()[..16];
+        byte[] finalTail = Tail(index, rows, size, xrefOffset, firstId ?? secondId, secondId);
         syntax.Cancellation.ThrowIfCancellationRequested();
         destination.Write(finalTail);
 

@@ -6,7 +6,7 @@ namespace Blattkern;
 public sealed partial class PdfDocument
 {
     private IReadOnlyList<PdfWriteObject> PlanAttachment(PdfAttachmentRequest request, PdfWriteOptions options,
-        ReadOnlyMemory<byte> content, PdfSyntax syntax)
+        ReadOnlyMemory<byte> content, PdfSyntax syntax, byte[]? checksum)
     {
         var catalog = Dictionary(index.Root, syntax);
         if (catalog.Entries.GetValueOrDefault("Type") is not PdfName { Value: "Catalog" })
@@ -25,13 +25,19 @@ public sealed partial class PdfDocument
             version = Math.Max(version, number);
         }
 
-        if (options.IsPdfA3)
+        bool archival = options.IsPdfA3 || options.Conversion is not null;
+        if (archival)
         {
-            if (version != 17) throw Unsupported("The PDF/A-3 workflow requires an effective PDF 1.7 carrier.");
+            if (options.IsPdfA3 && version != 17) throw Unsupported("The PDF/A-3 workflow requires an effective PDF 1.7 carrier.");
+            version = Math.Max(17, version);
             if (request.Relationship is null || request.ModificationTime is null)
                 throw new ArgumentException("The PDF/A-3 workflow requires a relationship and attachment modification time.", nameof(request));
             if (request.Relationship.Length > 127 || request.MediaType.Length > 127)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "PDF/A-3 name objects are limited to 127 bytes.");
+        }
+        else if (version < 14)
+        {
+            throw Unsupported("Ordinary attachments require PDF 1.4 or newer.");
         }
         else if (request.Relationship != null && version < 20)
         {
@@ -51,7 +57,7 @@ public sealed partial class PdfDocument
         if (version >= 17)
         {
             int byteLength = 2 + UnicodeNameEncoding.GetByteCount(request.FileName);
-            if (byteLength > (options.IsPdfA3 ? 32_767 : PdfSyntax.MaxStringLength))
+            if (byteLength > (archival ? 32_767 : PdfSyntax.MaxStringLength))
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Encoded Unicode filename exceeds the PDF string limit.");
             var bytes = new byte[byteLength];
             bytes[0] = 0xfe;
@@ -61,16 +67,16 @@ public sealed partial class PdfDocument
         }
 
         var plan = new AttachmentPlan(this, syntax, ascii ? fileName : unicodeName!);
-        return plan.Build(catalog, fileName, unicodeName, request, options, content);
+        return plan.Build(catalog, fileName, unicodeName, request, options, content, checksum);
     }
 
-    private sealed class AttachmentPlan(PdfDocument document, PdfSyntax syntax, PdfString key)
+    private sealed partial class AttachmentPlan(PdfDocument document, PdfSyntax syntax, PdfString key)
     {
         private readonly List<PdfWriteObject> objects = [];
         private long nextNumber = document.index.Size;
 
         public IReadOnlyList<PdfWriteObject> Build(PdfDictionary catalog, PdfString fileName, PdfString? unicodeName,
-            PdfAttachmentRequest request, PdfWriteOptions options, ReadOnlyMemory<byte> content)
+            PdfAttachmentRequest request, PdfWriteOptions options, ReadOnlyMemory<byte> content, byte[]? checksum)
         {
             var stream = new Dictionary<string, PdfValue>
             {
@@ -79,12 +85,17 @@ public sealed partial class PdfDocument
             };
             if (request.ModificationTime is { } date)
             {
-                string utc = date.UtcDateTime.ToString("'D:'yyyyMMddHHmmss'Z'", CultureInfo.InvariantCulture);
-                stream["Params"] = new PdfDictionary(new Dictionary<string, PdfValue>
+                var offset = date.Offset.Duration();
+                string stamp = checksum is null
+                    ? date.UtcDateTime.ToString("'D:'yyyyMMddHHmmss'Z'", CultureInfo.InvariantCulture)
+                    : string.Create(CultureInfo.InvariantCulture, $"D:{date:yyyyMMddHHmmss}{(date.Offset < TimeSpan.Zero ? '-' : '+')}{offset.Hours:D2}'{offset.Minutes:D2}'");
+                var parameters = new Dictionary<string, PdfValue>
                 {
                     ["Size"] = new PdfInteger(content.Length),
-                    ["ModDate"] = new PdfString(Encoding.ASCII.GetBytes(utc)),
-                });
+                    ["ModDate"] = new PdfString(Encoding.ASCII.GetBytes(stamp)),
+                };
+                if (checksum is not null) parameters["CheckSum"] = new PdfString(checksum);
+                stream["Params"] = new PdfDictionary(parameters);
             }
             else if (request.Relationship == null)
             {
@@ -104,7 +115,12 @@ public sealed partial class PdfDocument
                 ef["UF"] = embedded;
             }
             if (request.Relationship != null) file["AFRelationship"] = new PdfName(request.Relationship);
+            if (request.Description is { } description)
+                file["Desc"] = new PdfString([0xfe, 0xff, .. UnicodeNameEncoding.GetBytes(description)]);
             var fileRef = Add(new PdfDictionary(file));
+
+            if (options.Conversion is { } conversion)
+                return ConvertCarrier(catalog, fileRef, conversion, options.ReplacementXmp!.Value);
 
             var originalNames = Entry(catalog, "Names");
             var names = originalNames == null ? new PdfDictionary(new Dictionary<string, PdfValue>()) : document.Dictionary(originalNames, syntax);

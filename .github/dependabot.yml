@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # The workflows pin each action to a commit hash, so updates only arrive through these pull requests.
+  # Blattkern has no NuGet package references, so GitHub Actions is the only ecosystem to watch.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

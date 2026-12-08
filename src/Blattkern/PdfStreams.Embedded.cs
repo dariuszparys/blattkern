@@ -15,6 +15,8 @@ internal static partial class PdfStreams
 
         IReadOnlyList<PdfValue> filters = spec.Filter is PdfArray array ? array.Items : [spec.Filter];
         if (filters.Count > 8) throw Limit("Embedded stream filter chain is too long.");
+        if (filters.Count > 1 && spec.Parameters is not (null or PdfNull or PdfArray))
+            throw Malformed("Expected an array of decode parameters for multiple filters.");
         if (spec.Parameters is PdfArray parameterArray && parameterArray.Items.Count != filters.Count)
             throw Malformed("Decode parameters do not match the filter count.");
 
@@ -155,13 +157,14 @@ internal static partial class PdfStreams
             while (true)
             {
                 int c = Input.ReadByte();
+                if (c < 0) throw Malformed(hex ? "Missing ASCIIHex end marker." : "Missing ASCII85 end marker.");
                 if (c is 0 or 9 or 10 or 12 or 13 or 32) continue;
-                if (c < 0 || (hex && c == '>') || (!hex && c == '~' && Input.ReadByte() == '>'))
+                if ((hex && c == '>') || (!hex && c == '~' && Input.ReadByte() == '>'))
                 {
                     ended = true;
                     // Bytes after an ASCII terminator do not contribute to its output, but the
                     // preceding filters must still finish and validate their complete input.
-                    if (c >= 0) CopyFilterOutput(Input, Stream.Null);
+                    CopyFilterOutput(Input, Stream.Null);
                     if (hex && digits == 1) { group *= 16; remaining = 1; }
                     if (!hex && digits > 0)
                     {

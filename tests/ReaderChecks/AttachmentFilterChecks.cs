@@ -13,8 +13,11 @@ internal static class AttachmentFilterChecks
             CheckBytes(filter, "z s+#S!\nb5M~>"u8.ToArray(), [0, 0, 0, 0, 0xff, 0x80, 0x7f, 0, 0xca, 0xfe]);
         CheckBytes("/A85", "~>"u8.ToArray(), []);
 
-        CheckBytes("[/AHx /Fl] /DecodeParms [null << /Predictor 1 >>]",
-            "789c6b60f80f0002820180>"u8.ToArray(), [0x80, 0, 0xff]);
+        byte[] armoredFlate = "789c6b60f80f0002820180>"u8.ToArray();
+        CheckBytes("[/AHx /Fl] /DecodeParms [null << /Predictor 1 >>]", armoredFlate, [0x80, 0, 0xff]);
+        CheckBytes("[/AHx /Fl] /DecodeParms null", armoredFlate, [0x80, 0, 0xff]);
+        CheckError("[/AHx /Fl] /DecodeParms << /Predictor 1 >>", armoredFlate, PdfErrorCode.MalformedPdf);
+        CheckError("[/AHx /Fl] /DecodeParms [null]", armoredFlate, PdfErrorCode.MalformedPdf);
         CheckBytes("[4 0 R]", Convert.FromHexString("789c6b60f80f0002820180"), [0x80, 0, 0xff]);
         byte[] binary = [0xff, 0];
         byte[] encoded = binary;
@@ -23,7 +26,10 @@ internal static class AttachmentFilterChecks
         CheckError("[" + string.Join(" ", Enumerable.Repeat("/AHx", 9)) + "]", encoded, PdfErrorCode.LimitExceeded);
 
         CheckError("/RunLengthDecode", [0x80], PdfErrorCode.UnsupportedFeature);
-        CheckError("[/AHx /Fl] /DecodeParms [null]", [], PdfErrorCode.MalformedPdf);
+        CheckError("/AHx", "414"u8.ToArray(), PdfErrorCode.MalformedPdf);
+        CheckError("/AHx", "41"u8.ToArray(), PdfErrorCode.MalformedPdf);
+        CheckError("/A85", "!!!"u8.ToArray(), PdfErrorCode.MalformedPdf);
+        CheckError("/A85", "!!!!!"u8.ToArray(), PdfErrorCode.MalformedPdf);
         CheckError("/AHx", "0Q>"u8.ToArray(), PdfErrorCode.MalformedPdf);
         CheckError("/A85", "u~>"u8.ToArray(), PdfErrorCode.MalformedPdf);
         CheckError("/A85", "uuuuu~>"u8.ToArray(), PdfErrorCode.MalformedPdf);

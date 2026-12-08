@@ -1,6 +1,7 @@
 """Verify the extraction CLI using only Python's standard library."""
 
 import hashlib
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -10,13 +11,58 @@ from tempfile import TemporaryDirectory
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 
+def run(executable, *args):
+    return subprocess.run([executable, *args], capture_output=True, timeout=15)
+
+
 def extract(executable, pdf, name="factur-x.xml"):
-    return subprocess.run([executable, "extract", pdf, name], capture_output=True, timeout=15)
+    return run(executable, "extract", pdf, name)
 
 
 def expect_failure(result, exit_code, diagnostic):
     if result.returncode != exit_code or not result.stderr.startswith(diagnostic) or result.stdout:
         raise RuntimeError(f"Expected {diagnostic!r} and exit {exit_code}, got {result!r}")
+
+
+def listing(executable, *args):
+    result = run(executable, "list", *args)
+    if result.returncode or result.stderr:
+        raise RuntimeError(f"JSON listing failed: {result!r}")
+    return json.loads(result.stdout)
+
+
+def verify_selection(executable, xml):
+    source = FIXTURES / "reader" / "tree-associated.pdf"
+    expected = [
+        {"index": 0, "displayName": "factur-x.xml", "mediaType": "text/xml",
+         "declaredSize": len(xml), "relationship": "Alternative"},
+        {"index": 1, "displayName": "duplicate.xml", "mediaType": None,
+         "declaredSize": None, "relationship": None},
+        {"index": 2, "displayName": "duplicate.xml", "mediaType": "text/plain",
+         "declaredSize": None, "relationship": "Data"},
+        {"index": 3, "displayName": "annexe-é(1).xml", "mediaType": "application/octet-stream",
+         "declaredSize": None, "relationship": "Supplement"},
+    ]
+    for args in [("--json", source), (source, "--json")]:
+        if listing(executable, *args) != expected:
+            raise RuntimeError("JSON listing did not preserve the attachment order and metadata")
+    if listing(executable, "--json", FIXTURES / "no-attachment.pdf") != []:
+        raise RuntimeError("Expected an empty attachment list")
+    unsupported = listing(executable, "--json", FIXTURES / "reader" / "unsupported-payload.pdf")
+    if [row["displayName"] for row in unsupported] != ["factur-x.xml"]:
+        raise RuntimeError("An unsupported payload must remain discoverable")
+
+    for args, payload in [(("--index", "1", source), b"tree duplicate\n"),
+                          ((source, "--index", "2"), b"associated duplicate\n")]:
+        result = run(executable, "extract", *args)
+        if result.returncode or result.stderr or result.stdout != payload:
+            raise RuntimeError(f"Indexed extraction selected the wrong attachment: {result!r}")
+    expect_failure(run(executable, "extract", "--index", "4", source), 3, b"AttachmentNotFound:")
+    for value in ["-1", "1.5", "invalid", "2147483648"]:
+        expect_failure(run(executable, "extract", source, "--index", value), 2, b"InvalidIndex:")
+    expect_failure(run(executable, "extract", "--index", "0"), 2, b"Usage:")
+    expect_failure(extract(executable, source, "--index"), 3, b"AttachmentNotFound:")
+    expect_failure(extract(executable, source, "FACTUR-X.XML"), 3, b"AttachmentNotFound:")
 
 
 def verify(executable):
@@ -28,6 +74,7 @@ def verify(executable):
         raise RuntimeError(f"Extraction did not produce the golden XML: {result!r}")
     if hashlib.sha256(result.stdout).hexdigest() != expected_hash:
         raise RuntimeError("Extracted SHA-256 differs from the recorded hash")
+    verify_selection(executable, xml)
 
     expect_failure(extract(executable, FIXTURES / "no-attachment.pdf"), 3, b"AttachmentNotFound:")
     expect_failure(extract(executable, source, "absent.xml"), 3, b"AttachmentNotFound:")
@@ -47,7 +94,7 @@ def verify(executable):
     reader = FIXTURES / "reader"
     invoice_files = [f"xref-png-{p}.pdf" for p in range(10, 16)] + [
         "object-stream.pdf", "hybrid-companion.pdf", "hybrid-empty-table.pdf", "mixed-revisions.pdf",
-        "tree-associated.pdf", "catalog-only.pdf", "tree-depth-64.pdf", "forward-prev.pdf",
+        "tree-associated.pdf", "catalog-only.pdf", "tree-depth-64.pdf", "forward-prev.pdf", "chained-payload.pdf",
     ]
     for file in invoice_files:
         result = extract(executable, reader / file)
@@ -77,7 +124,7 @@ def verify(executable):
     for file, (code, diagnostic) in failures.items():
         expect_failure(extract(executable, reader / file), code, diagnostic)
     print(f"Verified {len(invoice_files) + 1} invoice extractions (SHA-256 {expected_hash}), "
-          f"one binary extraction and {len(failures) + 6} expected diagnostics.")
+          "JSON listings, name and index selection, binary extraction and expected diagnostics.")
 
 
 if __name__ == "__main__":

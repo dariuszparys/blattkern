@@ -5,7 +5,7 @@ if (args.Length != 1)
 ParserInputChecks.Run(args[0]);
 OwnedAttachmentChecks.Run(args[0]);
 PageEvidenceChecks.Run();
-LzwChecks.Run();
+AttachmentFilterChecks.Run();
 PreflightChecks.Run();
 SignatureChecks.Run(args[0]);
 EmptyPasswordChecks.Run();

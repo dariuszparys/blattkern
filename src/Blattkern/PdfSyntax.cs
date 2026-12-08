@@ -20,6 +20,7 @@ internal sealed record PdfNull : PdfValue;
 internal sealed record PdfIndirect(PdfRef Reference, PdfValue Value, long? StreamOffset)
 {
     internal bool IsCompressed { get; init; }
+    internal PdfEmptyPasswordReader? Security { get; init; }
 }
 
 internal sealed class PdfSyntax : IDisposable

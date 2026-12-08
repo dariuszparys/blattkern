@@ -30,7 +30,7 @@ internal static class ExtractionAdapter
     {
         try
         {
-            using var document = PdfDocument.Open(bytes);
+            using var document = PdfDocument.OpenReadOnlyWithEmptyPassword(bytes);
             return Extract(document);
         }
         catch (PdfException exception)

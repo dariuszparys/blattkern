@@ -14,6 +14,8 @@ def generate(directory):
     spec = b"<< /F (  FaCtUr-X.XML ) /AFRelationship /Supplement /EF << /F 6 0 R /UF 7 0 R >> >>"
     first, second = stream(b"standard"), stream(b"unicode")
     cases = {
+        "trim-control-whitespace": [CATALOG, PAGES, PAGE, b"<< /Names [(key) 5 0 R] >>",
+            spec.replace(b"  FaCtUr-X.XML ", b"\\tFaCtUr-X.XML\\r"), first, second],
         "different-payloads": [CATALOG, PAGES, PAGE, TREE, spec, first, second],
         "direct-in-tree": [CATALOG, PAGES, PAGE, b"<< /Names [(key) " + spec + b"] >>", b"null", first, second],
         "direct-in-af": [b"<< /Type /Catalog /Pages 2 0 R /AF [" + spec + b"] >>", PAGES, PAGE, b"null", b"null", first, second],

@@ -29,7 +29,32 @@ if (mode == "verify-fresh")
     return;
 }
 
+if (mode == "benchmark")
+{
+    foreach (var path in File.ReadLines(args[1]))
+    {
+        byte[] pdf = File.ReadAllBytes(path);
+        var expected = HybridPdf.Extract(pdf) ?? throw new InvalidDataException(path);
+        for (int warm = 0; warm < 4; warm++) _ = HybridPdf.Extract(pdf);
+        for (int sample = 0; sample < 15; sample++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            var invoice = HybridPdf.Extract(pdf);
+            double micros = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMicroseconds;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            if (invoice?.FileName != expected.FileName || !invoice.Xml.Span.SequenceEqual(expected.Xml.Span))
+                throw new InvalidDataException(path);
+            Console.WriteLine(JsonSerializer.Serialize(new { path, sample, micros, bytes }));
+        }
+    }
+    return;
+}
+
 var validator = new InvoiceValidator();
+var creationXml = args.Length > 2 ? File.ReadAllBytes(args[2]) : null;
+var writeOptions = new HybridPdfOptions { Timestamp = DateTimeOffset.UnixEpoch };
+if (creationXml != null) Directory.CreateDirectory(args[3]);
 var options = new JsonSerializerOptions { Converters = { new JsonStringEnumConverter() } };
 foreach (var path in File.ReadLines(args[1]))
 {
@@ -43,6 +68,7 @@ foreach (var path in File.ReadLines(args[1]))
             result = operation switch
             {
                 "extract" => Extract(input),
+                "create" => Create(input, digest),
                 "validate" => validator.ValidatePdf(input),
                 "check" => HybridPdf.Check(input),
                 "consistency" => HybridPdf.CheckConsistency(input),
@@ -51,10 +77,19 @@ foreach (var path in File.ReadLines(args[1]))
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            result = new { error = ex.GetType().Name, detail = ex.Message, cause = ex.InnerException?.GetType().Name };
+            result = ex is HybridPdfException failure
+                ? new { error = ex.GetType().Name, detail = ex.Message, problems = failure.Problems }
+                : new { error = ex.GetType().Name, detail = ex.Message };
         }
         Console.WriteLine(JsonSerializer.Serialize(new { path, digest, operation, result }, options));
     }
+}
+
+object Create(byte[] input, string digest)
+{
+    var pdf = HybridPdf.Create(input, creationXml!, writeOptions);
+    File.WriteAllBytes(Path.Combine(args[3], digest + ".pdf"), pdf);
+    return new { originalPrefix = pdf.AsSpan().StartsWith(input), repeatable = pdf.AsSpan().SequenceEqual(HybridPdf.Create(input, creationXml!, writeOptions)) };
 }
 
 static object? Extract(byte[] input)

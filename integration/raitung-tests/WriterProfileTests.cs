@@ -3,11 +3,31 @@ using Raitung.CodeLists;
 using Raitung.Pdf.Tests.Carriers;
 using Raitung.Tests;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Tokens;
 
 namespace Raitung.Pdf.Tests;
 
 public sealed class WriterProfileTests
 {
+    [Fact]
+    public void Certification_marker_is_readable_but_refuses_a_revision()
+    {
+        var carrier = CarrierPatch.Apply(CarrierFactory.Simple(), patch =>
+        {
+            var signature = patch.Builder.AddObject(DictionaryToken.Empty.With(NameToken.Type, NameToken.Create("Sig")));
+            var permissions = DictionaryToken.Empty.With("DocMDP", signature);
+            patch.ChangeCatalog(catalog => catalog.With("Perms", permissions));
+        });
+        Assert.Empty(HybridPdf.Check(carrier));
+        using var output = new MemoryStream();
+        using var source = new MemoryStream(carrier);
+        using var xml = new MemoryStream(CiiWriter.ToBytes(TestInvoices.Simple()));
+        var exception = Assert.Throws<HybridPdfException>(() => HybridPdf.Create(source, xml, output));
+        var pdf = Assert.IsType<Blattkern.PdfException>(exception.InnerException);
+        Assert.Equal(Blattkern.PdfErrorCode.ProtectedDocument, pdf.Code);
+        Assert.Equal(0, output.Length);
+    }
+
     [Fact]
     public void Every_known_profile_round_trips_its_XML_and_container_metadata()
     {

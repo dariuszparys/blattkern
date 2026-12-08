@@ -174,6 +174,8 @@ public sealed partial class PdfDocument
             }
             else
             {
+                if (conversion.FallbackSrgbProfile.IsEmpty)
+                    throw new ArgumentException("This carrier requires a fallback sRGB ICC profile.", nameof(conversion));
                 var profile = new PdfDictionary(new Dictionary<string, PdfValue> { ["N"] = new PdfInteger(3) });
                 fields["DestOutputProfile"] = Add(profile, conversion.FallbackSrgbProfile);
                 fields["Info"] = fields["OutputConditionIdentifier"] = new PdfString(Encoding.ASCII.GetBytes("sRGB IEC61966-2.1"));

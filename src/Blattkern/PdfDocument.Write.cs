@@ -30,6 +30,7 @@ public sealed partial class PdfDocument
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        EnsureWritable();
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(request.Content);
@@ -75,6 +76,7 @@ public sealed partial class PdfDocument
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        EnsureWritable();
         ArgumentException.ThrowIfNullOrEmpty(destination);
         cancellationToken.ThrowIfCancellationRequested();
         string path = Path.GetFullPath(destination);
@@ -94,13 +96,18 @@ public sealed partial class PdfDocument
         }
     }
 
+    private void EnsureWritable()
+    {
+        if (readOnly) throw new PdfException(PdfErrorCode.ProtectedDocument, "This document was opened for reading only.");
+    }
+
     private void ValidateRequest(PdfAttachmentRequest request, PdfWriteOptions options)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(request.ContentLength);
         if (options.Conversion is { } conversion)
         {
-            if (options.IsPdfA3 || options.ReplacementXmp is null || conversion.FallbackSrgbProfile.IsEmpty)
-                throw new ArgumentException("Archival conversion requires replacement XMP and a fallback sRGB profile and cannot be combined with prevalidated PDF/A mode.", nameof(options));
+            if (options.IsPdfA3 || options.ReplacementXmp is null)
+                throw new ArgumentException("Archival conversion requires replacement XMP and cannot be combined with prevalidated PDF/A mode.", nameof(options));
             if (conversion.FallbackSrgbProfile.Length > PdfStreams.MaxDecodedBytes)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Fallback ICC profile exceeds the stream limit.");
         }

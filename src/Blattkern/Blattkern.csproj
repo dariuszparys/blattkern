@@ -6,10 +6,12 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Version>0.2.0-alpha.1</Version>
-    <Description>.NET library for reading and appending document-level PDF attachments with incremental updates and optional catalog XMP replacement.</Description>
+    <Description>.NET 10 PDF attachment reader, archival carrier inspector, incremental associated-file writer and positioned glyph reader.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../../pilot/fixtures/Apache-2.0.txt" Pack="true" PackagePath="third-party/Raitung/" />
+    <None Include="../../pilot/fixtures/Raitung-NOTICE.txt" Pack="true" PackagePath="third-party/Raitung/" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

@@ -10,6 +10,7 @@ internal sealed class PdfIndex
     private readonly List<Section> history = [];
     private readonly int remainingEntries;
     private readonly PdfSyntax.RemainingBudget appendBudget;
+    internal PdfEmptyPasswordReader? Security { get; }
     internal PdfRef Root { get; }
     internal long Size { get; }
     internal long LatestOffset { get; }
@@ -25,7 +26,7 @@ internal sealed class PdfIndex
     private sealed record Section(PdfDictionary Trailer, Dictionary<int, Entry> Entries, int Subsections, PdfRef? Stream = null);
     private readonly record struct ObjectRange(int First, int Count);
 
-    internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken)
+    internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken, bool allowEmptyPassword = false)
     {
         HeaderVersion = ValidateHeader(syntax);
         var (latestOffset, footerOffset) = ReadFooter(syntax);
@@ -75,7 +76,9 @@ internal sealed class PdfIndex
             }
             if (size > newerSize) throw Malformed("Trailer size decreases in an incremental update.");
             newerSize = size;
-            CheckEncryption(section.Trailer);
+            if (!allowEmptyPassword || !table || offset != latestOffset ||
+                section.Trailer.Entries.ContainsKey("Prev") || section.Trailer.Entries.ContainsKey("XRefStm"))
+                CheckEncryption(section.Trailer);
             if (root == null && section.Trailer.Entries.GetValueOrDefault("Root") is { } candidate && candidate is not PdfNull)
                 root = candidate as PdfRef ?? throw Malformed("Invalid catalog reference.");
 
@@ -148,6 +151,12 @@ internal sealed class PdfIndex
         Size = newestSize;
         revisionsRead = revisions;
         remainingEntries = entryBudget;
+        if (Trailer.Entries.GetValueOrDefault("Encrypt") is { } encrypt and not PdfNull)
+        {
+            if (!allowEmptyPassword || encrypt is not PdfRef reference)
+                throw PdfEmptyPasswordReader.Protected();
+            Security = PdfEmptyPasswordReader.Authenticate(Resolve(reference, syntax), cancellationToken);
+        }
         appendBudget = syntax.Remaining with { SyntaxBytes = syntax.Remaining.SyntaxBytes + finalFooterWork };
     }
 
@@ -391,7 +400,7 @@ internal sealed class PdfIndex
 
     internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax) => Resolve(reference, syntax, entries);
 
-    private static PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries)
+    private PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries)
     {
         using var guard = syntax.EnterReference(reference);
         if (!entries.TryGetValue(reference.Number, out var entry))
@@ -408,12 +417,12 @@ internal sealed class PdfIndex
         return PdfObjectStreams.Read(reference, entry.Second, stream, syntax, target => Resolve(target, syntax, entries));
     }
 
-    private static PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax)
+    private PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax)
     {
         var obj = syntax.ReadIndirect(offset);
         if (obj.Reference != reference)
             throw Malformed($"Cross-reference identity mismatch for object {reference.Number} {reference.Generation}.");
-        return obj;
+        return Security?.OpenObject(obj, syntax) ?? obj;
     }
 
     private static long AfterSubsectionHeader(PdfSyntax syntax)

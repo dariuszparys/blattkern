@@ -6,11 +6,11 @@ internal static class TestPdfFile
     internal static string Stream(string content) => FormattableString.Invariant(
         $"<< /Length {content.Length} >>\nstream\n{content}\nendstream");
 
-    internal static byte[] Build(string[] objects)
+    internal static byte[] Build(string[] objects, string trailerEntries = "", string version = "1.3")
     {
         using var output = new MemoryStream();
         void Write(string text) => output.Write(Encoding.Latin1.GetBytes(text));
-        Write("%PDF-1.3\n%\u00ff\u00ff\u00ff\u00ff\n");
+        Write($"%PDF-{version}\n%\u00ff\u00ff\u00ff\u00ff\n");
         var offsets = new List<long>();
         for (int i = 0; i < objects.Length; i++)
         {
@@ -20,7 +20,7 @@ internal static class TestPdfFile
         long xref = output.Position;
         Write(FormattableString.Invariant($"xref\n0 {objects.Length + 1}\n0000000000 65535 f \n"));
         foreach (long offset in offsets) Write(offset.ToString("D10", CultureInfo.InvariantCulture) + " 00000 n \n");
-        Write(FormattableString.Invariant($"trailer\n<< /Size {objects.Length + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"));
+        Write(FormattableString.Invariant($"trailer\n<< /Size {objects.Length + 1} /Root 1 0 R {trailerEntries} >>\nstartxref\n{xref}\n%%EOF\n"));
         return output.ToArray();
     }
 }

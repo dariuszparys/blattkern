@@ -41,6 +41,9 @@ def inspect(pdf, prefix):
     raw = pdf.read_bytes()
     trailer = objects["trailer"]["value"]
     prev = trailer["/Prev"]
+    newest = re.search(rb"startxref\s+(\d+)\s+%%EOF\s*$", raw)
+    assert newest and prev < int(newest[1]), "revision chain"
+    assert raw[prev:].startswith(b"xref") == raw[int(newest[1]):].startswith(b"xref"), "primary xref style changed"
     # Identify the preceding revision by its actual xref offset, also when the first revision
     # already contains incremental updates. qpdf must independently open that revision.
     tail = re.search(rb"startxref\s+" + str(prev).encode() + rb"\s+%%EOF(?:\r\n|\n|\r)?", raw[prev:])
@@ -55,7 +58,10 @@ def inspect(pdf, prefix):
 
     old_id = original["trailer"]["value"].get("/ID")
     first, second = trailer["/ID"]
-    assert (first == old_id[0] and second != old_id[1]) if old_id else first == second, "trailer IDs"
+    if old_id:
+        assert first == old_id[0] and second != old_id[1], "revised trailer IDs"
+    else:
+        assert first == second, "Raitung initializes both trailer IDs from the new revision"
     total = after["attachments"]
     output_catalog = catalog(objects)
     associated = object_value(objects, output_catalog["/AF"])
@@ -63,6 +69,9 @@ def inspect(pdf, prefix):
     for name in old_files:
         source = old_files[name]["preferredcontents"]
         assert stream(original, source)[1] == stream(objects, total[name]["preferredcontents"])[1], "prior attachment changed"
+        prior_header = stream(original, source)[0]
+        assert stream(objects, total[name]["preferredcontents"])[0]["/Subtype"] == prior_header.get(
+            "/Subtype", "/application/octet-stream"), "prior attachment MIME type"
     new_name, = total.keys() - old_files.keys()
     new = total[new_name]
     spec = object_value(objects, new["filespec"])
@@ -77,12 +86,18 @@ def inspect(pdf, prefix):
     assert params["/ModDate"].startswith("u:D:"), "missing PDF modification date"
     assert all(f["filespec"] in associated and "/AFRelationship" in object_value(objects, f["filespec"])
                for f in total.values()), "original attachment registration"
-    new_intents = intents(objects)
-    archival, = [intent for intent in new_intents if intent["/S"] == "/GTS_PDFA1"]
-    for old_intent in intents(original):
-        if "/DestOutputProfile" in old_intent:
-            ref = old_intent["/DestOutputProfile"]
-            assert archival["/DestOutputProfile"] == ref and stream(objects, ref) == stream(original, ref), "ICC reuse"
+    original_intents, new_intents = intents(original), intents(objects)
+    assert new_intents[:len(original_intents)] == original_intents, "original output intents changed"
+    archival = next(i for i in new_intents if i["/S"] == "/GTS_PDFA1")
+    donor = next((i for i in original_intents if i.get("/S") == "/GTS_PDFA1"), None)
+    if donor is None:
+        donor = next((i for i in original_intents if "/DestOutputProfile" in i), None)
+    if donor is not None:
+        ref = donor["/DestOutputProfile"]
+        assert archival["/DestOutputProfile"] == ref and stream(objects, ref) == stream(original, ref), "ICC reuse"
+    else:
+        profile_header, profile = stream(objects, archival["/DestOutputProfile"])
+        assert profile_header["/N"] == 3 and profile[16:20] == b"RGB " and profile[36:40] == b"acsp", "fallback sRGB profile"
     num, gen, _ = output_catalog["/Metadata"].split()
     metadata_header = subprocess.check_output(["qpdf", "--suppress-recovery", f"--show-object={num},{gen}", pdf])
     assert b"/Filter" not in metadata_header, "XMP must be unfiltered"

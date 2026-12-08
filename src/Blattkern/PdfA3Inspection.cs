@@ -26,6 +26,8 @@ public sealed partial class PdfDocument
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
+        if (index.Security is not null)
+            throw new PdfException(PdfErrorCode.ProtectedDocument, "PDF/A forbids encryption.");
         using var syntax = new PdfSyntax(input, cancellationToken);
         var objects = new PdfInspectionObjects(index, syntax);
         var start = syntax.ReadSpan(0, (int)Math.Min(16, syntax.Length));

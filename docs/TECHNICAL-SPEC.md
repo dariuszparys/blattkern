@@ -2,6 +2,8 @@
 
 **Status** Opt-in prerelease · **Package** `Blattkern` `0.1.0-alpha.1` · **Target** .NET 10 / C# 14 · **Proposed license** Apache-2.0
 
+The sections below describe the frozen `0.1.0-alpha.1` pilot contract. The `0.2.0-alpha.1` review candidate extends it with a separate file-specification reader, carrier inspection, archival conversion and positioned page evidence. [Candidate API, bounds and integration evidence](../integration/README.md)
+
 ## 1. Product and first use case
 
 Build a standalone managed PDF library for fast, low-allocation inspection and targeted updates. The first useful workflow is to open an existing PDF, list and extract its document-level attachments, and append an embedded file without rendering or rewriting the pages. Raitung is the first consumer, not a dependency or a constraint on the core API.

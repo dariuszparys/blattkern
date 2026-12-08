@@ -1,0 +1,31 @@
+using Blattkern;
+
+internal static class PackageBackendChecks
+{
+    internal static void Run(string root)
+    {
+        byte[] carrier = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "carrier.pdf"));
+        byte[] expected = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "factur-x.xml"));
+        using var oracle = PdfDocument.Open(Path.Combine(root, "pilot", "reports", "invoice.pdf"));
+        using var xmp = new MemoryStream();
+        if (!oracle.TryCopyCatalogXmpTo(xmp)) throw new InvalidDataException("Missing pilot XMP.");
+
+        using var document = PdfDocument.Open(carrier);
+        var inspection = document.InspectPdfA3Carrier();
+        if (!inspection.HasPdfA3Header || inspection.Findings.Count != 0) throw new InvalidDataException("Carrier preflight failed.");
+        using var payload = new MemoryStream(expected);
+        using var result = new MemoryStream();
+        document.WriteWithAttachment(new PdfAttachmentRequest("factur-x.xml", "text/xml", payload, payload.Length)
+        {
+            Relationship = "Alternative", ModificationTime = DateTimeOffset.UnixEpoch
+        }, result, new PdfWriteOptions { Conversion = new PdfA3ConversionOptions(default), ReplacementXmp = xmp.ToArray() });
+        using var reopened = PdfDocument.Open(result.ToArray());
+        var file = reopened.ListFileSpecifications().Single();
+        if (file.DisplayName != "factur-x.xml" || file.Relationship != "Alternative" ||
+            reopened.ReadEmbeddedFile(file.Handle) is not { } xml || !xml.Span.SequenceEqual(expected))
+            throw new InvalidDataException("Packaged writer/extractor round trip failed.");
+        var pages = reopened.ReadPageEvidence();
+        if (pages.Count == 0 || pages.Any(p => p.Error.HasValue) || !pages.SelectMany(p => p.Glyphs).Any())
+            throw new InvalidDataException("Packaged page evidence failed.");
+    }
+}

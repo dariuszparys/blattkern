@@ -23,7 +23,8 @@ public sealed record PdfWriteOptions
 }
 
 /// <summary>Colour profile to embed when an archival update needs a new RGB output intent.</summary>
-/// <param name="FallbackSrgbProfile">Complete sRGB ICC profile supplied by the consumer.</param>
-public sealed record PdfA3ConversionOptions(ReadOnlyMemory<byte> FallbackSrgbProfile);
+/// <param name="FallbackSrgbProfile">Complete sRGB ICC profile to use if the carrier supplies no output intent
+/// with a profile. Omit it to require reuse of the carrier's profile.</param>
+public sealed record PdfA3ConversionOptions(ReadOnlyMemory<byte> FallbackSrgbProfile = default);
 
 internal sealed record PdfWriteObject(PdfRef Reference, PdfValue Value, ReadOnlyMemory<byte>? Data = null);

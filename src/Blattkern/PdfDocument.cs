@@ -13,18 +13,20 @@ public sealed partial class PdfDocument : IDisposable
 {
     private readonly Stream input;
     private readonly bool leaveOpen;
+    private readonly bool readOnly;
     private readonly PdfIndex index;
     private readonly object handleOwner = new();
     private IReadOnlyList<PdfAttachment>? attachments;
     private bool disposed;
 
-    private PdfDocument(Stream input, bool leaveOpen, CancellationToken cancellationToken)
+    private PdfDocument(Stream input, bool leaveOpen, CancellationToken cancellationToken, bool allowEmptyPassword = false)
     {
         this.input = input;
         this.leaveOpen = leaveOpen;
+        readOnly = allowEmptyPassword;
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = new PdfSyntax(input, cancellationToken);
-        index = new PdfIndex(syntax, cancellationToken);
+        index = new PdfIndex(syntax, cancellationToken, allowEmptyPassword);
     }
 
     public static PdfDocument Open(string path, CancellationToken cancellationToken = default)
@@ -36,6 +38,13 @@ public sealed partial class PdfDocument : IDisposable
 
     public static PdfDocument Open(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default) =>
         new(new ReadOnlyPdfMemory(input), false, cancellationToken);
+
+    /// <summary>
+    /// Opens a read-only document, authenticating the empty user password when encrypted. The supported
+    /// profile uses one classic xref, Standard revision 6, AESV3 for strings and all streams, and permits extraction.
+    /// </summary>
+    public static PdfDocument OpenReadOnlyWithEmptyPassword(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default) =>
+        new(new ReadOnlyPdfMemory(input), false, cancellationToken, allowEmptyPassword: true);
 
     public static PdfDocument Open(Stream input, bool leaveOpen = false, CancellationToken cancellationToken = default)
     {
@@ -137,6 +146,7 @@ public sealed partial class PdfDocument : IDisposable
         if (disposed) return;
         disposed = true;
         attachments = null;
+        index.Security?.Dispose();
         if (!leaveOpen) input.Dispose();
     }
 

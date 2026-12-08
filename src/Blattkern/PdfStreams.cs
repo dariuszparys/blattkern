@@ -6,7 +6,7 @@ namespace Blattkern;
 internal static partial class PdfStreams
 {
     internal const int MaxDecodedBytes = 64 << 20;
-    private readonly record struct Encoding(long Offset, long Length, bool Flate, bool Png);
+    private readonly record struct Encoding(long Offset, long Length, bool Flate, bool Png, PdfEmptyPasswordReader? Security = null);
 
     internal static void CopyDecoded(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect> resolve, Stream destination)
     {
@@ -107,7 +107,7 @@ internal static partial class PdfStreams
         {
             if (parameters is not (null or PdfNull or PdfArray { Items.Count: 0 }))
                 throw Malformed("Decode parameters supplied without a stream filter.");
-            return new Encoding(offset, length, false, false);
+            return new Encoding(offset, length, false, false, obj.Security);
         }
         if (filter is PdfArray filters)
         {
@@ -123,22 +123,36 @@ internal static partial class PdfStreams
         if (filter is not PdfName { Value: "FlateDecode" })
             throw Unsupported("Unsupported PDF stream filter.");
         if (parameters is null or PdfNull)
-            return new Encoding(offset, length, true, false);
+            return new Encoding(offset, length, true, false, obj.Security);
         if (parameters is not PdfDictionary settings)
             throw Malformed("Invalid FlateDecode parameters.");
         long predictor = Integer(settings, "Predictor", resolve, 1);
-        if (predictor == 1) return new Encoding(offset, length, true, false);
+        if (predictor == 1) return new Encoding(offset, length, true, false, obj.Security);
         if (xrefWidth == 0 || predictor is < 10 or > 15 ||
             Integer(settings, "Colors", resolve, 1) != 1 || Integer(settings, "BitsPerComponent", resolve, 8) != 8 ||
             Integer(settings, "Columns", resolve, 1) != xrefWidth)
             throw Unsupported("Unsupported FlateDecode predictor or row geometry.");
-        return new Encoding(offset, length, true, true);
+        return new Encoding(offset, length, true, true, obj.Security);
     }
 
     private static ReadOnlyMemory<byte> Decode(PdfSyntax syntax, Encoding encoding, Stream? destination, int? expectedBytes = null)
     {
         syntax.Cancellation.ThrowIfCancellationRequested();
         syntax.ChargeEncoded(encoding.Length);
+        if (encoding.Security is { } security)
+        {
+            if (encoding.Length > MaxDecodedBytes)
+                throw Limit("Encrypted stream exceeds the buffered stream limit.");
+            byte[] plain = security.Decrypt(syntax.ReadSpan(encoding.Offset, (int)encoding.Length), syntax);
+            if (encoding.Flate)
+            {
+                using var buffer = syntax.DecodedSlice(plain);
+                return Inflate(buffer, new Encoding(0, plain.Length, true, false), destination, expectedBytes);
+            }
+            if (destination is null) return plain;
+            destination.Write(plain);
+            return default;
+        }
         if (encoding.Flate) return Inflate(syntax, encoding, destination, expectedBytes);
 
         if (encoding.Length > MaxDecodedBytes) throw Limit("Stream exceeds the decoded size limit.");

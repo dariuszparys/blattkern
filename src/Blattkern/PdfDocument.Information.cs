@@ -23,25 +23,30 @@ public sealed partial class PdfDocument
         string? Field(string key)
         {
             if (info?.Entries.GetValueOrDefault(key) is not { } value || Value(value, syntax) is not PdfString text) return null;
-            var bytes = text.Bytes.AsSpan();
-            if (bytes.StartsWith((ReadOnlySpan<byte>)[0xfe, 0xff])) return Encoding.BigEndianUnicode.GetString(bytes[2..]);
-            if (bytes.StartsWith((ReadOnlySpan<byte>)[0xef, 0xbb, 0xbf])) return Encoding.UTF8.GetString(bytes[3..]);
-            // ISO 32000-1 Annex D, PDFDocEncoding. The ranges outside these substitutions agree with Latin-1.
-            return string.Create(bytes.Length, text.Bytes, static (result, encoded) =>
-            {
-                const string accents = "˘ˇˆ˙˝˛˚˜";
-                const string symbols = "•†‡…—–ƒ⁄‹›−‰„“”‘’‚™ﬁﬂŁŒŠŸŽıłœšž";
-                for (int i = 0; i < result.Length; i++)
-                    result[i] = encoded[i] switch
-                    {
-                        >= 0x18 and <= 0x1f => accents[encoded[i] - 0x18],
-                        >= 0x80 and <= 0x9e => symbols[encoded[i] - 0x80],
-                        0xa0 => '€',
-                        0x7f or 0x9f or 0xad => '\uFFFD',
-                        _ => (char)encoded[i]
-                    };
-            });
+            return DecodeTextString(text.Bytes);
         }
+    }
+
+    private static string DecodeTextString(byte[] encodedBytes)
+    {
+        var bytes = encodedBytes.AsSpan();
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xfe, 0xff])) return Encoding.BigEndianUnicode.GetString(bytes[2..]);
+        if (bytes.StartsWith((ReadOnlySpan<byte>)[0xef, 0xbb, 0xbf])) return Encoding.UTF8.GetString(bytes[3..]);
+        // ISO 32000-1 Annex D, PDFDocEncoding. The ranges outside these substitutions agree with Latin-1.
+        return string.Create(bytes.Length, encodedBytes, static (result, encoded) =>
+        {
+            const string accents = "˘ˇˆ˙˝˛˚˜";
+            const string symbols = "•†‡…—–ƒ⁄‹›−‰„“”‘’‚™ﬁﬂŁŒŠŸŽıłœšž";
+            for (int i = 0; i < result.Length; i++)
+                result[i] = encoded[i] switch
+                {
+                    >= 0x18 and <= 0x1f => accents[encoded[i] - 0x18],
+                    >= 0x80 and <= 0x9e => symbols[encoded[i] - 0x80],
+                    0xa0 => '€',
+                    0x7f or 0x9f or 0xad => '\uFFFD',
+                    _ => (char)encoded[i]
+                };
+        });
     }
 
     private static DateTimeOffset? ParseDate(string? value)

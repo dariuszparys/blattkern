@@ -23,7 +23,11 @@ internal static partial class PdfStreams
         syntax.VerifyStreamEnd(offset, length);
         if (length > MaxDecodedBytes) throw Limit("Encoded attachment exceeds the buffered filter limit.");
         syntax.ChargeEncoded(length);
-        ReadOnlyMemory<byte> data = syntax.ReadBytes(offset, checked((int)length));
+        if (obj.Security is not null && filters.Any(item => Resolve(item, resolve) is PdfName { Value: "Crypt" }))
+            throw Unsupported("Explicit per-stream crypt filters are outside the empty-password reader profile.");
+        ReadOnlyMemory<byte> data = obj.Security is { } security
+            ? security.Decrypt(syntax.ReadSpan(offset, (int)length), syntax)
+            : syntax.ReadBytes(offset, (int)length);
         for (int i = 0; i < filters.Count; i++)
         {
             var settings = parameters is PdfArray values ? Resolve(values.Items[i], resolve) : parameters;

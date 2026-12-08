@@ -98,7 +98,7 @@ public sealed partial class PdfDocument
                     if (!collectAttachments) continue;
                     var candidate = Register(fileSpec);
                     candidate.Sources |= PdfAttachmentSources.EmbeddedFiles;
-                    candidate.Keys.Add(new PdfAttachmentKey(key.Bytes, TryDecodeText(key.Bytes), keyPosition++));
+                    candidate.Keys.Add(new PdfAttachmentKey(key.Bytes, specifications ? DecodeTextString(key.Bytes) : TryDecodeText(key.Bytes), keyPosition++));
                 }
             }
 
@@ -120,8 +120,8 @@ public sealed partial class PdfDocument
             if (embedded is null && !specifications) return null;
             var f = document.OptionalString(file, "F", syntax);
             var uf = document.OptionalString(file, "UF", syntax);
-            string? unicodeName = uf is null ? null : DecodeName(uf.Bytes);
-            string? fileName = f is null ? null : TryDecodeText(f.Bytes);
+            string? unicodeName = uf is null ? null : specifications ? DecodeTextString(uf.Bytes) : DecodeName(uf.Bytes);
+            string? fileName = f is null ? null : specifications ? DecodeTextString(f.Bytes) : TryDecodeText(f.Bytes);
             if (unicodeName is null && fileName is null && f is not null)
                 fileName = DecodeName(f.Bytes);
             string? display = unicodeName ?? fileName ?? candidate.Keys.FirstOrDefault()?.Text;

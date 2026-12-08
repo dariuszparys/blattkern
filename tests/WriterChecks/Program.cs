@@ -153,6 +153,10 @@ static void CheckArchivalConversion(byte[] carrier)
     {
         Relationship = "Data", Description = "A description", ModificationTime = details.CreationDate
     };
+    var requireExistingProfile = options with { Conversion = new PdfA3ConversionOptions() };
+    using var empty = new MemoryStream();
+    Expect<ArgumentException>(() => original.WriteWithAttachment(request, empty, requireExistingProfile));
+    Check(xml.Position == 0 && empty.Length == 0, "Missing ICC detected before reading attachment or writing output");
     var output = Write(original, request, options);
     string serialized = Encoding.Latin1.GetString(output);
     Check(serialized.Contains("/Version /1.7", StringComparison.Ordinal) &&
@@ -164,9 +168,9 @@ static void CheckArchivalConversion(byte[] carrier)
     Check(invoice.Sources == (PdfAttachmentSources.EmbeddedFiles | PdfAttachmentSources.CatalogAf) &&
         invoice.Relationship == "Data" && reopened.ReadAttachment(invoice.Handle).Span.SequenceEqual("abc"u8), "Archival registration and bytes");
     var preserved = Write(reopened, Request("second") with { Relationship = "Unspecified", ModificationTime = DateTimeOffset.UnixEpoch },
-        options with { Conversion = new PdfA3ConversionOptions("unused-sentinel"u8.ToArray()) });
-    Check(preserved.AsSpan(0, output.Length).SequenceEqual(output) && preserved.AsSpan().IndexOf("unused-sentinel"u8) < 0,
-        "Existing output intent is reused");
+        requireExistingProfile);
+    Check(preserved.AsSpan(0, output.Length).SequenceEqual(output) && preserved.AsSpan(output.Length).IndexOf("profile-sentinel"u8) < 0,
+        "Existing output intent is reused without a fallback");
 }
 
 static void CheckFilePublication(byte[] carrier)

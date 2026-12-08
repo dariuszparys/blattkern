@@ -17,6 +17,12 @@ PILOT = {"3dd90cadbcb9e3f14d119eef3537fa733954e512e2158daf1fbdae7b8bc1f0dc",
 
 def run(reference, candidate, out, operations, extra):
     out.mkdir(parents=True, exist_ok=True)
+    if subprocess.check_output(["git", "-C", reference, "rev-parse", "HEAD"], text=True).strip() != PIN:
+        raise ValueError(f"Expected reference {PIN}")
+    stage = (candidate / ".blattkern-integration").read_text()
+    supported = {"extract", "validate"} if stage == "extract" else {"extract", "validate", "check", "create", "consistency"}
+    if not set(operations.split(",")) <= supported:
+        raise ValueError(f"Operations exceed the installed {stage} route")
     probes = []
     for label, checkout in [("reference", reference), ("candidate", candidate)]:
         build = out / (label + "-build")
@@ -34,7 +40,7 @@ def run(reference, candidate, out, operations, extra):
             assets = json.loads((build / "obj/Raitung.Pdf/project.assets.json").read_text())
             if assets["libraries"][candidate_refs[0]]["sha512"] != (checkout / ".candidate-archive.sha512").read_text():
                 raise ValueError("Restored package does not match the specified archive")
-            if "consistency" in operations and any(k.startswith("PdfPig/") for k in libs):
+            if stage == "full" and any(k.startswith("PdfPig/") for k in libs):
                 raise ValueError("Candidate production graph still includes PdfPig")
         probes.append(["dotnet", deps.with_name("Probe.dll")])
     fresh = out / "fresh.pdf"
@@ -52,6 +58,8 @@ def run(reference, candidate, out, operations, extra):
              "pilot-invoice.pdf": ROOT / "pilot/reports/invoice.pdf"}
     for label, folder in [("structural", ROOT / "fixtures"), ("selection", out / "cases"), ("corpus", samples),
                           *((directory.name, directory) for directory in extra)]:
+        if not folder.is_dir():
+            raise ValueError(f"Input directory missing: {folder}")
         for path in sorted(folder.rglob("*.pdf")):
             files[f"{label}/{path.relative_to(folder)}"] = path
     paths = out / "inputs.txt"
@@ -59,9 +67,26 @@ def run(reference, candidate, out, operations, extra):
     expected = []
     for label, probe in zip(["reference", "candidate"], probes):
         path = out / (label + ".jsonl")
+        created = out / (label + "-created")
         with path.open("w") as log:
-            subprocess.run([*probe, operations, paths], stdout=log, check=True)
-        expected.append([json.loads(s) for s in path.read_text().splitlines()])
+            subprocess.run([*probe, operations, paths, xml, created], stdout=log, check=True)
+        rows = [json.loads(s) for s in path.read_text().splitlines()]
+        # Reopen outputs of BOTH writers with the same independent reader. Compare semantics across
+        # writers; each implementation also has to reproduce its own bytes at the fixed timestamp.
+        written = {row["digest"]: row for row in rows if row["operation"] == "create" and "repeatable" in row["result"]}
+        if written:
+            index = out / (label + "-created.txt")
+            index.write_text("".join(f"{created / (digest + '.pdf')}\n" for digest in written))
+            oracle = subprocess.check_output([*probes[0], "extract,validate,consistency", index], text=True)
+            for line in oracle.splitlines():
+                decoded = json.loads(line)
+                owner = written[Path(decoded["path"]).stem]["result"]
+                owner[decoded["operation"]] = decoded["result"]
+                if not owner["repeatable"] or not owner["originalPrefix"]:
+                    raise ValueError("Writer broke prefix preservation or repeatability")
+                if decoded["operation"] == "extract" and decoded["result"]["xmlSha256"] != hashlib.sha256(xml.read_bytes()).hexdigest():
+                    raise ValueError("Writer changed the XML bytes")
+        expected.append(rows)
     names = {str(p): name for name, p in files.items()}
     counts = Counter()
     mismatches = []
@@ -90,7 +115,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("reference", "candidate", "out"):
         p.add_argument(name, type=Path)
-    p.add_argument("--operations", default="extract,validate,check,consistency")
+    p.add_argument("--operations", default="extract,validate,check,create,consistency")
     p.add_argument("--include", type=Path, action="append", default=[])
     args = p.parse_args()
     raise SystemExit(bool(run(args.reference.resolve(), args.candidate.resolve(), args.out.resolve(), args.operations,

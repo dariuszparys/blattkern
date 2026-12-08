@@ -15,7 +15,8 @@ internal static class OwnedAttachmentChecks
         foreach (bool flate in new[] { false, true })
         {
             byte[] encoded = flate ? Compress(stream => stream.Write(body)) : body;
-            var (input, start) = WithPayload(carrier, encoded, flate);
+            string filter = flate ? "/Filter /FlateDecode" : "";
+            var (input, start) = WithPayload(carrier, encoded, filter);
             using var cancel = new CancellationTokenSource();
             using var stream = new CancelDuringRead(input, start + encoded.Length / 2);
             using var pdf = PdfDocument.Open(stream, leaveOpen: true);
@@ -35,7 +36,7 @@ internal static class OwnedAttachmentChecks
             if (!owned.Span.SequenceEqual(body)) throw new InvalidDataException("Result aliases the source or a pooled buffer.");
 
             // A complete zlib member for zero bytes (header, final block, Adler-32).
-            var empty = WithPayload(carrier, flate ? [0x78, 0x9c, 3, 0, 0, 0, 0, 1] : [], flate);
+            var empty = WithPayload(carrier, flate ? [0x78, 0x9c, 3, 0, 0, 0, 0, 1] : [], filter);
             using var emptyPdf = PdfDocument.Open(empty.Pdf);
             if (!emptyPdf.ReadAttachment(emptyPdf.ListAttachments().Single().Handle).IsEmpty)
                 throw new InvalidDataException("Expected an empty attachment.");
@@ -47,8 +48,9 @@ internal static class OwnedAttachmentChecks
             throw new InvalidDataException("Flate extraction must work without /Params/Size.");
         using var unsupported = PdfDocument.Open(Path.Combine(fixtures, "reader", "unsupported-payload.pdf"));
         ExpectPdf(PdfErrorCode.UnsupportedFeature, () => unsupported.ReadAttachment(unsupported.ListAttachments().Single().Handle));
-        using var truncated = PdfDocument.Open(WithPayload(carrier, original, false, original.Length - 6).Pdf);
+        using var truncated = PdfDocument.Open(WithPayload(carrier, original, "", original.Length - 6).Pdf);
         ExpectPdf(PdfErrorCode.MalformedPdf, () => truncated.ReadAttachment(truncated.ListAttachments().Single().Handle));
+        CheckStreamingChain(carrier, body);
 
         const int limit = 64 << 20;
         byte[] zeros = new byte[64 << 10];
@@ -59,10 +61,16 @@ internal static class OwnedAttachmentChecks
                 for (int i = 0; i < limit; i += zeros.Length) output.Write(zeros);
                 if (extraByte) output.WriteByte(0);
             });
-            using var pdf = PdfDocument.Open(WithPayload(carrier, encoded, true).Pdf);
+            using var pdf = PdfDocument.Open(WithPayload(carrier, encoded, "/Filter /FlateDecode").Pdf);
             var handle = pdf.ListAttachments().Single().Handle;
             if (extraByte)
+            {
                 ExpectPdf(PdfErrorCode.LimitExceeded, () => pdf.ReadAttachment(handle));
+                byte[] armored = Encoding.ASCII.GetBytes(Convert.ToHexString(encoded) + ">");
+                using var chained = PdfDocument.Open(WithPayload(carrier, armored, "/Filter [/AHx /Fl]").Pdf);
+                var chainedHandle = chained.ListAttachments().Single().Handle;
+                ExpectPdf(PdfErrorCode.LimitExceeded, () => chained.CopyAttachmentTo(chainedHandle, Stream.Null));
+            }
             else
             {
                 var result = pdf.ReadAttachment(handle);
@@ -70,6 +78,23 @@ internal static class OwnedAttachmentChecks
                     throw new InvalidDataException("Incorrect content at the decoded stream limit.");
             }
         }
+    }
+
+    private static void CheckStreamingChain(byte[] carrier, byte[] body)
+    {
+        byte[] deflated = Compress(stream => stream.Write(body));
+        byte[] encoded = Encoding.ASCII.GetBytes(Convert.ToHexString(deflated) + ">");
+        var (input, start) = WithPayload(carrier, encoded, "/Filter [/ASCIIHexDecode /FlateDecode]");
+        using var cancellation = new CancellationTokenSource();
+        using var source = new CancelDuringRead(input, start + encoded.Length / 2);
+        using var pdf = PdfDocument.Open(source, leaveOpen: true);
+        var handle = pdf.ListAttachments().Single().Handle;
+        using var output = new MemoryStream();
+        source.Cancel = cancellation;
+        Expect<OperationCanceledException>(() => pdf.CopyAttachmentTo(handle, output, cancellation.Token));
+        var prefix = output.ToArray();
+        if (prefix.Length == 0 || prefix.Length >= body.Length || !prefix.AsSpan().SequenceEqual(body.AsSpan(0, prefix.Length)))
+            throw new InvalidDataException("A chained copy must deliver a correct prefix before reading the rest of the payload.");
     }
 
     private static byte[] Compress(Action<Stream> write)
@@ -80,7 +105,7 @@ internal static class OwnedAttachmentChecks
         return buffer.ToArray();
     }
 
-    private static (byte[] Pdf, int PayloadStart) WithPayload(byte[] carrier, byte[] encoded, bool flate, int? length = null)
+    private static (byte[] Pdf, int PayloadStart) WithPayload(byte[] carrier, byte[] encoded, string filters, int? length = null)
     {
         using var output = new MemoryStream();
         void Write(string s) => output.Write(Encoding.ASCII.GetBytes(s));
@@ -88,9 +113,7 @@ internal static class OwnedAttachmentChecks
         int prev = int.Parse(previous[(previous.LastIndexOf("startxref\n", StringComparison.Ordinal) + 10)..].Split('\n')[0],
             CultureInfo.InvariantCulture);
         output.Write(carrier);
-        Write($"6 0 obj\n<< /Type /EmbeddedFile /Length {length ?? encoded.Length} /Params << /Size 1 >> ");
-        if (flate) Write("/Filter /FlateDecode ");
-        Write(">>\nstream\n");
+        Write($"6 0 obj\n<< /Type /EmbeddedFile /Length {length ?? encoded.Length} /Params << /Size 1 >> {filters} >>\nstream\n");
         int start = (int)output.Position;
         output.Write(encoded);
         Write("\nendstream\nendobj\n");

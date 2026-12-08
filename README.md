@@ -2,12 +2,12 @@
 
 Blattkern is a .NET 10 library for listing, extracting and appending document-level PDF attachments. It reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. It uses the .NET runtime libraries and supports Native AOT consumers.
 
-Blattkern 0.2.0 provides file specifications, archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. Raitung uses Blattkern as its PDF backend and keeps profile selection, XMP construction, XML validation and consistency comparisons itself. [Raitung](https://github.com/dariuszparys/raitung) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
+Blattkern 0.3 adds a JSON attachment inventory, extraction by index and support for the same attachment filters across all extraction APIs. The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. Raitung uses Blattkern as its PDF backend and keeps profile selection, XMP construction, XML validation and consistency comparisons itself. [Raitung](https://github.com/dariuszparys/raitung) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
 
 ## Install
 
 ```sh
-dotnet add package Blattkern --version 0.2.0
+dotnet add package Blattkern
 ```
 
 The package README covers the library API, supported input and limits. [Package README](src/Blattkern/README.md)
@@ -18,13 +18,15 @@ To test the package of a particular commit, open a successful **Package verifica
 
 Set the new `Version` in `src/Blattkern/Blattkern.csproj`, merge it, then push a matching tag such as `v0.2.0`. The release workflow checks the tag against the version, runs the package verification workflow for the tag and pushes the verified Windows-built package to nuget.org through Trusted Publishing. A version that is already on nuget.org is skipped. [Release workflow](.github/workflows/release.yml)
 
-## Extract the fixture
+## List and extract attachments
 
 From the repository root, build and publish the CLI on the machine where it will run. Use the .NET 10 SDK and the platform’s Native AOT compiler prerequisites. [Native AOT build prerequisites](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/#prerequisites)
 
 ```sh
 dotnet build Blattkern.slnx -c Release
 dotnet publish src/Blattkern.Cli -c Release --use-current-runtime -o artifacts/native
+artifacts/native/Blattkern.Cli list --json fixtures/reader/chained-payload.pdf
+artifacts/native/Blattkern.Cli extract --index 0 fixtures/reader/chained-payload.pdf > artifacts/invoice.xml
 artifacts/native/Blattkern.Cli extract fixtures/classic-invoice.pdf factur-x.xml > artifacts/extracted.xml
 artifacts/native/Blattkern.Cli append fixtures/classic-invoice.pdf second.xml text/xml fixtures/factur-x.xml artifacts/updated.pdf
 artifacts/native/Blattkern.Cli extract artifacts/updated.pdf second.xml > artifacts/second.xml
@@ -32,7 +34,9 @@ python3 tests/smoke.py artifacts/native/Blattkern.Cli
 dotnet run --project tests/ReaderChecks -c Release --no-build -- fixtures
 ```
 
-The CLI matches the attachment’s display name exactly and writes the payload bytes to standard output. Diagnostics go to standard error. Exit code 0 means success, 3 means missing or ambiguous selection or a duplicate attachment key, 4 means malformed PDF, and 5 means unsupported, protected or over-limit input. I/O failures use 1, usage errors use 2, and cancellation uses 130.
+`list --json` writes a JSON array to standard output in discovery order. Each entry has a zero-based `index`, `displayName`, `mediaType`, `declaredSize` (bytes) and `relationship`. Unavailable metadata is `null`. A document without attachments produces `[]`. Listing reads metadata without decoding the payload.
+
+Use the listed index with the same PDF to select an attachment, including one that shares its name with another. Extraction by name requires an exact, unique display name. Both forms write the payload bytes to standard output. Diagnostics go to standard error. Exit code 0 means success, 3 means missing or ambiguous selection or a duplicate attachment key, 4 means malformed PDF, and 5 means unsupported, protected or over-limit input. I/O failures use 1, usage errors use 2, and cancellation uses 130.
 
 The smoke check compares bytes from the published executable with the golden XML across each layout. The revision fixtures carry different payloads in older revisions, so selecting a stale object fails the check. The library checks exercise discovery order, metadata and extraction by handle when two attachments share a name. [Reader fixtures](fixtures/reader)
 
@@ -53,7 +57,7 @@ When a caller needs the complete payload in memory, `pdf.ReadAttachment(invoice.
 
 Discovery walks the catalog’s EmbeddedFiles name tree in byte-key order, then its `/AF` array in array order. A Filespec registered more than once has one handle. Its `Sources` flags identify the registrations and `NameTreeKeys` retains each alias’s bytes, text when decodable, and traversal position. Distinct Filespecs with identical display names have separate handles. External-only associations are skipped. Listing inspects metadata without decoding attachment payloads.
 
-The reader accepts path, borrowed memory and seekable stream inputs. Keep the source stable for the document’s lifetime and use each document on one thread at a time. Supported filenames use printable ASCII or UTF-16BE with a byte-order mark. Streams may be unfiltered or use a single FlateDecode filter. Xref streams additionally support PNG predictors 10–15 for 8-bit, single-component rows matching the record width. A hybrid revision with conflicting table and companion entries produces `UnsupportedFeature`.
+The reader accepts path, borrowed memory and seekable stream inputs. Keep the source stable for the document’s lifetime and use each document on one thread at a time. Supported filenames use printable ASCII or UTF-16BE with a byte-order mark. All attachment extraction APIs support unfiltered data and chains of up to eight FlateDecode, ASCIIHexDecode, ASCII85Decode or LZWDecode filters. Xref streams support unfiltered data or a single FlateDecode filter, including PNG predictors 10–15 for 8-bit, single-component rows matching the record width. A hybrid revision with conflicting table and companion entries produces `UnsupportedFeature`.
 
 The reader limits inputs to 512 MiB, revision chains to 64 revisions, and xref entries examined across revisions and companions to 250,000. The two xref sections of a linearized base PDF count as one revision. The final footer must fit within the last 4 KiB. Attachment discovery allows 64 tree levels and 250,000 visits across nodes, key/value pairs and AF entries. Each operation can read up to 512 MiB of encoded stream data and decode up to 256 MiB, with a 64 MiB decoded limit per stream.
 

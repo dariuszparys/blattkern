@@ -1,108 +1,252 @@
+using System.Buffers;
+using System.IO.Compression;
+
 namespace Blattkern;
 
 internal static partial class PdfStreams
 {
-    internal static ReadOnlyMemory<byte> ReadEmbedded(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect> resolve)
+    internal static ReadOnlyMemory<byte> DecodeEmbedded(PdfIndirect obj, PdfSyntax syntax,
+        Func<PdfRef, PdfIndirect> resolve, Stream? destination = null)
     {
-        var dictionary = (PdfDictionary)obj.Value;
-        var filter = Resolve(dictionary.Entries.GetValueOrDefault("Filter"), resolve);
-        if (filter is null or PdfNull or PdfName { Value: "FlateDecode" } or PdfArray { Items.Count: 0 }
-            or PdfArray { Items: [PdfName { Value: "FlateDecode" }] })
-            return ReadOwned(obj, syntax, resolve);
+        var encoding = InspectStream(obj, syntax, resolve, out var spec);
+        if (spec.Filter is null or PdfNull or PdfArray { Items.Count: 0 } ||
+            spec.Single is PdfName { Value: "FlateDecode" or "Fl" })
+            return Decode(syntax, SingleFilterEncoding(encoding, spec, resolve, 0, embedded: true), destination);
 
-        if (dictionary.Entries.GetValueOrDefault("F") is not (null or PdfNull))
-            throw Unsupported("External stream data is unsupported.");
-        IReadOnlyList<PdfValue> filters = filter is PdfArray array ? array.Items : [filter];
+        IReadOnlyList<PdfValue> filters = spec.Filter is PdfArray array ? array.Items : [spec.Filter];
         if (filters.Count > 8) throw Limit("Embedded stream filter chain is too long.");
-        var parameters = Resolve(dictionary.Entries.GetValueOrDefault("DecodeParms"), resolve);
-        if (parameters is PdfArray parameterArray && parameterArray.Items.Count != filters.Count)
+        if (spec.Parameters is PdfArray parameterArray && parameterArray.Items.Count != filters.Count)
             throw Malformed("Decode parameters do not match the filter count.");
 
-        long length = Integer(dictionary, "Length", resolve);
-        long offset = obj.StreamOffset!.Value;
-        syntax.VerifyStreamEnd(offset, length);
-        if (length > MaxDecodedBytes) throw Limit("Encoded attachment exceeds the buffered filter limit.");
+        long length = encoding.Length;
+        if (length > MaxDecodedBytes) throw Limit("Encoded attachment exceeds the filter-chain size limit.");
         syntax.ChargeEncoded(length);
         if (obj.Security is not null && filters.Any(item => Resolve(item, resolve) is PdfName { Value: "Crypt" }))
             throw Unsupported("Explicit per-stream crypt filters are outside the empty-password reader profile.");
-        ReadOnlyMemory<byte> data = obj.Security is { } security
-            ? security.Decrypt(syntax.ReadSpan(offset, (int)length), syntax)
-            : syntax.ReadBytes(offset, (int)length);
-        for (int i = 0; i < filters.Count; i++)
+
+        // Check AES-CBC padding on the complete encrypted stream before filtering.
+        using var decrypted = obj.Security is { } security
+            ? syntax.DecodedSlice(security.Decrypt(syntax.ReadSpan(encoding.Offset, (int)length), syntax))
+            : null;
+        Stream source = decrypted is null ? new EncodedInput(syntax, encoding.Offset, length) : new EncodedInput(decrypted, 0, decrypted.Length);
+        try
         {
-            var settings = parameters is PdfArray values ? Resolve(values.Items[i], resolve) : parameters;
-            if (settings is not (null or PdfNull) && !(settings is PdfDictionary dict && Integer(dict, "Predictor", resolve, 1) == 1))
-                throw Unsupported("Unsupported embedded file decode parameters.");
-            var name = Resolve(filters[i], resolve) as PdfName ?? throw Malformed("Expected a PDF filter name.");
-            if (name.Value is "FlateDecode" or "Fl")
+            for (int i = 0; i < filters.Count; i++)
             {
-                using var buffer = syntax.DecodedSlice(data);
-                data = Inflate(buffer, new Encoding(0, data.Length, true, false), destination: null, expectedBytes: null);
+                var settings = spec.Parameters is PdfArray values ? Resolve(values.Items[i], resolve) : spec.Parameters;
+                if (settings is not (null or PdfNull) && !(settings is PdfDictionary dict && Integer(dict, "Predictor", resolve, 1) == 1))
+                    throw Unsupported("Unsupported embedded file decode parameters.");
+                var entry = filters.Count == 1 ? spec.Single : Resolve(filters[i], resolve);
+                if (entry is not PdfName name) throw Malformed("Expected a PDF filter name.");
+                source = name.Value switch
+                {
+                    "FlateDecode" or "Fl" => new FlateFilter(source, syntax),
+                    "LZWDecode" or "LZW" => new LzwFilter(source, syntax,
+                        settings is PdfDictionary options ? Integer(options, "EarlyChange", resolve, 1) : 1),
+                    "ASCIIHexDecode" or "AHx" => new AsciiFilter(source, syntax, hex: true),
+                    "ASCII85Decode" or "A85" => new AsciiFilter(source, syntax, hex: false),
+                    _ => throw Unsupported($"Unsupported embedded file filter /{name.Value}.")
+                };
             }
-            else if (name.Value is "LZWDecode" or "LZW")
-            {
-                long earlyChange = settings is PdfDictionary options ? Integer(options, "EarlyChange", resolve, 1) : 1;
-                data = DecodeLzw(data.Span, earlyChange, syntax);
-            }
-            else
-                data = DecodeAscii(data.Span, name.Value, syntax);
+
+            var result = CopyFilterOutput(source, destination);
+            syntax.Cancellation.ThrowIfCancellationRequested();
+            return result;
         }
-        return data;
+        finally { source.Dispose(); }
     }
 
-    private static ReadOnlyMemory<byte> DecodeAscii(ReadOnlySpan<byte> input, string name, PdfSyntax syntax)
-    {
-        bool hex = name is "ASCIIHexDecode" or "AHx";
-        if (!hex && name is not ("ASCII85Decode" or "A85"))
-            throw Unsupported($"Unsupported embedded file filter /{name}.");
-        using var output = new MemoryStream();
-        int digits = 0;
-        ulong number = 0;
-        for (int i = 0; i < input.Length; i++)
-        {
-            if ((i & 4095) == 0) syntax.Cancellation.ThrowIfCancellationRequested();
-            byte c = input[i];
-            if (c is 0 or 9 or 10 or 12 or 13 or 32) continue;
-            if (hex)
-            {
-                if (c == '>') break;
-                int digit = c switch { >= 48 and <= 57 => c - 48, >= 65 and <= 70 => c - 55, >= 97 and <= 102 => c - 87, _ => -1 };
-                if (digit < 0) throw Malformed("Invalid ASCIIHex digit.");
-                number = number * 16 + (uint)digit;
-                if (++digits == 2) Emit(number, 1);
-            }
-            else
-            {
-                if (c == '~' && i + 1 < input.Length && input[i + 1] == '>') break;
-                if (c == 'z' && digits == 0) { Emit(0, 4); continue; }
-                if (c is < 33 or > 117) throw Malformed("Invalid ASCII85 digit.");
-                number = number * 85 + (uint)(c - 33);
-                if (++digits == 5) Emit(number, 4);
-            }
-        }
-        if (digits > 0)
-        {
-            if (hex) Emit(number * 16, 1);
-            else
-            {
-                if (digits == 1) throw Malformed("Incomplete ASCII85 group.");
-                int count = digits - 1;
-                for (int i = digits; i < 5; i++) number = number * 85 + 84;
-                if (number > uint.MaxValue) throw Malformed("ASCII85 group exceeds 32 bits.");
-                Emit(number >> (8 * (4 - count)), count);
-            }
-        }
-        return output.GetBuffer().AsMemory(0, (int)output.Length);
+    private const int FilterChunkSize = 8192;
 
-        void Emit(ulong group, int count)
+    private static ReadOnlyMemory<byte> CopyFilterOutput(Stream source, Stream? destination)
+    {
+        byte[] chunk = ArrayPool<byte>.Shared.Rent(FilterChunkSize);
+        byte[] owned = [];
+        int total = 0;
+        try
         {
-            if (group > uint.MaxValue) throw Malformed("ASCII85 group exceeds 32 bits.");
-            if (output.Length + count > MaxDecodedBytes) throw Limit("Stream exceeds the decoded size limit.");
+            int count;
+            while ((count = source.Read(chunk, 0, FilterChunkSize)) != 0)
+            {
+                if (destination is null) AppendOwned(ref owned, total, chunk.AsSpan(0, count));
+                else destination.Write(chunk, 0, count);
+                total += count;
+            }
+        }
+        finally { ArrayPool<byte>.Shared.Return(chunk, clearArray: true); }
+        return destination is null ? owned.AsMemory(0, total) : default;
+    }
+
+    private abstract class DecoderInput : Stream
+    {
+        public sealed override bool CanRead => true;
+        public sealed override bool CanSeek => false;
+        public sealed override bool CanWrite => false;
+        public sealed override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public abstract override int Read(Span<byte> buffer);
+        public sealed override void Flush() { }
+        public sealed override long Length => throw new NotSupportedException();
+        public sealed override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public sealed override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public sealed override void SetLength(long value) => throw new NotSupportedException();
+        public sealed override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class EncodedInput(PdfSyntax syntax, long start, long length) : DecoderInput
+    {
+        private long consumed;
+        public override int Read(Span<byte> buffer)
+        {
+            int count = (int)Math.Min(buffer.Length, length - consumed);
+            syntax.ReadBytes(start + consumed, buffer[..count]);
+            consumed += count;
+            return count;
+        }
+    }
+
+    // Every filter owns its upstream and charges its own output, including intermediate stages.
+    private abstract class EmbeddedFilter(Stream input, PdfSyntax syntax) : DecoderInput
+    {
+        protected Stream Input { get; } = input;
+        private int total;
+
+        public sealed override int Read(Span<byte> buffer)
+        {
+            syntax.Cancellation.ThrowIfCancellationRequested();
+            if (buffer.IsEmpty) return 0;
+            int count = DecodeChunk(buffer[..Math.Min(buffer.Length, FilterChunkSize)]);
+            if (count > MaxDecodedBytes - total) throw Limit("Stream exceeds the decoded size limit.");
             syntax.ChargeDecoded(count);
-            for (int shift = (count - 1) * 8; shift >= 0; shift -= 8)
-                output.WriteByte((byte)(group >> shift));
-            digits = 0;
-            number = 0;
+            total += count;
+            return count;
+        }
+
+        protected abstract int DecodeChunk(Span<byte> buffer);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) Input.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class AsciiFilter(Stream input, PdfSyntax syntax, bool hex)
+        : EmbeddedFilter(new BufferedStream(input, FilterChunkSize), syntax)
+    {
+        private ulong group;
+        private int remaining;
+        private bool ended;
+
+        protected override int DecodeChunk(Span<byte> buffer)
+        {
+            int written = 0;
+            while (written < buffer.Length)
+            {
+                if (remaining == 0 && (ended || !ReadGroup())) break;
+                buffer[written++] = (byte)(group >> (8 * --remaining));
+            }
+            return written;
+        }
+
+        private bool ReadGroup()
+        {
+            group = 0;
+            int digits = 0;
+            while (true)
+            {
+                int c = Input.ReadByte();
+                if (c is 0 or 9 or 10 or 12 or 13 or 32) continue;
+                if (c < 0 || (hex && c == '>') || (!hex && c == '~' && Input.ReadByte() == '>'))
+                {
+                    ended = true;
+                    // Bytes after an ASCII terminator do not contribute to its output, but the
+                    // preceding filters must still finish and validate their complete input.
+                    if (c >= 0) CopyFilterOutput(Input, Stream.Null);
+                    if (hex && digits == 1) { group *= 16; remaining = 1; }
+                    if (!hex && digits > 0)
+                    {
+                        if (digits == 1) throw Malformed("Incomplete ASCII85 group.");
+                        remaining = digits - 1;
+                        for (; digits < 5; digits++) group = group * 85 + 84;
+                        if (group > uint.MaxValue) throw Malformed("ASCII85 group exceeds 32 bits.");
+                        group >>= 8 * (4 - remaining);
+                    }
+                    return remaining != 0;
+                }
+                if (hex)
+                {
+                    int digit = c switch { >= '0' and <= '9' => c - '0', >= 'a' and <= 'f' => c - 'a' + 10,
+                        >= 'A' and <= 'F' => c - 'A' + 10, _ => throw Malformed("Invalid ASCIIHex digit.") };
+                    group = group * 16 + (uint)digit;
+                    if (++digits == 2) { remaining = 1; return true; }
+                }
+                else
+                {
+                    if (c == 'z' && digits == 0) { remaining = 4; return true; }
+                    if (c is < '!' or > 'u') throw Malformed("Invalid ASCII85 digit.");
+                    group = group * 85 + (uint)(c - '!');
+                    if (++digits == 5)
+                    {
+                        if (group > uint.MaxValue) throw Malformed("ASCII85 group exceeds 32 bits.");
+                        remaining = 4;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    private sealed class FlateFilter(Stream input, PdfSyntax syntax) : EmbeddedFilter(input, syntax)
+    {
+        private readonly StrictZlibInput compressed = new(input);
+        private ZLibStream? inflater;
+        private bool ended;
+
+        protected override int DecodeChunk(Span<byte> buffer)
+        {
+            if (ended) return 0;
+            inflater ??= new ZLibStream(compressed, CompressionMode.Decompress);
+            int count;
+            try { count = inflater.Read(buffer); }
+            catch (InvalidDataException) { throw Malformed("Invalid FlateDecode data."); }
+            if (count == 0)
+            {
+                if (compressed.HasData()) throw Malformed("Unexpected bytes after the FlateDecode data.");
+                ended = true;
+            }
+            return count;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) inflater?.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    // A previous filter's output length is unknown. Withhold the final byte of each input
+    // chunk for a separate read so the inflater cannot silently consume trailing bytes.
+    private sealed class StrictZlibInput(Stream input) : DecoderInput
+    {
+        private readonly byte[] chunk = new byte[FilterChunkSize];
+        private int offset, length;
+        public bool HasData()
+        {
+            if (offset < length) return true;
+            offset = 0;
+            length = input.Read(chunk.AsSpan());
+            return length != 0;
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (buffer.IsEmpty) return 0;
+            if (!HasData()) throw Malformed("Truncated FlateDecode data.");
+            int remaining = length - offset;
+            int count = Math.Min(remaining > 1 ? remaining - 1 : 1, buffer.Length);
+            chunk.AsSpan(offset, count).CopyTo(buffer);
+            offset += count;
+            return count;
         }
     }
 }

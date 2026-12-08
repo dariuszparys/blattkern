@@ -1,8 +1,8 @@
 # Blattkern — Native AOT PDF Library Technical Specification
 
-**Package** `Blattkern` `0.2.0` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+**Package** `Blattkern` `0.3.0` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
 
-This specification describes the `0.2.0` package. It extends the `0.1.0-alpha.1` pilot contract with a file-specification reader, carrier inspection, archival carrier preparation, document information, positioned page glyphs and an opt-in empty-password reader. Sections 5 and 6 record the completed 0.1 pilot and its benchmarks. [0.2 API, supported input and limits](../src/Blattkern/README.md)
+Version 0.3 extends attachment filter support to all extraction methods and adds CLI listing and extraction by index. Sections 5 and 6 record the completed 0.1 pilot and its benchmarks. [API, supported input and limits](../src/Blattkern/README.md)
 
 ## 1. Product and first use case
 
@@ -12,7 +12,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### In scope
 
-| Area | 0.2.0 |
+| Area | 0.3.0 |
 | --- | --- |
 | Input | Seekable PDFs using a documented subset of PDF 1.4–1.7 and 2.0, from memory, a file or a stream. Encrypted input only through the opt-in read-only profile below |
 | Structure | Classic cross-reference tables, xref streams, hybrid references, object streams and revision chains |
@@ -45,7 +45,7 @@ No global mutable caches. A document instance is disposable and not thread-safe.
 
 1. Locate the final `%%EOF` and `startxref`. Resolve entries newest first by object number, including free entries that mask older live objects. In a hybrid revision consult the primary table, its `/XRefStm` companion, then the table trailer’s `/Prev`. Treat conflicting definitions within the same table/companion pair as unsupported. Check offset bounds and cycles. A linearized PDF can legitimately have a forward `/Prev` from its first-page section. [ISO 32000-1, §§7.5.5–7.5.8 and Annex F](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf)
 2. Resolve the effective trailer. `Open` rejects encrypted input (`ProtectedDocument`); `OpenReadOnlyWithEmptyPassword` accepts only the encryption profile in §1, authenticates the permissions dictionary and verifies that extraction is permitted. A higher catalog `/Version` can raise the header version. For xref streams, validate the `/W` field widths, the `/Index` ranges (default `[0 /Size]`) and the decoded record count. For a compressed object, check generation zero, the object-stream `/N` and `/First`, and the object number at the indexed slot. Attachment discovery and extraction never traverse page content.
-3. Use the encoded `/Length` to delimit stream data and verify the closing token at that boundary. Accept indirect lengths on ordinary streams. Support unfiltered data and a single `/FlateDecode`, including its one-element array form. Predictor 1 (no prediction) works on all required streams. Xref streams also support PNG predictors 10–15 with one 8-bit component and one complete xref record per row. Exercise every PNG row filter. Other predictors or filter chains on these streams and on `ReadAttachment` payloads return `UnsupportedFeature`. `ReadEmbeddedFile` additionally decodes ASCIIHex, ASCII85 and LZW, in chains of up to eight filters with predictor 1. Listing an attachment never requires decoding its payload.
+3. Use the encoded `/Length` to delimit stream data and verify the closing token at that boundary. Accept indirect lengths on ordinary streams. Attachment extraction supports unfiltered data and up to eight FlateDecode, ASCIIHexDecode, ASCII85Decode or LZWDecode filters, with predictor 1. Count each filter’s output toward the operation’s decoded-byte budget. Xref and object streams support unfiltered data and a single `/FlateDecode`, including its one-element array form. Xref streams also support PNG predictors 10–15 with one 8-bit component and one complete xref record per row. Listing an attachment reads its metadata without decoding its payload.
 4. Walk both the catalog’s `/Names` → `/EmbeddedFiles` tree and `/AF` array. List each embedded Filespec reference once, aggregating its tree keys and discovery flags. Distinct Filespecs remain distinct even if their names or payloads match. Preserve each tree key and its traversal position separately from the `/UF` and `/F` names. For display prefer `/UF`, then `/F`, then the first tree key. List in first-key order, followed by AF-only entries in array order. Skip external-only associations.
 5. Extract through the Filespec’s `/EF` dictionary. Accept `/EF/F` when a Unicode display name is present, and `/EF/UF` when supplied. If these point to different streams, `ReadAttachment` reports `UnsupportedFeature`, while `ReadEmbeddedFile` reads `/EF/UF`. A stream dictionary with its own `/F` pointing to external data yields `UnsupportedFeature` on both paths. Treat a dangling stream reference or malformed tree on the requested path as `MalformedPdf`. Never search external locations or scan the file to repair an offset.
 

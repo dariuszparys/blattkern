@@ -1,5 +1,6 @@
 """Generate small structural PDFs. Offsets and lengths come from the emitted bytes."""
 
+import base64
 import itertools
 import zlib
 
@@ -215,7 +216,10 @@ def reader_cases(xml, classic_pdf):
     tree[11] = tree[11].replace(b"/Limits [(a-key)(a-key)]", b"/Limits [(a-key)(b-key)]")
     cases["wrong-name-limits.pdf"] = classic_pdf(tree)
     basic = initial_objects(xml)
-    basic[6] = stream(b"00>", b"/Type /EmbeddedFile /Filter /ASCIIHexDecode")
+    basic[6] = stream(base64.a85encode(zlib.compress(xml)) + b"~>",
+                      b"/Type /EmbeddedFile /Subtype /text#2Fxml /Filter [/ASCII85Decode /FlateDecode]")
+    cases["chained-payload.pdf"] = classic_pdf(basic.values())
+    basic[6] = stream(b"\x00\x00\x80", b"/Type /EmbeddedFile /Filter /RunLengthDecode")
     cases["unsupported-payload.pdf"] = classic_pdf(basic.values())
     prior = classic_pdf(initial_objects(xml).values())
     pointer = int(prior.split(b"startxref\n")[-1].splitlines()[0])

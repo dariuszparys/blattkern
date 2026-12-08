@@ -14,12 +14,6 @@ internal static partial class PdfStreams
         Decode(syntax, encoding, destination);
     }
 
-    internal static ReadOnlyMemory<byte> ReadOwned(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect> resolve)
-    {
-        var encoding = Inspect(obj, syntax, resolve, 0);
-        return Decode(syntax, encoding, destination: null);
-    }
-
     internal static byte[] ReadXref(PdfIndirect obj, PdfSyntax syntax, int recordWidth, int recordCount)
     {
         if (recordWidth <= 0 || recordCount < 0)
@@ -90,7 +84,10 @@ internal static partial class PdfStreams
         return obj.Value;
     }
 
-    private static Encoding Inspect(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect>? resolve, int xrefWidth)
+    private readonly record struct StreamFilters(PdfValue? Filter, PdfValue? Single, PdfValue? Parameters);
+
+    private static Encoding InspectStream(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect>? resolve,
+        out StreamFilters filters)
     {
         if (obj.StreamOffset is not long offset || obj.Value is not PdfDictionary dictionary)
             throw Malformed("Expected a PDF stream object.");
@@ -102,37 +99,49 @@ internal static partial class PdfStreams
         syntax.VerifyStreamEnd(offset, length);
 
         var filter = Resolve(entries.GetValueOrDefault("Filter"), resolve);
-        var parameters = Resolve(entries.GetValueOrDefault("DecodeParms"), resolve);
-        if (filter is null or PdfNull or PdfArray { Items.Count: 0 })
+        var single = filter is PdfArray { Items: [var entry] } ? Resolve(entry, resolve) : filter;
+        filters = new(filter, single, Resolve(entries.GetValueOrDefault("DecodeParms"), resolve));
+        return new Encoding(offset, length, false, false, obj.Security);
+    }
+
+    private static Encoding Inspect(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect>? resolve, int xrefWidth)
+    {
+        var encoding = InspectStream(obj, syntax, resolve, out var filters);
+        return SingleFilterEncoding(encoding, filters, resolve, xrefWidth);
+    }
+
+    private static Encoding SingleFilterEncoding(Encoding encoding, StreamFilters filters,
+        Func<PdfRef, PdfIndirect>? resolve, int xrefWidth, bool embedded = false)
+    {
+        var parameters = filters.Parameters;
+        if (filters.Filter is null or PdfNull or PdfArray { Items.Count: 0 })
         {
             if (parameters is not (null or PdfNull or PdfArray { Items.Count: 0 }))
                 throw Malformed("Decode parameters supplied without a stream filter.");
-            return new Encoding(offset, length, false, false, obj.Security);
+            return encoding;
         }
-        if (filter is PdfArray filters)
+        if (filters.Filter is PdfArray { Items.Count: not 1 })
+            throw Unsupported("Only a single FlateDecode filter is supported.");
+        if (filters.Filter is PdfArray || embedded)
         {
-            if (filters.Items.Count != 1)
-                throw Unsupported("Only a single FlateDecode filter is supported.");
-            filter = Resolve(filters.Items[0], resolve);
-            if (parameters is PdfArray parameterArray && parameterArray.Items.Count == 1)
-                parameters = Resolve(parameterArray.Items[0], resolve);
+            if (parameters is PdfArray { Items: [var value] })
+                parameters = Resolve(value, resolve);
             else if (parameters is not (null or PdfNull or PdfDictionary))
-                throw Malformed("Expected one decode parameter for the filter array.");
+                throw Malformed("Expected one decode parameter for the filter.");
         }
-        if (filter is not PdfName) throw Malformed("Invalid PDF filter name.");
-        if (filter is not PdfName { Value: "FlateDecode" })
+        if (filters.Single is not PdfName name) throw Malformed("Invalid PDF filter name.");
+        if (name.Value != "FlateDecode" && !(embedded && name.Value == "Fl"))
             throw Unsupported("Unsupported PDF stream filter.");
-        if (parameters is null or PdfNull)
-            return new Encoding(offset, length, true, false, obj.Security);
+        if (parameters is null or PdfNull) return encoding with { Flate = true };
         if (parameters is not PdfDictionary settings)
             throw Malformed("Invalid FlateDecode parameters.");
         long predictor = Integer(settings, "Predictor", resolve, 1);
-        if (predictor == 1) return new Encoding(offset, length, true, false, obj.Security);
+        if (predictor == 1) return encoding with { Flate = true };
         if (xrefWidth == 0 || predictor is < 10 or > 15 ||
             Integer(settings, "Colors", resolve, 1) != 1 || Integer(settings, "BitsPerComponent", resolve, 8) != 8 ||
             Integer(settings, "Columns", resolve, 1) != xrefWidth)
             throw Unsupported("Unsupported FlateDecode predictor or row geometry.");
-        return new Encoding(offset, length, true, true, obj.Security);
+        return encoding with { Flate = true, Png = true };
     }
 
     private static ReadOnlyMemory<byte> Decode(PdfSyntax syntax, Encoding encoding, Stream? destination, int? expectedBytes = null)
@@ -195,11 +204,7 @@ internal static partial class PdfStreams
                 if (destination != null)
                     destination.Write(chunk.AsSpan(0, count));
                 else
-                {
-                    if (next > owned.Length)
-                        Array.Resize(ref owned, Math.Min(MaxDecodedBytes, Math.Max(next, owned.Length * 2)));
-                    chunk.AsSpan(0, count).CopyTo(owned.AsSpan(total));
-                }
+                    AppendOwned(ref owned, total, chunk.AsSpan(0, count));
                 total = next;
             }
         }
@@ -213,6 +218,14 @@ internal static partial class PdfStreams
             throw Malformed("Truncated cross-reference stream records.");
         syntax.Cancellation.ThrowIfCancellationRequested();
         return destination == null ? owned.AsMemory(0, total) : default;
+    }
+
+    private static void AppendOwned(ref byte[] owned, int offset, ReadOnlySpan<byte> chunk)
+    {
+        int next = offset + chunk.Length;
+        if (next > owned.Length)
+            Array.Resize(ref owned, Math.Min(MaxDecodedBytes, Math.Max(next, owned.Length * 2)));
+        chunk.CopyTo(owned.AsSpan(offset));
     }
 
     // An inflater requesting additional input after /Length has not seen a complete

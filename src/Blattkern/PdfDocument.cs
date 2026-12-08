@@ -90,7 +90,7 @@ public sealed partial class PdfDocument : IDisposable
         if (file.Entries.GetValueOrDefault("EF") is not { } entry || Value(entry, syntax) is not PdfDictionary embedded)
             return null;
         var stream = Stream("UF") ?? Stream("F");
-        return stream is null ? (ReadOnlyMemory<byte>?)null : PdfStreams.ReadEmbedded(stream, syntax, r => index.Resolve(r, syntax));
+        return stream is null ? (ReadOnlyMemory<byte>?)null : PdfStreams.DecodeEmbedded(stream, syntax, r => index.Resolve(r, syntax));
 
         PdfIndirect? Stream(string key)
         {
@@ -109,7 +109,7 @@ public sealed partial class PdfDocument : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = new PdfSyntax(input, cancellationToken);
         var target = AttachmentStream(handle, syntax);
-        PdfStreams.CopyDecoded(target, syntax, r => index.Resolve(r, syntax), destination);
+        PdfStreams.DecodeEmbedded(target, syntax, r => index.Resolve(r, syntax), destination);
     }
 
     /// <summary>Returns owned, decoded attachment bytes that remain valid after the document is disposed.</summary>
@@ -119,7 +119,7 @@ public sealed partial class PdfDocument : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = new PdfSyntax(input, cancellationToken);
         var target = AttachmentStream(handle, syntax);
-        return PdfStreams.ReadOwned(target, syntax, r => index.Resolve(r, syntax));
+        return PdfStreams.DecodeEmbedded(target, syntax, r => index.Resolve(r, syntax));
     }
 
     private void ValidateHandle(PdfAttachmentHandle handle)

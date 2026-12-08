@@ -14,7 +14,7 @@ var invoice = pdf.ListAttachments().Single(a => a.DisplayName == "factur-x.xml")
 ReadOnlyMemory<byte> xml = pdf.ReadAttachment(invoice.Handle);
 ```
 
-`PdfDocument.Open` accepts a path, a `ReadOnlyMemory<byte>` or a seekable stream. Keep the source unchanged while the document is open, and use each document on one thread at a time. `CopyAttachmentTo` streams a payload into a destination instead of returning it.
+`PdfDocument.Open` accepts a path, a `ReadOnlyMemory<byte>` or a seekable stream. Keep the source unchanged while the document is open, and use each document on one thread at a time. `CopyAttachmentTo` writes decoded bytes to a destination as they become available. If decoding fails or is cancelled, the destination may contain a prefix of the payload.
 
 `ListAttachments` walks the catalog's EmbeddedFiles name tree in key order, then its `/AF` array. A file specification registered in both places has one handle, and `Sources` says where it was found. `ListAttachments` reads the MIME type and declared size from the embedded stream header when available. `ListFileSpecifications` also lists specifications without embedded data. It returns the filenames and AF relationship and leaves `MediaType` and `DeclaredSize` unset. `ReadEmbeddedFile` returns null for a specification without a payload.
 
@@ -41,7 +41,7 @@ The writer copies the input as the exact prefix of the output and appends one re
 | Area | Supported |
 | --- | --- |
 | Cross-references | Classic tables, xref streams, hybrid files, object streams, revision chains and linearized files |
-| Attachment filters | `ReadEmbeddedFile`: FlateDecode, ASCIIHex, ASCII85 and LZW, including bounded filter chains. `ReadAttachment` and `CopyAttachmentTo`: unfiltered or a single FlateDecode filter |
+| Attachment filters | `ReadAttachment`, `CopyAttachmentTo` and `ReadEmbeddedFile` accept unfiltered data and chains of up to eight FlateDecode, ASCIIHexDecode, ASCII85Decode or LZWDecode filters, including their short names. Attachment decoding supports predictor 1 and LZW EarlyChange 0 or 1. |
 | Xref stream predictors | PNG predictors 10–15 for 8-bit, single-component rows |
 | Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
 | Encryption | Reading only, with `OpenReadOnlyWithEmptyPassword`: Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table |
@@ -50,7 +50,7 @@ The writer refuses encrypted and signed input. A linearized input gets an ordina
 
 ## Limits and errors
 
-Blattkern enforces fixed resource limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. The parser has not been fuzzed yet. It accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB, at most 64 MiB per stream. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
+Blattkern enforces fixed resource limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. The parser has not been fuzzed yet. It accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB. Each filter stage can produce up to 64 MiB and counts toward that total. ASCIIHex, ASCII85, LZW and multi-filter attachments also have a 64 MiB encoded-input limit. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
 
 Failures raise `PdfException`. Its `Code` is `MalformedPdf`, `UnsupportedFeature`, `LimitExceeded`, `ProtectedDocument` or `DuplicateAttachment`. Every operation takes a `CancellationToken`.
 

@@ -18,7 +18,7 @@ internal sealed class PdfInspectionObjects(PdfIndex index, PdfSyntax syntax)
     internal T? Get<T>(PdfDictionary? dictionary, string key) where T : PdfValue =>
         Resolve(dictionary?.Entries.GetValueOrDefault(key)) as T;
     internal string? Name(PdfDictionary? dictionary, string key) => Get<PdfName>(dictionary, key)?.Value;
-    internal ReadOnlyMemory<byte> Decode(PdfIndirect stream) => PdfStreams.ReadEmbedded(stream, syntax, Indirect);
+    internal ReadOnlyMemory<byte> Decode(PdfIndirect stream) => PdfStreams.DecodeEmbedded(stream, syntax, Indirect);
 
     // Page streams are concatenated before parsing. Operands can continue in the next stream.
     internal ReadOnlyMemory<byte> DecodeContents(PdfArray array, Func<PdfIndirect, bool>? skip = null)

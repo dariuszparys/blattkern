@@ -71,6 +71,11 @@ def main():
         shutil.copy2(native, standalone)
         for mode, exe in (("jit", Path(jit).resolve()), ("native-aot", standalone)):
             subprocess.run([exe, "backend-check", fixtures.parent], cwd=exe.parent, check=True)
+            chained = fixtures / "reader" / "chained-payload.pdf"
+            listing = json.loads(subprocess.check_output([exe, "list", "--json", chained], cwd=exe.parent))
+            assert listing == [dict(index=0, displayName="factur-x.xml", mediaType="text/xml",
+                                    declaredSize=None, relationship=None)], listing
+            assert subprocess.check_output([exe, "extract", "--index", "0", chained], cwd=exe.parent) == invoice
             output = directory / f"{mode}.pdf"
             assert subprocess.check_output([exe, "extract", original, "factur-x.xml"], cwd=exe.parent) == invoice
             subprocess.run([exe, "append", original, "second.bin", "application/octet-stream", attachment, output],

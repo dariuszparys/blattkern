@@ -1,0 +1,86 @@
+name: Prerelease package
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_VERSION: '10.0.403'
+
+jobs:
+  build:
+    name: Build, test and pack
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+      - name: Build the Release solution
+        run: dotnet build Blattkern.slnx -c Release
+      - name: Check reader and writer APIs
+        run: |
+          dotnet run --project tests/ReaderChecks -c Release --no-build -- fixtures
+          dotnet run --project tests/WriterChecks -c Release --no-build -- fixtures
+      - name: Check fixture hashes, diagnostics and writer limits
+        run: |
+          cli=src/Blattkern.Cli/bin/Release/net10.0/Blattkern.Cli
+          python3 tests/smoke.py "$cli"
+          python3 tests/writer_bounds.py "$cli"
+      - name: Pack and checksum the library
+        run: |
+          dotnet pack src/Blattkern -c Release --no-build -o artifacts/package
+          cd artifacts/package
+          sha256sum ./*.nupkg > SHA256SUMS
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Blattkern-package
+          path: artifacts/package/
+          if-no-files-found: error
+
+  consumer:
+    name: Package consumer (${{ matrix.rid }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-24.04
+          - rid: osx-arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+      - name: Install Linux AOT and PDF inspection tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang zlib1g-dev qpdf poppler-utils
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: Blattkern-package
+          path: artifacts/package
+      - name: Verify the downloaded package checksum
+        working-directory: artifacts/package
+        run: shasum -a 256 -c SHA256SUMS
+      - name: Verify JIT and Native AOT consumers
+        env:
+          CHECK_WRITER_LAYOUTS: ${{ runner.os == 'Linux' && '1' || '0' }}
+        run: bash tests/package-consumer.sh artifacts/consumer artifacts/package/*.nupkg
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: consumer-${{ matrix.rid }}
+          path: artifacts/consumer/report.json
+          if-no-files-found: error

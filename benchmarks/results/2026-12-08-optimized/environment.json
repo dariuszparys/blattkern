@@ -1,0 +1,31 @@
+{
+  "startedUtc": "2026-12-08T06:10:00+00:00",
+  "blattkernCommit": "0fc226a1757a4c416cc9d6a3dee9e36ae154ba49",
+  "raitungCommit": "57fa70272d86f19f01b3017396a59ae2e59af3d8",
+  "resolvedPdfPig": "PdfPig/0.1.17-alpha-202612060029-d6339",
+  "sdk": "10.0.403",
+  "architecture": "arm64",
+  "machine": {
+    "os": "macOS 27.2.1",
+    "build": "26B131",
+    "model": "Mac16,11",
+    "cpu": "Apple M4 Pro",
+    "logicalCores": 14,
+    "physicalCores": 14,
+    "ramBytes": 51539607552
+  },
+  "loadAverageAtStart": [
+    4.87109375,
+    4.06201171875,
+    3.21435546875
+  ],
+  "configuration": "Release",
+  "mode": "JIT",
+  "samples": 31,
+  "runtimeSettings": {
+    "DOTNET_TieredCompilation": "0",
+    "DOTNET_gcServer": "0",
+    "DOTNET_ReadyToRun": "1"
+  },
+  "corpusManifestSha256": "d97bf4b50b47c0bd6189abfb337855f5b4d49cc8d1bbdaab92dc8c70708af871"
+}

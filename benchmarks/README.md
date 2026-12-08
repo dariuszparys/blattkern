@@ -1,6 +1,6 @@
 # PDF attachment benchmarks
 
-The December 8 corpus run compares both extractors on nine fixtures and measures Blattkern listing and append on each. It is the basis for the experimental release decision. [Release decision and reproduction commands](RELEASE-DECISION.md) · [Measurements](results/2026-12-08/summary.md) · [Raw samples](results/2026-12-08/raw.csv)
+The optimized extractor meets both 50% targets on the frozen nine-PDF corpus. Both runs measured open and extract, first listing, and incremental append against the same inputs. [Release decision and reproduction commands](RELEASE-DECISION.md) · [Optimized measurements](results/2026-12-08-optimized/summary.md) · [Raw samples](results/2026-12-08-optimized/raw.csv) · [Pre-optimization measurements](results/2026-12-08/summary.md)
 
 ## Original Raitung extraction baseline
 

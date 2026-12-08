@@ -1,0 +1,15 @@
+{
+  "rid": "osx-arm64",
+  "sdk": "10.0.403",
+  "package": "Blattkern.0.1.0-alpha.1.nupkg",
+  "packageSha256": "0bc6eec6aeabf3ab6a172e551f60d000b388262ecacacade0a98889a6fb6628a",
+  "runtimeDependencies": [],
+  "nativeFormat": "Mach-O 64-bit executable arm64",
+  "inputSha256": "c8a9d07d9100b59e0223b3332c1068d621200d18cc94fdb407488cc3db6782d9",
+  "invoiceSha256": "613ef6ad31133c8be9acf813719b41dea43f5c975f0cb4eb1ef90cb9d79a8dde",
+  "addedPayloadSha256": "4a4864d67e24350a90fb8c60ea1df480e9432cd4fad0b4fc55897384e38c221b",
+  "outputSha256": {
+    "jit": "5f8a64f73b323c7ab5bdb6a69d510355661455645591773c270b9ebf2901b656",
+    "native-aot": "5f8a64f73b323c7ab5bdb6a69d510355661455645591773c270b9ebf2901b656"
+  }
+}

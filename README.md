@@ -2,7 +2,7 @@
 
 Blattkern is a .NET 10 library for listing, extracting and appending document-level PDF attachments. It reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. It uses the .NET runtime libraries and supports Native AOT consumers.
 
-**Release status: experimental (0.1.0-alpha.1).** On nine hash-pinned PDFs, warm in-memory extraction used 40.64% of the pinned Raitung baseline’s elapsed time and 99.03% of its managed allocation. Each metric had a 50% target. The allocation result keeps the Raitung integration opt-in. [Release decision and feature matrix](benchmarks/RELEASE-DECISION.md) · [Per-fixture extraction, listing and append results](benchmarks/results/2026-12-08/summary.md)
+**Release status: opt-in prerelease (0.1.0-alpha.1).** On nine hash-pinned PDFs, warm in-memory extraction used 36.14% of the pinned Raitung baseline’s managed allocation and 30.08% of its elapsed time. Both met the 50% target. The Raitung pilot covers the externally validated carriers. [Release decision and feature matrix](benchmarks/RELEASE-DECISION.md) · [Per-fixture measurements](benchmarks/results/2026-12-08-optimized/summary.md)
 
 ## Extract the fixture
 

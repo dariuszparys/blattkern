@@ -2,11 +2,21 @@
 
 Blattkern is a .NET 10 library for listing, extracting and appending document-level PDF attachments. It reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. It uses the .NET runtime libraries and supports Native AOT consumers.
 
-**Review prerelease `0.2.0-alpha.1`.** Blattkern provides file specifications, archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. The Raitung integration keeps profile selection, XMP construction, XML validation and consistency comparisons in the consumer. [Integration, coverage and reproduction](integration/README.md) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
+**Prerelease `0.2.0-alpha.1`.** Blattkern provides file specifications, archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. The Raitung integration keeps profile selection, XMP construction, XML validation and consistency comparisons in the consumer. [Integration, coverage and reproduction](integration/README.md) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
 
-## Get the private prerelease
+## Install
 
-Open a successful **Prerelease package** run for the commit you want and download **Blattkern-package** under **Artifacts**. The Windows x64 runner creates the `.nupkg` once. Windows x64, Linux x64 and macOS arm64 then verify its SHA-256 and test it with JIT and Native AOT. Each platform uploads its own consumer report. The artifact includes `SHA256SUMS`; you can compare it with `Get-FileHash *.nupkg -Algorithm SHA256` in PowerShell or run `shasum -a 256 -c SHA256SUMS` on macOS. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
+```sh
+dotnet add package Blattkern --prerelease
+```
+
+The package README covers the library API, supported input and limits. [Package README](src/Blattkern/README.md)
+
+To test the package of a particular commit, open a successful **Prerelease package** run for it and download **Blattkern-package** under **Artifacts**. The Windows x64 runner creates the `.nupkg` and `.snupkg` once. Windows x64, Linux x64 and macOS arm64 then verify the SHA-256 and test the package with JIT and Native AOT. Each platform uploads its own consumer report. The artifact includes `SHA256SUMS`; you can compare it with `Get-FileHash *.nupkg -Algorithm SHA256` in PowerShell or run `shasum -a 256 -c SHA256SUMS` on macOS. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
+
+## Publish a release
+
+Set the new `Version` in `src/Blattkern/Blattkern.csproj`, merge it, then push a matching tag such as `v0.2.0-alpha.1`. The release workflow checks the tag against the version, runs the complete Prerelease package workflow for the tag and pushes the verified Windows-built package to nuget.org through Trusted Publishing. A version that is already on nuget.org is skipped. [Release workflow](.github/workflows/release.yml)
 
 ## Extract the fixture
 
@@ -82,3 +92,9 @@ bash tests/package-consumer.sh
 The layout checks require qpdf and Poppler’s `pdfdetach`. They append twice on each layout, reopen with recovery disabled, compare the attachment bytes, verify both trailer IDs and check preservation of catalog entries, pages and metadata. The package check builds independent JIT and Native AOT consumers against an isolated NuGet feed. To check the same package on multiple machines, pass the report directory and the path to the `.nupkg` as its two arguments. [Package-consumer results](tests/reports)
 
 The opt-in Raitung pilot includes the German EN 16931 invoice, PDF/A-3b carrier, incremental result and validation reports. Its adapter and validators are separate from the library package. [Pilot and reproduction instructions](pilot/README.md)
+
+## License
+
+Apache-2.0. Parts of the PDF/A-3 content inspector are adapted from Raitung, also under Apache-2.0. [License](LICENSE) · [Notice](NOTICE)
+
+Report vulnerabilities privately, not as issues. [Security policy](SECURITY.md)

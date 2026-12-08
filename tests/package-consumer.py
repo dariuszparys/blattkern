@@ -36,9 +36,10 @@ def prepare_package(work, feed, supplied):
         source = ROOT / "src/Blattkern"
         copied = work / "src/Blattkern"
         copied.mkdir(parents=True)
-        for path in [*source.glob("*.cs"), source / "Blattkern.csproj"]:
+        for path in [*source.glob("*.cs"), source / "Blattkern.csproj", source / "README.md"]:
             shutil.copy2(path, copied)
-        shutil.copy2(ROOT / "README.md", work)
+        for name in ("LICENSE", "NOTICE"):
+            shutil.copy2(ROOT / name, work)
         notices = work / "pilot/fixtures"
         notices.mkdir(parents=True)
         for name in ("Raitung-NOTICE.txt", "Apache-2.0.txt"):

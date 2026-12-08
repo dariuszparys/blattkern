@@ -1,0 +1,59 @@
+# Blattkern
+
+Blattkern is a .NET 10 library for the files embedded in a PDF. It lists, extracts and appends document-level attachments, reads and replaces the catalog XMP packet, and writes PDF/A-3 associated files. It changes a PDF only by appending an incremental revision, so the original bytes stay intact. The package has no dependencies beyond the .NET runtime and works in Native AOT and trimmed applications.
+
+**This is a prerelease.** The public API can change between `0.x` versions. [Repository](https://github.com/dariuszparys/blattkern) · [Technical specification](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md)
+
+## Extract an attachment
+
+```csharp
+using Blattkern;
+
+using var pdf = PdfDocument.Open("invoice.pdf");
+var invoice = pdf.ListAttachments().Single(a => a.DisplayName == "factur-x.xml");
+ReadOnlyMemory<byte> xml = pdf.ReadAttachment(invoice.Handle);
+```
+
+`PdfDocument.Open` accepts a path, a `ReadOnlyMemory<byte>` or a seekable stream. Keep the source unchanged while the document is open, and use each document on one thread at a time. `CopyAttachmentTo` streams a payload into a destination instead of returning it.
+
+`ListAttachments` walks the catalog's EmbeddedFiles name tree in key order, then its `/AF` array. A file specification registered in both places has one handle, and `Sources` says where it was found. `ListFileSpecifications` also returns specifications without embedded data, together with both filenames, the MIME type and the AF relationship. `ReadEmbeddedFile` returns null for a specification without a payload.
+
+## Append an attachment
+
+```csharp
+using var pdf = PdfDocument.Open("carrier.pdf");
+using var content = File.OpenRead("notes.txt");
+pdf.WriteWithAttachment(
+    new PdfAttachmentRequest("notes.txt", "text/plain", content, content.Length),
+    "updated.pdf");
+```
+
+The writer copies the input as the exact prefix of the output and appends one revision. Write to a new file path or to a separate, empty stream. Set `PdfWriteOptions.ReplacementXmp` to replace the catalog metadata, and `IsPdfA3` with a relationship and modification time on the request to register a PDF/A-3 associated file. `TryCopyCatalogXmpTo` reads the existing packet.
+
+`InspectPdfA3Carrier` reports content that prevents a PDF/A-3b attachment update, such as unembedded fonts, forbidden actions or device colour without an output intent. `PdfWriteOptions.Conversion` adds an output intent and archival registrations to a carrier you have checked. Validate the result with an external PDF/A validator such as veraPDF.
+
+## Read page text positions
+
+`ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. It reports glyph positions, not lines or reading order.
+
+## Supported input
+
+| Area | Supported |
+| --- | --- |
+| Cross-references | Classic tables, xref streams, hybrid files, object streams, revision chains and linearized files |
+| Attachment filters | `ReadEmbeddedFile`: FlateDecode, ASCIIHex, ASCII85 and LZW, including bounded filter chains. `ReadAttachment` and `CopyAttachmentTo`: unfiltered or a single FlateDecode filter |
+| Xref stream predictors | PNG predictors 10–15 for 8-bit, single-component rows |
+| Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
+| Encryption | Reading only, with `OpenReadOnlyWithEmptyPassword`: Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table |
+
+The writer refuses encrypted, signed and linearized input. Rendering, PDF creation, page editing, forms, signing and repair of damaged files are outside the library's scope.
+
+## Limits and errors
+
+Blattkern enforces fixed resource limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. The parser has not been fuzzed yet. It accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB, at most 64 MiB per stream. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
+
+Failures raise `PdfException`. Its `Code` is `MalformedPdf`, `UnsupportedFeature`, `LimitExceeded`, `ProtectedDocument` or `DuplicateAttachment`. Every operation takes a `CancellationToken`.
+
+## License
+
+Apache-2.0. Parts of the PDF/A-3 content inspector are adapted from [Raitung](https://github.com/dariuszparys/raitung), also under Apache-2.0. [License](https://github.com/dariuszparys/blattkern/blob/main/LICENSE) · [Notice](https://github.com/dariuszparys/blattkern/blob/main/NOTICE) · [Report a vulnerability](https://github.com/dariuszparys/blattkern/blob/main/SECURITY.md)

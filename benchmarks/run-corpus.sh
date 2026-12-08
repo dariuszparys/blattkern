@@ -22,6 +22,7 @@ revision=$(git -C "$root" rev-parse HEAD)
 pin=57fa70272d86f19f01b3017396a59ae2e59af3d8
 samples=31
 work=$(mktemp -d)
+work=$(cd -P "$work" && pwd -P)
 trap 'rm -rf -- "$work"' EXIT
 source="$work/blattkern"
 mkdir "$source" "$work/raitung"
@@ -30,12 +31,12 @@ git -C "$upstream" archive "$pin" Directory.Build.props Directory.Packages.props
 cp "$work/raitung/global.json" "$work/"
 cd "$work"
 python3 "$source/benchmarks/corpus/prepare.py" --output-dir "$work/corpus"
-cp "$work/corpus/manifest.json" "$out/manifest.json"
 runner=("$source"/benchmarks/corpus-runner/*.csproj)
 project=$(basename "${runner[0]}" .csproj)
 export DOTNET_CLI_UI_LANGUAGE=en-US
 dotnet build "${runner[0]}" -c Release --disable-build-servers -m:1 "-p:RaitungSource=$work/raitung" >&2
 binary="$source/benchmarks/corpus-runner/bin/Release/net10.0/$project"
+cp "$work/corpus/manifest.json" "$out/manifest.json"
 # Disable tiering as in the original baseline. Both extractors share these GC and JIT settings.
 export DOTNET_TieredCompilation=0 DOTNET_gcServer=0 DOTNET_ReadyToRun=1
 python3 - "$binary.deps.json" "$revision" "$pin" "$work/corpus/manifest.json" "$samples" "$out/environment.json" <<'PY'

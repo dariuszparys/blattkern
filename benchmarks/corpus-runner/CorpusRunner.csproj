@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Blattkern/Blattkern.csproj" />
+    <ProjectReference Include="$(RaitungSource)/src/Raitung/Raitung.csproj" />
     <ProjectReference Include="$(RaitungSource)/src/Raitung.Pdf/Raitung.Pdf.csproj" />
     <Compile Include="../../pilot/RaitungPilot.cs" Link="Pilot/RaitungPilot.cs" />
     <Compile Include="$(RaitungSource)/src/Raitung.Pdf/Internal/XmpPacket.cs" Link="Upstream/XmpPacket.cs" />

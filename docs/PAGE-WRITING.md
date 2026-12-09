@@ -2,6 +2,19 @@
 
 This is the public API contract for the planned Blattkern page writer. Raitung is its first caller. Raitung selects invoice fields, formats German or English labels, wraps descriptions and chooses page breaks. Blattkern takes page sizes, font bytes and drawing calls and returns an ordinary PDF 1.7. Raitung then passes those bytes to its existing hybrid writer to attach CII and supply archival metadata. [Blattkern roadmap](TECHNICAL-SPEC.md#planned-page-writing) · [Page-writer specification](https://github.com/dariuszparys/blattkern/issues/11/artifacts/1) · [Raitung renderer](https://github.com/dariuszparys/raitung/issues/33)
 
+## Create a ruled page
+
+The development version supports `AddPage`, `DrawLine` and `Finish`. This example creates a 300 × 200 pt page with a horizontal rule 150 pt above its lower edge.
+
+```csharp
+using Blattkern;
+
+var document = new PdfDocumentBuilder();
+var page = document.AddPage(width: 300, height: 200);
+page.DrawLine(24, 150, 276, 150, strokeWidth: 0.75);
+byte[] pdf = document.Finish();
+```
+
 ## Write two invoice pages
 
 Supply a static TrueType font licensed for embedding that contains the characters in the example. The example uses the planned API in the `Blattkern` namespace.

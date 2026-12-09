@@ -1,4 +1,5 @@
 """Verify matching native and JIT NuGet consumers and record independently computed hashes."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -6,12 +7,31 @@ import platform
 import shutil
 import struct
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
+
+from compare_consumer_reports import CULTURES, FONT_SHA256
+from offline_consumer import run_offline
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def generate_fresh_pdf(executable, mode, directory, offline):
+    output = directory / f"searchable-{mode}.pdf"
+    requested = CULTURES[mode]
+    args = ["write-text-fixture", directory, output, requested]
+    if offline:
+        stdout = run_offline(executable, args, directory)
+    else:
+        stdout = subprocess.check_output([executable, *args], cwd=directory, text=True)
+    observed = stdout.splitlines()
+    if observed != [requested, requested]:
+        raise ValueError(f"{mode} expected culture and UI culture {requested}, got {observed}")
+    pdf = output.read_bytes()
+    if not pdf.startswith(b"%PDF-1.7") or not pdf.endswith(b"%%EOF\n"):
+        raise ValueError(f"{mode} did not generate a complete PDF 1.7 fixture")
+    return dict(culture=observed[0], uiCulture=observed[1], sha256=digest(pdf))
 
 
 def native_format(executable, rid):
@@ -47,12 +67,20 @@ def native_format(executable, rid):
 
 
 def main():
-    jit, native, feed, rid, report = sys.argv[1:]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("jit", type=Path)
+    parser.add_argument("native", type=Path)
+    parser.add_argument("feed", type=Path)
+    parser.add_argument("rid")
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--offline", action="store_true")
+    args = parser.parse_args()
+    rid = args.rid
     targets = {"Darwin": ("osx-arm64", ("arm64",)), "Linux": ("linux-x64", ("x86_64",)),
                "Windows": ("win-x64", ("amd64", "x86_64"))}
     host_rid, architectures = targets[platform.system()]
     assert rid == host_rid and platform.machine().lower() in architectures, (rid, platform.machine())
-    file_type = native_format(Path(native), rid)
+    file_type = native_format(args.native, rid)
 
     fixtures = Path(__file__).resolve().parents[1] / "fixtures"
     original = fixtures / "classic-invoice.pdf"
@@ -61,15 +89,23 @@ def main():
     expected = (fixtures / "factur-x.xml.sha256").read_text().split()[0]
     assert digest(invoice) == expected
     results = {}
+    fresh_pdf = {}
     with TemporaryDirectory() as work:
         directory = Path(work).resolve()
+        font = directory / "fonts" / "Lato-Regular.ttf"
+        font.parent.mkdir()
+        shutil.copyfile(fixtures / "fonts" / font.name, font)
+        font_hash = digest(font.read_bytes())
+        if font_hash != FONT_SHA256:
+            raise ValueError(f"Staged Lato fixture has unexpected SHA-256 {font_hash}")
         attachment = directory / "payload.bin"
         attachment.write_bytes(payload)
         # Run the published executable on its own, apart from build outputs or managed assemblies.
         standalone = directory / "standalone" / ("Consumer.exe" if rid == "win-x64" else "Consumer")
         standalone.parent.mkdir()
-        shutil.copy2(native, standalone)
-        for mode, exe in (("jit", Path(jit).resolve()), ("native-aot", standalone)):
+        shutil.copy2(args.native, standalone)
+        for mode, exe in (("jit", args.jit.resolve()), ("native-aot", standalone)):
+            fresh_pdf[mode] = generate_fresh_pdf(exe, mode, directory, args.offline)
             subprocess.run([exe, "backend-check", fixtures.parent], cwd=exe.parent, check=True)
             chained = fixtures / "reader" / "chained-payload.pdf"
             listing = json.loads(subprocess.check_output([exe, "list", "--json", chained], cwd=exe.parent))
@@ -85,13 +121,14 @@ def main():
             assert subprocess.check_output([exe, "extract", output, "second.bin"], cwd=exe.parent) == payload
             results[mode] = digest(output.read_bytes())
     assert results["jit"] == results["native-aot"]
-    [pkg] = Path(feed).glob("*.nupkg")
+    [pkg] = args.feed.glob("*.nupkg")
     data = dict(rid=rid, sdk=subprocess.check_output(["dotnet", "--version"], text=True).strip(),
                 package=pkg.name, packageSha256=digest(pkg.read_bytes()), runtimeDependencies=[], backendChecks=["extract", "preflight", "archival-write", "page-evidence"], nativeFormat=file_type,
                 inputSha256=digest(original.read_bytes()), invoiceSha256=expected,
-                addedPayloadSha256=digest(payload), outputSha256=results)
-    Path(report).write_text(json.dumps(data, indent=2) + "\n")
-    print(Path(report).read_text(), end="")
+                addedPayloadSha256=digest(payload), outputSha256=results,
+                offlineGeneration=args.offline, fontSha256=font_hash, freshPdf=fresh_pdf)
+    args.report.write_text(json.dumps(data, indent=2) + "\n")
+    print(args.report.read_text(), end="")
 
 
 if __name__ == "__main__":

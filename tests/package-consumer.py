@@ -84,6 +84,7 @@ def write_restore_config(work, feed):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true", help="Deny network access during fresh PDF generation")
     parser.add_argument("report_directory", nargs="?", type=Path)
     parser.add_argument("package", nargs="?", type=Path, help=".nupkg file or directory containing one package")
     args = parser.parse_args()
@@ -98,9 +99,10 @@ def main():
         consumer = work / "consumer"
         consumer.mkdir()
         program = (ROOT / "src/Blattkern.Cli/Program.cs").read_text()
-        dispatch = 'if (args is ["backend-check", var root]) { PackageBackendChecks.Run(root); return 0; }'
+        dispatch = "if (PackageBackendChecks.TryRun(args)) return 0;"
         (consumer / "Program.cs").write_text(program.replace("using Blattkern;", "using Blattkern;\n\n" + dispatch))
         shutil.copy2(ROOT / "tests/PackageBackendChecks.cs", consumer)
+        shutil.copy2(ROOT / "tests/WriterChecks/TextDrawingFixture.cs", consumer)
         project = ET.fromstring("""<Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
             <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
@@ -117,10 +119,11 @@ def main():
         jit, native = work / "jit", work / "native"
         subprocess.run(["dotnet", "build", consumer, *BUILD, restore_config, "-o", jit], check=True, cwd=ROOT, env=env)
         subprocess.run(["dotnet", "publish", consumer, *BUILD, restore_config, "-r", rid,
-                        "-p:PublishAot=true", "-o", native], check=True, cwd=ROOT, env=env)
+                        "-p:PublishAot=true", "-p:PublishTrimmed=true", "-o", native], check=True, cwd=ROOT, env=env)
         executable = "Consumer.exe" if rid == "win-x64" else "Consumer"
         subprocess.run([sys.executable, ROOT / "tests/package_roundtrip.py", jit / executable,
-                        native / executable, feed, rid, output / "report.json"], check=True, cwd=ROOT)
+                        native / executable, feed, rid, output / "report.json",
+                        *(["--offline"] if args.offline else [])], check=True, cwd=ROOT)
         if os.environ.get("CHECK_WRITER_LAYOUTS") == "1":
             subprocess.run([sys.executable, ROOT / "tests/writer.py", native / executable], check=True, cwd=ROOT)
 

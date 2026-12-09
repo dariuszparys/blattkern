@@ -5,8 +5,41 @@ public sealed class PdfDocumentBuilder
 {
     private const int MaxPages = 256;
     private const int MaxDrawingCalls = 4096;
+    private const int MaxFonts = 8;
+    private const int MaxFontBytes = 8 * 1024 * 1024;
+    private const int MaxTotalFontBytes = 32 * 1024 * 1024;
     private readonly List<PdfPageBuilder> pages = [];
+    private readonly List<PdfFontHandle> fonts = [];
     private int drawingCalls;
+    private int totalFontBytes;
+
+    /// <summary>Registers a private copy of a static TrueType font for use with this document.</summary>
+    public PdfFontHandle RegisterFont(ReadOnlySpan<byte> fontBytes)
+    {
+        if (fonts.Count == MaxFonts)
+            throw new PdfException(PdfErrorCode.LimitExceeded, $"A document can register at most {MaxFonts} fonts.");
+        if (fontBytes.Length > MaxFontBytes)
+            throw new PdfException(PdfErrorCode.LimitExceeded, $"A font can contain at most {MaxFontBytes} bytes.");
+        if (fontBytes.Length > MaxTotalFontBytes - totalFontBytes)
+            throw new PdfException(PdfErrorCode.LimitExceeded, $"Registered fonts can total at most {MaxTotalFontBytes} bytes.");
+
+        var handle = new PdfFontHandle(TrueTypeFont.Parse(fontBytes));
+        fonts.Add(handle);
+        totalFontBytes += fontBytes.Length;
+        return handle;
+    }
+
+    /// <summary>Measures the baseline advance, ascent and descent of a run in points, before or after creating pages.</summary>
+    public PdfTextMetrics MeasureText(PdfFontHandle font, double pointSize, string text)
+    {
+        ArgumentNullException.ThrowIfNull(font);
+        ArgumentNullException.ThrowIfNull(text);
+        if (!fonts.Contains(font))
+            throw new ArgumentException("The font belongs to another document.", nameof(font));
+
+        double roundedSize = RoundGeometry(pointSize, nameof(pointSize), minimum: 0.000001);
+        return font.Measure((decimal)roundedSize, text);
+    }
 
     /// <summary>Appends an unrotated page with the given dimensions in points, from 3 to 14,400 inclusive.</summary>
     public PdfPageBuilder AddPage(double width, double height)

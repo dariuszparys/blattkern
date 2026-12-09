@@ -1,4 +1,5 @@
 *.pdf binary
+*.ttf binary
 fixtures/*.xml text eol=lf
 fixtures/*.sha256 text eol=lf
 pilot/fixtures/*.xml text eol=lf

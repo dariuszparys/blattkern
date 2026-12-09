@@ -130,4 +130,19 @@ Reject the first call that would exceed an input or drawing limit, or fail `Fini
 
 The 0.3.0 reader allows 1,000,000 glyphs and charges content operands and operators against a separate 250,000-value budget. Encode runs as strings of two-byte character codes, with shared indirect fonts and widths for the used characters. One 4,096-scalar run then occupies 8 KiB of decoded string data. Keep the serialized structures and content within the reader's budgets at combined maxima, including its 64 MiB decoded-stream and 256 MiB operation limits. The carrier size leaves room for Raitung's incremental attachment update under the reader's 512 MiB input ceiling. [Page reader](../src/Blattkern/PdfPageInterpreter.cs) · [Parser limits](../src/Blattkern/PdfSyntax.cs) · [Stream and file limits](TECHNICAL-SPEC.md#4-resource-limits-and-privacy)
 
-Identical successful registrations, pages and drawing calls with identical inputs produce byte-identical PDFs in the same packed version, across cultures, JIT and Native AOT. Include the PDF 1.7 binary marker, stable resource names, a complete cross-reference table and repeatable identifiers. Verify the two-page example's dimensions, baselines and right edge to within 0.01 pt using an independent reader. Use Poppler to check ordinary text extraction. For exact Unicode recovery, use a fixture in which space and nonbreaking space share a glyph and compare the scalars decoded through `ToUnicode` with the original run. The roadmap also calls for raster checks and a separate-process handoff to released Raitung for PDF/A-3b and invoice validation. [Independent checks](https://github.com/dariuszparys/blattkern/issues/16) · [Package reproducibility](https://github.com/dariuszparys/blattkern/issues/17) · [Raitung qualification](https://github.com/dariuszparys/blattkern/issues/18)
+Identical successful registrations, pages and drawing calls with identical inputs produce byte-identical PDFs in the same packed version, across cultures, JIT and Native AOT. Include the PDF 1.7 binary marker, stable resource names, a complete cross-reference table and repeatable identifiers. The roadmap tracks cross-platform package reproducibility and the handoff to released Raitung for PDF/A-3b and invoice validation. [Package reproducibility](https://github.com/dariuszparys/blattkern/issues/17) · [Raitung qualification](https://github.com/dariuszparys/blattkern/issues/18)
+
+## Verify the two-page fixture
+
+From the repository root, run the following commands with the .NET 10 SDK, Python 3, qpdf and Poppler’s `pdftotext` and `pdftoppm` on your path. The first writer run exercises invalid inputs and resource limits. The second produces a PDF you can open to inspect both pages.
+
+```sh
+mkdir -p artifacts/page-writer
+dotnet run --project tests/WriterChecks -c Release -- fixtures
+dotnet run --project tests/WriterChecks -c Release --no-build -- --write-text-fixture fixtures artifacts/page-writer/searchable.pdf
+python3 tests/text_writer.py artifacts/page-writer/searchable.pdf
+```
+
+The verifier compares Poppler’s complete word sequence on each page with the fixture text. It uses an absolute tolerance of **0.01 pt** for page dimensions, run starts, baselines, advances and the 540 pt right edge. The expected advances come from the pinned Lato font. Because word extraction can collapse whitespace, the verifier also decodes the PDF character codes through `ToUnicode` to check repeated spaces and U+00A0 exactly. It checks that both pages use the same embedded font program. [Fixture font and metrics](../fixtures/fonts/README.md) · [Text and geometry checks](../tests/text_writer.py)
+
+At **288 dpi**, one device pixel spans **0.25 pt**. The raster checks allow one pixel at edges for rounding and antialiasing. They inspect ink and whitespace around the umlaut dots, euro signs, horizontal rule and second-page rows. [Raster checks](../tests/text_raster.py)

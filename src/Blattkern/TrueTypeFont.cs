@@ -3,13 +3,13 @@ using System.Text;
 
 namespace Blattkern;
 
-internal sealed class TrueTypeFont
+internal sealed partial class TrueTypeFont
 {
     private readonly TrueTypeCmap cmap;
     private readonly ReadOnlyMemory<byte> longMetrics;
 
     private TrueTypeFont(ReadOnlyMemory<byte> program, TrueTypeCmap cmap, ReadOnlyMemory<byte> longMetrics,
-        int unitsPerEm, int ascent, int descent)
+        int unitsPerEm, int ascent, int descent, TrueTypeFontDescriptor descriptor)
     {
         Program = program;
         this.cmap = cmap;
@@ -17,12 +17,14 @@ internal sealed class TrueTypeFont
         UnitsPerEm = unitsPerEm;
         Ascent = ascent;
         Descent = descent;
+        Descriptor = descriptor;
     }
 
     internal ReadOnlyMemory<byte> Program { get; }
     internal int UnitsPerEm { get; }
     internal int Ascent { get; }
     internal int Descent { get; }
+    internal TrueTypeFontDescriptor Descriptor { get; }
     internal ushort GlyphId(int scalar) => cmap.GlyphId(scalar);
 
     // Glyphs beyond the last long metric have their own side bearings but share its advance.
@@ -49,8 +51,10 @@ internal sealed class TrueTypeFont
             return program.Slice(table.Offset, table.Length);
         }
 
-        CheckEmbedding(Table("OS/2", 10).Span);
-        CheckNameHeader(Table("name", 6).Span);
+        var os2 = Table("OS/2", 10).Span;
+        CheckEmbedding(os2);
+        var name = Table("name", 6).Span;
+        CheckNameHeader(name);
         var head = Table("head", 54).Span;
         if (U32(head, 0) != 0x00010000 || U32(head, 12) != 0x5F0F3CF5 || I16(head, 52) != 0)
             throw Bad("Invalid head table header.");
@@ -60,7 +64,8 @@ internal sealed class TrueTypeFont
         var maxp = Table("maxp", 32).Span;
         int glyphCount = U16(maxp, 4);
         if (U32(maxp, 0) != 0x00010000 || glyphCount == 0) throw Bad("Invalid TrueType maxp table.");
-        CheckPostHeader(Table("post", 32).Span, glyphCount);
+        var post = Table("post", 32).Span;
+        CheckPostHeader(post, glyphCount);
         var hhea = Table("hhea", 36).Span;
         if (U32(hhea, 0) != 0x00010000 || I16(hhea, 32) != 0) throw Bad("Invalid hhea table header.");
         int metricCount = U16(hhea, 34);
@@ -71,10 +76,14 @@ internal sealed class TrueTypeFont
         if (locationFormat is not (0 or 1)) throw Bad("Invalid head.indexToLocFormat.");
         int entrySize = locationFormat == 0 ? 2 : 4;
         var loca = Table("loca", (glyphCount + 1) * entrySize);
-        bool hasOutlinePoints = ValidateOutlines(loca.Span, entrySize, Table("glyf", 0).Span, glyphCount);
+        var glyf = Table("glyf", 0).Span;
+        bool hasOutlinePoints = ValidateOutlines(loca.Span, entrySize, glyf, glyphCount);
         if (hasBitmaps && !hasOutlinePoints) throw Unsupported("Bitmap-only fonts are unsupported.");
         var cmap = TrueTypeCmap.Parse(Table("cmap", 4), glyphCount);
-        return new(program, cmap, hmtx[..(metricCount * 4)], unitsPerEm, I16(hhea, 4), I16(hhea, 6));
+        var descriptor = ReadDescriptor(ReadPostScriptName(name, program.Span), head, hhea, os2, post,
+            GlyphHeader(cmap.GlyphId('H'), loca.Span, entrySize, glyf),
+            GlyphHeader(cmap.GlyphId('|'), loca.Span, entrySize, glyf));
+        return new(program, cmap, hmtx[..(metricCount * 4)], unitsPerEm, I16(hhea, 4), I16(hhea, 6), descriptor);
     }
 
     private readonly record struct TableRange(int Offset, int Length);

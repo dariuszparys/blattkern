@@ -1,6 +1,6 @@
 # Create a PDF from positioned text and rules
 
-This is the public API contract for the planned Blattkern page writer. Raitung is its first caller. Raitung selects invoice fields, formats German or English labels, wraps descriptions and chooses page breaks. Blattkern takes page sizes, font bytes and drawing calls and returns an ordinary PDF 1.7. Raitung then passes those bytes to its existing hybrid writer to attach CII and supply archival metadata. [Blattkern roadmap](TECHNICAL-SPEC.md#planned-page-writing) · [Page-writer specification](https://github.com/dariuszparys/blattkern/issues/11/artifacts/1) · [Raitung renderer](https://github.com/dariuszparys/raitung/issues/33)
+The Blattkern development build takes page sizes, font bytes and drawing calls and returns an ordinary PDF 1.7. Raitung is the first intended caller. It selects invoice fields, formats German or English labels, wraps descriptions and chooses page breaks. Its existing hybrid writer can then attach CII and supply archival metadata. [Blattkern roadmap](TECHNICAL-SPEC.md#planned-page-writing) · [Page-writer specification](https://github.com/dariuszparys/blattkern/issues/11/artifacts/1) · [Raitung renderer](https://github.com/dariuszparys/raitung/issues/33)
 
 ## Create a ruled page
 
@@ -34,7 +34,7 @@ Console.WriteLine($"Start at {x} pt, with {baselineSpacing} pt between baselines
 
 ## Write two invoice pages
 
-The following example uses the planned `DrawText` operation. Supply a static TrueType font licensed for embedding that contains the characters in the example.
+Both pages draw with the same registered font. The amount on the second page ends at the right margin because `DrawText` uses the same glyph widths as `MeasureText`. Supply a static TrueType font licensed for embedding that contains the characters in the example.
 
 ```csharp
 using System;

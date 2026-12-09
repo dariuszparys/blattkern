@@ -52,6 +52,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends qpdf poppler-utils
           dotnet run --project tests/WriterChecks -c Release --no-build -- --write-page-fixture "$RUNNER_TEMP/ruled.pdf"
           python3 tests/page_writer.py "$RUNNER_TEMP/ruled.pdf"
+          dotnet run --project tests/WriterChecks -c Release --no-build -- --write-text-fixture fixtures "$RUNNER_TEMP/searchable.pdf"
+          python3 tests/text_writer.py "$RUNNER_TEMP/searchable.pdf"
       - name: Check fixture hashes, diagnostics and writer limits
         env:
           CLI: src/Blattkern.Cli/bin/Release/net10.0/${{ matrix.cli }}

@@ -7,7 +7,13 @@ if (args is ["--write-page-fixture", var outputPath])
     File.WriteAllBytes(outputPath, PageWriterChecks.CreateFixture());
     return;
 }
-if (args.Length != 1) throw new ArgumentException("Supply the fixtures directory or --write-page-fixture <output.pdf>.");
+if (args is ["--write-text-fixture", var fixturesDirectory, var textOutputPath])
+{
+    File.WriteAllBytes(textOutputPath, TextDrawingFixture.Create(fixturesDirectory));
+    return;
+}
+if (args.Length != 1) throw new ArgumentException(
+    "Supply the fixtures directory, --write-page-fixture <output.pdf>, or --write-text-fixture <fixtures> <output.pdf>.");
 byte[] carrier = File.ReadAllBytes(Path.Combine(args[0], "no-attachment.pdf"));
 PageWriterChecks.Run();
 FontMeasurementChecks.Run(args[0]);
@@ -23,7 +29,7 @@ CheckMetadata(carrier);
 CheckFilePublication(carrier);
 CheckSizeLimits(carrier);
 CheckWholeOutputLimit(carrier);
-Console.WriteLine("Verified fresh PDF pages and lines, TrueType registration and text metrics, writer API streams, Unicode, versions, metadata, linearized carriers, atomic publishing and size limits.");
+Console.WriteLine("Verified fresh PDF pages, lines and searchable text, TrueType registration and text metrics, writer API streams, Unicode, versions, metadata, linearized carriers, atomic publishing and size limits.");
 
 static void CheckStreamsAndUnicode(byte[] carrier)
 {

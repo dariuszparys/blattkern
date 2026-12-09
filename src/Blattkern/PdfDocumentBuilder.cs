@@ -5,12 +5,14 @@ public sealed class PdfDocumentBuilder
 {
     private const int MaxPages = 256;
     private const int MaxDrawingCalls = 4096;
+    private const int MaxDrawnScalars = 250_000;
     private const int MaxFonts = 8;
     private const int MaxFontBytes = 8 * 1024 * 1024;
     private const int MaxTotalFontBytes = 32 * 1024 * 1024;
     private readonly List<PdfPageBuilder> pages = [];
     private readonly List<PdfFontHandle> fonts = [];
     private int drawingCalls;
+    private int drawnScalars;
     private int totalFontBytes;
 
     /// <summary>Registers a private copy of a static TrueType font for use with this document.</summary>
@@ -32,13 +34,18 @@ public sealed class PdfDocumentBuilder
     /// <summary>Measures the baseline advance, ascent and descent of a run in points, before or after creating pages.</summary>
     public PdfTextMetrics MeasureText(PdfFontHandle font, double pointSize, string text)
     {
+        double size = ValidateTextArguments(font, pointSize, text);
+        return font.Measure((decimal)size, text);
+    }
+
+    internal double ValidateTextArguments(PdfFontHandle font, double pointSize, string text)
+    {
         ArgumentNullException.ThrowIfNull(font);
         ArgumentNullException.ThrowIfNull(text);
         if (!fonts.Contains(font))
             throw new ArgumentException("The font belongs to another document.", nameof(font));
 
-        double roundedSize = RoundGeometry(pointSize, nameof(pointSize), minimum: 0.000001);
-        return font.Measure((decimal)roundedSize, text);
+        return RoundGeometry(pointSize, nameof(pointSize), minimum: 0.000001);
     }
 
     /// <summary>Appends an unrotated page with the given dimensions in points, from 3 to 14,400 inclusive.</summary>
@@ -61,11 +68,14 @@ public sealed class PdfDocumentBuilder
         return PdfPageWriter.Write(pages);
     }
 
-    internal void CountDrawingCall()
+    internal void CountDrawingCall(int scalarCount = 0)
     {
         if (drawingCalls == MaxDrawingCalls)
             throw new PdfException(PdfErrorCode.LimitExceeded, $"A document can contain at most {MaxDrawingCalls} drawing calls.");
+        if (scalarCount > MaxDrawnScalars - drawnScalars)
+            throw new PdfException(PdfErrorCode.LimitExceeded, $"A document can draw at most {MaxDrawnScalars} Unicode scalars.");
         drawingCalls++;
+        drawnScalars += scalarCount;
     }
 
     internal static double RoundGeometry(double value, string parameter, double minimum = -14400)
@@ -84,7 +94,7 @@ public sealed class PdfDocumentBuilder
 public sealed class PdfPageBuilder
 {
     private readonly PdfDocumentBuilder document;
-    private readonly List<PdfLineSegment> lines = [];
+    private readonly List<PdfPageOperation> operations = [];
 
     internal PdfPageBuilder(PdfDocumentBuilder document, double width, double height)
     {
@@ -95,7 +105,20 @@ public sealed class PdfPageBuilder
 
     internal double Width { get; }
     internal double Height { get; }
-    internal IReadOnlyList<PdfLineSegment> Lines => lines;
+    internal IReadOnlyList<PdfPageOperation> Operations => operations;
+
+    /// <summary>Draws a horizontal, left-to-right run in solid black starting at the specified baseline in points.</summary>
+    public void DrawText(PdfFontHandle font, double pointSize, string text, double x, double baselineY)
+    {
+        double size = document.ValidateTextArguments(font, pointSize, text);
+        x = PdfDocumentBuilder.RoundGeometry(x, nameof(x));
+        baselineY = PdfDocumentBuilder.RoundGeometry(baselineY, nameof(baselineY));
+        int count = font.ValidateRun(text);
+        if (count == 0) return;
+
+        document.CountDrawingCall(count);
+        operations.Add(new PdfTextRun(font, size, text, x, baselineY));
+    }
 
     /// <summary>Draws a solid black line with flat ends and a centered stroke, clipped to the page.</summary>
     public void DrawLine(double x1, double y1, double x2, double y2, double strokeWidth)
@@ -107,8 +130,10 @@ public sealed class PdfPageBuilder
             PdfDocumentBuilder.RoundGeometry(y2, nameof(y2)),
             PdfDocumentBuilder.RoundGeometry(strokeWidth, nameof(strokeWidth), minimum: 0.000001));
         document.CountDrawingCall();
-        lines.Add(line);
+        operations.Add(line);
     }
 }
 
-internal readonly record struct PdfLineSegment(double X1, double Y1, double X2, double Y2, double StrokeWidth);
+internal abstract record PdfPageOperation;
+internal sealed record PdfLineSegment(double X1, double Y1, double X2, double Y2, double StrokeWidth) : PdfPageOperation;
+internal sealed record PdfTextRun(PdfFontHandle Font, double PointSize, string Text, double X, double BaselineY) : PdfPageOperation;

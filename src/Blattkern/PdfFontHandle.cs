@@ -6,36 +6,48 @@ namespace Blattkern;
 public sealed class PdfFontHandle
 {
     private const int MaxRunScalars = 4096;
-    private readonly TrueTypeFont font;
+    internal TrueTypeFont Font { get; }
 
-    internal PdfFontHandle(TrueTypeFont font) => this.font = font;
+    internal PdfFontHandle(TrueTypeFont font) => Font = font;
+
+    // Both measurement and the PDF's /W array use these thousandths of an em.
+    internal decimal Width(ushort glyph) =>
+        decimal.Round(1000m * Font.AdvanceWidth(glyph) / Font.UnitsPerEm, 6, MidpointRounding.ToEven);
 
     internal PdfTextMetrics Measure(decimal pointSize, string text)
     {
         decimal widthSum = 0;
         int index = 0;
         for (int count = 0; index < text.Length; count++)
-        {
-            if (count == MaxRunScalars)
-                throw new PdfException(PdfErrorCode.LimitExceeded, $"A text run can contain at most {MaxRunScalars} Unicode scalars.");
-            if (!Rune.TryGetRuneAt(text, index, out Rune rune))
-                throw new PdfTextException(PdfTextError.MalformedUtf16, index, text[index]);
-            if (!SupportsScalar(rune.Value))
-                throw new PdfTextException(PdfTextError.UnsupportedScalar, index, rune.Value);
-
-            ushort glyph = font.GlyphId(rune.Value);
-            if (glyph == 0)
-                throw new PdfTextException(PdfTextError.MissingGlyph, index, rune.Value);
-
-            // Each PDF glyph width is expressed in thousandths of an em at six decimal places.
-            widthSum += decimal.Round(1000m * font.AdvanceWidth(glyph) / font.UnitsPerEm, 6, MidpointRounding.ToEven);
-            index += rune.Utf16SequenceLength;
-        }
-
+            widthSum += Width(ReadGlyph(text, ref index, count));
         return new PdfTextMetrics(
             (double)decimal.Round(widthSum * pointSize / 1000m, 6, MidpointRounding.ToEven),
-            (double)decimal.Round(font.Ascent * pointSize / font.UnitsPerEm, 6, MidpointRounding.ToEven),
-            (double)decimal.Round(font.Descent * pointSize / font.UnitsPerEm, 6, MidpointRounding.ToEven));
+            (double)decimal.Round(Font.Ascent * pointSize / Font.UnitsPerEm, 6, MidpointRounding.ToEven),
+            (double)decimal.Round(Font.Descent * pointSize / Font.UnitsPerEm, 6, MidpointRounding.ToEven));
+    }
+
+    internal int ValidateRun(string text)
+    {
+        int count = 0;
+        int index = 0;
+        while (index < text.Length)
+            ReadGlyph(text, ref index, count++);
+        return count;
+    }
+
+    private ushort ReadGlyph(string text, ref int index, int count)
+    {
+        if (count == MaxRunScalars)
+            throw new PdfException(PdfErrorCode.LimitExceeded, $"A text run can contain at most {MaxRunScalars} Unicode scalars.");
+        if (!Rune.TryGetRuneAt(text, index, out Rune rune))
+            throw new PdfTextException(PdfTextError.MalformedUtf16, index, text[index]);
+        if (!SupportsScalar(rune.Value))
+            throw new PdfTextException(PdfTextError.UnsupportedScalar, index, rune.Value);
+        ushort glyph = Font.GlyphId(rune.Value);
+        if (glyph == 0)
+            throw new PdfTextException(PdfTextError.MissingGlyph, index, rune.Value);
+        index += rune.Utf16SequenceLength;
+        return glyph;
     }
 
     private static bool SupportsScalar(int scalar) => scalar is

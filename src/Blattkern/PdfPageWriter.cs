@@ -4,59 +4,75 @@ using System.Text;
 
 namespace Blattkern;
 
-internal static class PdfPageWriter
+internal sealed class PdfPageWriter(MemoryStream output)
 {
     private const int MaxOutputBytes = 32 << 20;
+    private readonly List<int> offsets = [0]; // Object 0 is free.
 
     internal static byte[] Write(IReadOnlyList<PdfPageBuilder> pages)
     {
         using var output = new MemoryStream();
-        // Object 0 is free. The catalog and page tree are followed by a page/content pair per page.
-        var offsets = new int[3 + 2 * pages.Count];
+        new PdfPageWriter(output).WriteDocument(pages);
+        return output.ToArray();
+    }
+
+    private void WriteDocument(IReadOnlyList<PdfPageBuilder> pages)
+    {
         WriteBytes(output, Encoding.Latin1.GetBytes("%PDF-1.7\n%\u00e2\u00e3\u00cf\u00d3\n"));
-        BeginObject(1);
-        WriteBytes(output, "<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"u8);
-        BeginObject(2);
+        WriteObject("<< /Type /Catalog /Pages 2 0 R >>");
         var kids = new StringBuilder();
         for (int i = 0; i < pages.Count; i++)
             kids.Append(CultureInfo.InvariantCulture, $" {PageObjectNumber(i)} 0 R");
-        WriteAscii(FormattableString.Invariant($"<< /Type /Pages /Count {pages.Count} /Kids [{kids} ] >>\nendobj\n"));
+        WriteObject(FormattableString.Invariant($"<< /Type /Pages /Count {pages.Count} /Kids [{kids} ] >>"));
 
+        // The font objects follow all page/content pairs. Number them in order of first use.
+        int firstFontNumber = PageObjectNumber(pages.Count);
+        var fonts = new List<PdfPageFont>();
         for (int i = 0; i < pages.Count; i++)
         {
             var page = pages[i];
-            int pageNumber = PageObjectNumber(i);
-            int contentNumber = pageNumber + 1;
-            BeginObject(pageNumber);
-            WriteAscii(FormattableString.Invariant(
-                $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page.Width:0.######} {page.Height:0.######}] /Resources << >> /Contents {contentNumber} 0 R >>\nendobj\n"));
-
-            var content = EncodeContent(page.Lines);
-            BeginObject(contentNumber);
-            WriteAscii(FormattableString.Invariant($"<< /Length {content.Length} >>\nstream\n"));
-            WriteBytes(output, content);
-            WriteBytes(output, "\nendstream\nendobj\n"u8);
+            var (content, resources) = EncodePage(page, fonts, firstFontNumber);
+            int contentNumber = PageObjectNumber(i) + 1;
+            WriteObject(FormattableString.Invariant(
+                $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page.Width:0.######} {page.Height:0.######}] /Resources {resources} /Contents {contentNumber} 0 R >>"));
+            WriteStream(content);
         }
+        foreach (var font in fonts) font.WriteObjects(this);
 
         int xrefOffset = (int)output.Position;
         // Both trailer identifiers of a first revision use the same digest of its header and objects.
         byte[] digest = SHA256.HashData(output.GetBuffer().AsSpan(0, xrefOffset));
         string id = Convert.ToHexString(digest.AsSpan(0, 16));
-        WriteAscii(FormattableString.Invariant($"xref\n0 {offsets.Length}\n0000000000 65535 f \n"));
-        for (int i = 1; i < offsets.Length; i++)
+        WriteAscii(FormattableString.Invariant($"xref\n0 {offsets.Count}\n0000000000 65535 f \n"));
+        for (int i = 1; i < offsets.Count; i++)
             WriteAscii(FormattableString.Invariant($"{offsets[i]:D10} 00000 n \n"));
         WriteAscii(FormattableString.Invariant(
-            $"trailer\n<< /Size {offsets.Length} /Root 1 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{xrefOffset}\n%%EOF\n"));
-        return output.ToArray();
-
-        void BeginObject(int number)
-        {
-            offsets[number] = (int)output.Position;
-            WriteAscii(FormattableString.Invariant($"{number} 0 obj\n"));
-        }
-
-        void WriteAscii(string text) => WriteBytes(output, Encoding.ASCII.GetBytes(text));
+            $"trailer\n<< /Size {offsets.Count} /Root 1 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{xrefOffset}\n%%EOF\n"));
     }
+
+    internal void WriteObject(string value)
+    {
+        BeginObject();
+        WriteAscii(value);
+        WriteBytes(output, "\nendobj\n"u8);
+    }
+
+    internal void WriteStream(ReadOnlySpan<byte> bytes, string extraEntries = "")
+    {
+        BeginObject();
+        WriteAscii(FormattableString.Invariant($"<< /Length {bytes.Length}{extraEntries} >>\nstream\n"));
+        WriteBytes(output, bytes);
+        WriteBytes(output, "\nendstream\nendobj\n"u8);
+    }
+
+    private void BeginObject()
+    {
+        int number = offsets.Count;
+        offsets.Add((int)output.Position);
+        WriteAscii(FormattableString.Invariant($"{number} 0 obj\n"));
+    }
+
+    private void WriteAscii(string text) => WriteBytes(output, Encoding.ASCII.GetBytes(text));
 
     internal static void WriteBytes(MemoryStream output, ReadOnlySpan<byte> bytes)
     {
@@ -67,15 +83,43 @@ internal static class PdfPageWriter
 
     private static int PageObjectNumber(int index) => 3 + 2 * index;
 
-    private static byte[] EncodeContent(IReadOnlyList<PdfLineSegment> lines)
+    private static (byte[] Content, string Resources) EncodePage(PdfPageBuilder page, List<PdfPageFont> fonts, int firstFontNumber)
     {
-        if (lines.Count == 0) return [];
-        var content = new StringBuilder("0 G 0 J\n"); // Black stroke, flat line caps.
-        foreach (var line in lines)
+        if (page.Operations.Count == 0) return ([], "<< >>");
+        var content = new StringBuilder("0 G 0 J\n"); // Black stroke, flat line caps. The default fill is black.
+        var pageFonts = new List<PdfPageFont>();
+        foreach (var operation in page.Operations)
         {
-            content.Append(CultureInfo.InvariantCulture,
-                $"{line.StrokeWidth:0.######} w {line.X1:0.######} {line.Y1:0.######} m {line.X2:0.######} {line.Y2:0.######} l S\n");
+            switch (operation)
+            {
+                case PdfLineSegment line:
+                    content.Append(CultureInfo.InvariantCulture,
+                        $"{line.StrokeWidth:0.######} w {line.X1:0.######} {line.Y1:0.######} m {line.X2:0.######} {line.Y2:0.######} l S\n");
+                    break;
+                case PdfTextRun run:
+                    var font = fonts.Find(f => f.Handle == run.Font);
+                    if (font is null)
+                    {
+                        font = new PdfPageFont(run.Font, fonts.Count, firstFontNumber);
+                        fonts.Add(font);
+                    }
+                    if (!pageFonts.Contains(font)) pageFonts.Add(font);
+                    content.Append(CultureInfo.InvariantCulture,
+                        $"BT /{font.ResourceName} {run.PointSize:0.######} Tf 1 0 0 1 {run.X:0.######} {run.BaselineY:0.######} Tm <");
+                    font.AppendCodes(content, run.Text);
+                    content.Append("> Tj ET\n");
+                    break;
+            }
         }
-        return Encoding.ASCII.GetBytes(content.ToString());
+
+        string resources = "<< >>";
+        if (pageFonts.Count > 0)
+        {
+            var entries = new StringBuilder("<< /Font <<");
+            foreach (var font in pageFonts)
+                entries.Append(CultureInfo.InvariantCulture, $" /{font.ResourceName} {font.ObjectNumber} 0 R");
+            resources = entries.Append(" >> >>").ToString();
+        }
+        return (Encoding.ASCII.GetBytes(content.ToString()), resources);
     }
 }

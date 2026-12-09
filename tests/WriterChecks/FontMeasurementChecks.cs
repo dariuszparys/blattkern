@@ -11,6 +11,8 @@ internal static partial class FontMeasurementChecks
         Check(Convert.ToHexStringLower(SHA256.HashData(lato)) ==
             "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251", "Lato fixture digest changed.");
         CheckMeasurements(lato);
+        FontDescriptorChecks.Run(lato);
+        CheckTextDrawing(lato);
         CheckCompositeAttachments(lato);
         CheckMaps(lato);
         CheckRounding(lato);
@@ -63,6 +65,11 @@ internal static partial class FontMeasurementChecks
         reference.RegisterFont(lato);
         reference.AddPage(100, 100).DrawLine(0, 0, 1, 1, 1);
         Check(reference.Finish().AsSpan().SequenceEqual(document.Finish()), "Measurements changed later drawing.");
+
+        page.DrawText(font, 10, repertoire, 0, 12);
+        using var pdf = PdfDocument.Open(document.Finish());
+        var glyphs = pdf.ReadPageEvidence().Single().Glyphs;
+        Check(string.Concat(glyphs.Select(g => g.Unicode)) == repertoire, "The complete repertoire must round-trip through ToUnicode.");
     }
 
     private static void CheckMaps(byte[] lato)
@@ -230,11 +237,14 @@ internal static partial class FontMeasurementChecks
         byte[] padded = new byte[maxFontBytes + 1];
         lato.CopyTo(padded, 0);
         PdfError(() => byteLimited.RegisterFont(padded), PdfErrorCode.LimitExceeded);
-        for (int i = 0; i < 3; i++) byteLimited.RegisterFont(padded.AsSpan(0, maxFontBytes));
-        byteLimited.RegisterFont(padded.AsSpan(0, maxFontBytes - lato.Length));
+        var page = byteLimited.AddPage(100, 100);
+        for (int i = 0; i < 3; i++)
+            page.DrawText(byteLimited.RegisterFont(padded.AsSpan(0, maxFontBytes)), 10, "A", 0, i);
+        page.DrawText(byteLimited.RegisterFont(padded.AsSpan(0, maxFontBytes - lato.Length)), 10, "A", 0, 3);
         PdfError(() => byteLimited.RegisterFont(padded.AsSpan(0, lato.Length + 1)), PdfErrorCode.LimitExceeded);
-        byteLimited.RegisterFont(lato); // 32 MiB exactly, after the failed registration.
+        page.DrawText(byteLimited.RegisterFont(lato), 10, "A", 0, 4); // 32 MiB of font programs exactly.
         PdfError(() => byteLimited.RegisterFont(lato), PdfErrorCode.LimitExceeded);
+        PdfError(() => byteLimited.Finish(), PdfErrorCode.LimitExceeded); // The PDF overhead exceeds the output budget.
     }
 
     private static void Metrics(PdfTextMetrics actual, double advance, double ascent, double descent) =>

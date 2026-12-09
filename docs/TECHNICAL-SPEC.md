@@ -24,7 +24,16 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
 
-**In development after 0.3.0.** Create an ordinary PDF 1.7 from page sizes, positioned text and line segments. Register a caller-supplied static TrueType font, measure text in points and reuse the same embedded font across pages. [Page-writing contract](PAGE-WRITING.md) · [Implementation milestones](#planned-page-writing)
+**Page-writing features in the development package after 0.3.0**
+
+| Area | Supported scope |
+| --- | --- |
+| Document | Create an ordinary PDF 1.7 with 1–256 unrotated pages, each 3–14,400 pt wide and high. `Finish()` returns up to 32 MiB. |
+| Drawing | Place black text at a baseline and stroke solid black straight lines with flat ends. Up to 4,096 nonempty runs and lines combined per document. The caller handles layout and page breaks. |
+| Fonts | Supply static, single-face TrueType fonts with horizontal metrics, a supported Unicode `cmap` and embeddable `glyf` outlines. Pages share the full font program for each used handle. Register up to 8 fonts, with 8 MiB per font and 32 MiB total. |
+| Scripts | Horizontal left-to-right text from the supported Latin repertoire, including precomposed German letters, nonbreaking space and €. One glyph per scalar, up to 4,096 scalars per run and 250,000 drawn per document. [Complete character ranges and font restrictions](PAGE-WRITING.md#fonts-and-text) |
+| Measurements | Baseline advance, ascent and signed descent in points. Measurement uses the same widths as drawing. [Two-page example](PAGE-WRITING.md#write-two-invoice-pages) |
+| Invoice handoff | Separate processes exchange an ordinary PDF. Raitung.Pdf 1.2.0 opens it with released Blattkern 0.3.0 and adds the invoice XML and archival metadata. The gate checks the final hybrid with veraPDF and Mustang. [Reproduce the handoff](PAGE-WRITING.md#verify-the-released-raitung-handoff) |
 
 ### Out of scope
 
@@ -159,14 +168,14 @@ The first issue also established the CLI’s distinct failure outcomes for a mis
 
 ### Planned page writing
 
-The next writer starts from an empty document. Raitung will use it to create the visible pages of an invoice before running its existing archival attachment update. Raitung can map invoice fields while Blattkern implements the writer. [Public API contract and two-page example](PAGE-WRITING.md) · [Parent roadmap](https://github.com/dariuszparys/blattkern/issues/11)
+The development writer starts from an empty document. The handoff fixture uses it to create the visible pages of an invoice and passes the PDF to released Raitung for its archival attachment update. [Public API contract and two-page example](PAGE-WRITING.md) · [Parent roadmap](https://github.com/dariuszparys/blattkern/issues/11)
 
 | Milestone | Work and completion evidence |
 | --- | --- |
 | Define the contract | Agree on the public calls, geometry, font metrics, text diagnostics and resource limits. [Contract #12](https://github.com/dariuszparys/blattkern/issues/12) |
 | Create pages and load fonts | The development build writes ruled pages and measures strings using the horizontal metrics of an embeddable static TrueType font. [Page serialization #13](https://github.com/dariuszparys/blattkern/issues/13) · [Font loading #14](https://github.com/dariuszparys/blattkern/issues/14) |
 | Draw searchable text | The development build draws runs at a supplied baseline with the measured advance. Embedded fonts preserve distinct characters that share a glyph outline. [Text drawing #15](https://github.com/dariuszparys/blattkern/issues/15) |
-| Qualify the package | Verify independent extraction, placement and raster output, identical packed JIT/AOT output across three platforms, and the released Raitung preflight, exact XML round trip, veraPDF and Mustang checks. [Independent verification #16](https://github.com/dariuszparys/blattkern/issues/16) · [Package matrix #17](https://github.com/dariuszparys/blattkern/issues/17) · [Consumer handoff #18](https://github.com/dariuszparys/blattkern/issues/18) |
+| Qualify the package | The package workflow checks extraction, placement and raster output, and compares packed JIT/AOT writer output across three platforms. The Raitung handoff checks carrier preflight, exact XML recovery, visible invoice fields, PDF/A-3b and Mustang invoice validation. [Independent page checks](PAGE-WRITING.md#verify-the-two-page-fixture) · [Package matrix](../.github/workflows/ci.yml) · [Released Raitung handoff](PAGE-WRITING.md#verify-the-released-raitung-handoff) |
 
 ## References
 

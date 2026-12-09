@@ -6,7 +6,7 @@ Blattkern 0.3.0 lets you select an attachment even when several share a filename
 
 The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. Raitung uses Blattkern as its PDF backend and keeps profile selection, XMP construction, XML validation and consistency comparisons itself. [Raitung](https://github.com/dariuszparys/raitung) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
 
-The development version creates PDF 1.7 pages with searchable text and solid black rules. Register a static TrueType font once, measure a run in points, and draw it at a baseline on any page. Pages using that handle share one embedded font program. [Page-writing API and examples](docs/PAGE-WRITING.md) · [Roadmap](docs/TECHNICAL-SPEC.md#planned-page-writing)
+The development version creates PDF 1.7 pages with searchable text and solid black rules. Register a static TrueType font once, measure a run in points, and draw it at a baseline on any page. Pages using that handle share one embedded font program. The release checks pass a two-page invoice carrier to Raitung.Pdf 1.2.0 and validate the resulting hybrid invoice. [Page-writing example and feature matrix](src/Blattkern/README.md#create-pages-with-searchable-text) · [Reproduce the Raitung handoff](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff)
 
 ## Install
 

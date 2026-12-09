@@ -1,8 +1,43 @@
 # Blattkern
 
-Blattkern is a .NET 10 library for the files embedded in a PDF. It lists, extracts and appends document-level attachments, reads and replaces the catalog XMP packet, and writes PDF/A-3 associated files. It changes a PDF only by appending an incremental revision, so the original bytes stay intact. The package has no dependencies beyond the .NET runtime and works in Native AOT and trimmed applications.
+Blattkern is a .NET 10 library for creating PDF pages and working with document-level attachments. It can also read and replace the catalog XMP packet and write PDF/A-3 associated files. Updates to existing PDFs append an incremental revision and preserve the original bytes. The package has no dependencies beyond the .NET runtime and works in Native AOT and trimmed applications.
 
 [Repository](https://github.com/dariuszparys/blattkern) · [Technical specification](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md)
+
+## Create pages with searchable text
+
+Use the development package with `PdfDocumentBuilder`. The published 0.3.0 package predates this API. This .NET 10 console example takes the path to a static TrueType font as its first argument and writes `carrier.pdf` in the current directory. The repository includes an embeddable Lato Regular font at `fixtures/fonts/Lato-Regular.ttf`.
+
+```csharp
+using System.IO;
+using Blattkern;
+
+var document = new PdfDocumentBuilder();
+var font = document.RegisterFont(File.ReadAllBytes(args[0]));
+var first = document.AddPage(595.28, 841.89);
+first.DrawText(font, 16, "Rechnung für Müller", x: 48, baselineY: 790);
+first.DrawLine(48, 778, 540, 778, strokeWidth: 0.75);
+
+var second = document.AddPage(595.28, 841.89);
+const string amount = "1.234,56\u00A0€";
+var metrics = document.MeasureText(font, 11, amount);
+second.DrawText(font, 11, "Gesamt", x: 48, baselineY: 735);
+second.DrawText(font, 11, amount, x: 540 - metrics.Advance, baselineY: 735);
+File.WriteAllBytes("carrier.pdf", document.Finish());
+```
+
+The amount ends at 540 pt because measurement and drawing use the same glyph advances. Both pages share one embedded font. The result is an ordinary PDF 1.7. For hybrid invoices, Raitung accepts the carrier as input and adds the invoice XML, output intent and archival metadata. [Page-writing guide and Raitung handoff](https://github.com/dariuszparys/blattkern/blob/main/docs/PAGE-WRITING.md)
+
+### Page-writing feature matrix
+
+| Area | Supported behavior and limits |
+| --- | --- |
+| Pages | 1–256 unrotated pages per document. Width and height are 3–14,400 pt. Coordinates start at the lower left and can extend outside the page, where drawing is clipped. |
+| Drawing | Positioned, horizontal, left-to-right black text and solid black line segments with flat ends. Supply each baseline, stroke width and page break. Up to 4,096 nonempty runs and segments combined per document. |
+| Fonts | Caller-supplied, static, single-face TrueType fonts with `glyf` outlines, a supported Unicode `cmap` and horizontal metrics. Full embedding must be permitted. Up to 8 registrations, 8 MiB each and 32 MiB total. Collections, variable fonts, CFF and web fonts are unsupported. |
+| Scripts and characters | Printable ASCII, U+00A0–U+00FF except soft hyphen, capital ẞ, selected dashes and quotation marks, ellipsis and €. Each scalar needs a glyph in the registered font. Use precomposed Latin letters. Text shaping, combining marks, bidirectional layout, kerning and font fallback are unsupported. |
+| Measurement and extraction | `MeasureText` returns advance, ascent and signed descent in points. A run can contain up to 4,096 Unicode scalars, with up to 250,000 drawn per document. Searchable text preserves the original scalars, including nonbreaking spaces. |
+| Output | `Finish()` returns an owned PDF snapshot of up to 32 MiB, including embedded fonts. |
 
 ## Extract an attachment
 
@@ -46,13 +81,13 @@ The writer copies the input as the exact prefix of the output and appends one re
 | Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
 | Encryption | Reading only, with `OpenReadOnlyWithEmptyPassword`: Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table |
 
-The writer refuses encrypted and signed input. A linearized input gets an ordinary incremental update, so the result is a valid PDF that is no longer linearized. Rendering, PDF creation, page editing, forms, signing and repair of damaged files are outside the library's scope.
+The incremental writer refuses encrypted and signed input. A linearized input gets an ordinary incremental update, so the result is a valid PDF that is no longer linearized. Rendering, editing existing page content, forms, signing and repair of damaged files are outside the library's scope.
 
 ## Limits and errors
 
 Blattkern enforces fixed resource limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. The parser has not been fuzzed yet. It accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB. Each filter stage can produce up to 64 MiB and counts toward that total. ASCIIHex, ASCII85, LZW and multi-filter attachments also have a 64 MiB encoded-input limit. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
 
-Failures raise `PdfException`. Its `Code` is `MalformedPdf`, `UnsupportedFeature`, `LimitExceeded`, `ProtectedDocument` or `DuplicateAttachment`. Every operation takes a `CancellationToken`.
+PDF processing failures raise `PdfException`. Its `Code` is `MalformedPdf`, `UnsupportedFeature`, `LimitExceeded`, `ProtectedDocument` or `DuplicateAttachment`. Reader and incremental writer operations accept a `CancellationToken`. When measuring or drawing text, `PdfTextException` identifies an unsupported scalar, missing glyph or malformed UTF-16 sequence and gives its UTF-16 index.
 
 ## License
 

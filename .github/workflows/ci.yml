@@ -137,3 +137,39 @@ jobs:
           path: artifacts/reports
       - name: Require identical fresh PDF digests across hosts and runtimes
         run: python3 tests/compare_consumer_reports.py artifacts/reports
+
+  handoff:
+    name: Released Raitung invoice handoff
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      MUSTANG_JAR: artifacts/Mustang-CLI-2.26.0.jar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+      - name: Download Mustang CLI 2.26.0
+        run: |
+          mkdir -p artifacts
+          curl --fail --location --retry 3 -o "$MUSTANG_JAR" \
+            https://github.com/ZUGFeRD/mustangproject/releases/download/core-2.26.0/Mustang-CLI-2.26.0.jar
+      - name: Verify the managed carrier with released Raitung
+        run: python3 tests/raitung_handoff.py artifacts/handoff/managed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Blattkern-package
+          path: artifacts/package
+      - name: Verify the handoff with the release candidate
+        run: |
+          (cd artifacts/package && sha256sum -c SHA256SUMS)
+          python3 tests/raitung_handoff.py artifacts/handoff/packed --package artifacts/package
+          cmp artifacts/handoff/{managed,packed}/carrier.pdf
+          cmp artifacts/handoff/{managed,packed}/invoice.pdf
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: raitung-handoff
+          path: artifacts/handoff/

@@ -38,8 +38,8 @@ internal sealed class TrueTypeFont
             throw Unsupported("Variable fonts are unsupported.");
         if (tables.ContainsKey("CFF ") || tables.ContainsKey("CFF2"))
             throw Unsupported("CFF outlines are unsupported.");
-        if (!tables.ContainsKey("glyf") &&
-            (tables.ContainsKey("CBDT") || tables.ContainsKey("EBDT") || tables.ContainsKey("sbix")))
+        bool hasBitmaps = tables.ContainsKey("CBDT") || tables.ContainsKey("EBDT") || tables.ContainsKey("sbix");
+        if (hasBitmaps && !tables.ContainsKey("glyf"))
             throw Unsupported("Bitmap-only fonts are unsupported.");
 
         ReadOnlyMemory<byte> Table(string tag, int minimum)
@@ -50,6 +50,7 @@ internal sealed class TrueTypeFont
         }
 
         CheckEmbedding(Table("OS/2", 10).Span);
+        CheckNameHeader(Table("name", 6).Span);
         var head = Table("head", 54).Span;
         if (U32(head, 0) != 0x00010000 || U32(head, 12) != 0x5F0F3CF5 || I16(head, 52) != 0)
             throw Bad("Invalid head table header.");
@@ -59,6 +60,7 @@ internal sealed class TrueTypeFont
         var maxp = Table("maxp", 32).Span;
         int glyphCount = U16(maxp, 4);
         if (U32(maxp, 0) != 0x00010000 || glyphCount == 0) throw Bad("Invalid TrueType maxp table.");
+        CheckPostHeader(Table("post", 32).Span, glyphCount);
         var hhea = Table("hhea", 36).Span;
         if (U32(hhea, 0) != 0x00010000 || I16(hhea, 32) != 0) throw Bad("Invalid hhea table header.");
         int metricCount = U16(hhea, 34);
@@ -69,7 +71,8 @@ internal sealed class TrueTypeFont
         if (locationFormat is not (0 or 1)) throw Bad("Invalid head.indexToLocFormat.");
         int entrySize = locationFormat == 0 ? 2 : 4;
         var loca = Table("loca", (glyphCount + 1) * entrySize);
-        ValidateOutlines(loca.Span, entrySize, Table("glyf", 0).Span, glyphCount);
+        bool hasOutlinePoints = ValidateOutlines(loca.Span, entrySize, Table("glyf", 0).Span, glyphCount);
+        if (hasBitmaps && !hasOutlinePoints) throw Unsupported("Bitmap-only fonts are unsupported.");
         var cmap = TrueTypeCmap.Parse(Table("cmap", 4), glyphCount);
         return new(program, cmap, hmtx[..(metricCount * 4)], unitsPerEm, I16(hhea, 4), I16(hhea, 6));
     }
@@ -110,6 +113,35 @@ internal sealed class TrueTypeFont
         return tables;
     }
 
+    private static void CheckNameHeader(ReadOnlySpan<byte> name)
+    {
+        int version = U16(name, 0);
+        if (version > 1) throw Bad("Invalid name table version.");
+        int recordsEnd = 6 + 12 * U16(name, 2);
+        if (version == 1)
+        {
+            if (recordsEnd > name.Length - 2) throw Bad("Truncated name language-tag directory.");
+            recordsEnd += 2 + 4 * U16(name, recordsEnd);
+        }
+        int storageOffset = U16(name, 4);
+        if (storageOffset < recordsEnd || storageOffset > name.Length) throw Bad("Invalid name string storage offset.");
+    }
+
+    private static void CheckPostHeader(ReadOnlySpan<byte> post, int glyphCount)
+    {
+        uint version = U32(post, 0);
+        if (version is 0x00010000 or 0x00030000) return;
+        if (version == 0x00040000) // Apple's format 4 stores one character code per glyph after the header.
+        {
+            if (post.Length < 32 + 2 * glyphCount) throw Bad("Truncated post character codes.");
+            return;
+        }
+        int indexSize = version switch { 0x00020000 => 2, 0x00025000 or 0x00028000 => 1,
+            _ => throw Bad("Invalid post table version.") };
+        if (post.Length < 34 + indexSize * glyphCount || U16(post, 32) != glyphCount)
+            throw Bad("Invalid post glyph name directory.");
+    }
+
     private static void CheckEmbedding(ReadOnlySpan<byte> os2)
     {
         int version = U16(os2, 0);
@@ -131,12 +163,16 @@ internal sealed class TrueTypeFont
             throw Unsupported("OS/2.fsType prohibits full outline embedding.");
     }
 
-    private static void ValidateOutlines(ReadOnlySpan<byte> loca, int entrySize, ReadOnlySpan<byte> glyf, int glyphCount)
+    private readonly record struct Component(ushort Glyph, ushort ChildPoint, int ParentPoint);
+
+    private static bool ValidateOutlines(ReadOnlySpan<byte> loca, int entrySize, ReadOnlySpan<byte> glyf, int glyphCount)
     {
-        // Store only edges between glyphs, never expanded outlines or instructions.
+        // Store component references and point counts without expanding outlines.
         var componentStarts = new int[glyphCount + 1];
-        var components = new List<ushort>();
+        var components = new List<Component>();
         var incoming = new int[glyphCount];
+        var pointCounts = new int[glyphCount];
+        bool hasOutline = false;
         if ((entrySize == 2 ? U16(loca, 0) : U32(loca, 0)) != 0) throw Bad("Invalid first loca offset.");
         int start = 0;
         for (int i = 0; i < glyphCount; ++i)
@@ -149,18 +185,23 @@ internal sealed class TrueTypeFont
             {
                 if (glyph.Length < 10) throw Bad("Truncated glyf header.");
                 int contours = I16(glyph, 0);
-                if (contours >= 0) CheckSimpleGlyph(glyph, contours);
+                if (contours >= 0)
+                {
+                    pointCounts[i] = CheckSimpleGlyph(glyph, contours);
+                    hasOutline |= pointCounts[i] > 0;
+                }
                 else CheckCompositeGlyph(glyph, components, incoming);
             }
             start = (int)end;
             componentStarts[i + 1] = components.Count;
         }
-        if (components.Count > 0) CheckComponentCycles(componentStarts, components, incoming);
+        if (components.Count > 0) CheckComponentPoints(componentStarts, components, incoming, pointCounts);
+        return hasOutline;
     }
 
-    private static void CheckSimpleGlyph(ReadOnlySpan<byte> glyph, int contours)
+    private static int CheckSimpleGlyph(ReadOnlySpan<byte> glyph, int contours)
     {
-        if (contours == 0 && glyph.Length == 10) return;
+        if (contours == 0 && glyph.Length == 10) return 0;
         int position = 10 + 2 * contours;
         if (position + 2 > glyph.Length) throw Bad("Truncated glyf contour endpoints.");
         int lastPoint = -1;
@@ -191,9 +232,10 @@ internal sealed class TrueTypeFont
             remaining -= points;
         }
         if (coordinateBytes > glyph.Length - position) throw Bad("Truncated glyf point coordinates.");
+        return lastPoint + 1;
     }
 
-    private static void CheckCompositeGlyph(ReadOnlySpan<byte> glyph, List<ushort> components, int[] incoming)
+    private static void CheckCompositeGlyph(ReadOnlySpan<byte> glyph, List<Component> components, int[] incoming)
     {
         int position = 10, flags;
         bool hasInstructions = false;
@@ -203,13 +245,21 @@ internal sealed class TrueTypeFont
             flags = U16(glyph, position);
             ushort component = U16(glyph, position + 2);
             if (component >= incoming.Length) throw Bad("Invalid composite glyf reference.");
-            components.Add(component);
-            incoming[component]++;
-            position += 4 + ((flags & 1) != 0 ? 4 : 2);
+            int arguments = position + 4;
+            bool words = (flags & 1) != 0;
             int transformSize = (flags & 0xC8) switch { 0 => 0, 0x08 => 2, 0x40 => 4, 0x80 => 8,
                 _ => throw Bad("Invalid composite glyf transform.") };
-            position += transformSize;
+            position = arguments + (words ? 4 : 2) + transformSize;
             if (position > glyph.Length) throw Bad("Truncated composite glyf arguments or transform.");
+            int parentPoint = -1;
+            ushort childPoint = 0;
+            if ((flags & 2) == 0)
+            {
+                parentPoint = words ? U16(glyph, arguments) : glyph[arguments];
+                childPoint = words ? U16(glyph, arguments + 2) : glyph[arguments + 1];
+            }
+            components.Add(new(component, childPoint, parentPoint));
+            incoming[component]++;
             hasInstructions |= (flags & 0x0100) != 0;
         }
         while ((flags & 0x20) != 0);
@@ -217,23 +267,42 @@ internal sealed class TrueTypeFont
             throw Bad("Truncated composite glyf instructions.");
     }
 
-    private static void CheckComponentCycles(int[] starts, List<ushort> components, int[] incoming)
+    private static void CheckComponentPoints(int[] starts, List<Component> components, int[] incoming, int[] pointCounts)
     {
-        var ready = new Queue<int>();
+        // Parents precede all their children in this order, including forward references.
+        var order = new int[incoming.Length];
+        int count = 0;
         for (int i = 0; i < incoming.Length; ++i)
-            if (incoming[i] == 0) ready.Enqueue(i);
+            if (incoming[i] == 0) order[count++] = i;
 
-        int visited = 0;
-        while (ready.TryDequeue(out int glyph))
+        for (int cursor = 0; cursor < count; ++cursor)
         {
-            visited++;
+            int glyph = order[cursor];
             for (int i = starts[glyph]; i < starts[glyph + 1]; ++i)
             {
-                ushort child = components[i];
-                if (--incoming[child] == 0) ready.Enqueue(child);
+                ushort child = components[i].Glyph;
+                if (--incoming[child] == 0) order[count++] = child;
             }
         }
-        if (visited != incoming.Length) throw Bad("Cyclic composite glyf references.");
+        if (count != incoming.Length) throw Bad("Cyclic composite glyf references.");
+
+        for (int cursor = count - 1; cursor >= 0; --cursor)
+        {
+            int glyph = order[cursor];
+            for (int i = starts[glyph]; i < starts[glyph + 1]; ++i)
+            {
+                var component = components[i];
+                int parentPoints = pointCounts[glyph], childPoints = pointCounts[component.Glyph];
+                // Four phantom points follow each outline. They can anchor an attachment,
+                // but only contour points contribute to the assembled parent's point count.
+                if (component.ParentPoint >= 0 && (i == starts[glyph] ||
+                    component.ParentPoint >= parentPoints + 4 || component.ChildPoint >= childPoints + 4))
+                    throw Bad("Invalid composite glyf point attachment.");
+
+                // Attachments have at most 16-bit indices. Saturate to avoid overflow in nested composites.
+                pointCounts[glyph] = Math.Min(ushort.MaxValue + 1, parentPoints + childPoints);
+            }
+        }
     }
 
     private static ushort U16(ReadOnlySpan<byte> data, int offset) => BinaryPrimitives.ReadUInt16BigEndian(data[offset..]);

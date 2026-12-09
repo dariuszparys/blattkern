@@ -3,7 +3,7 @@ using System.Text;
 using Blattkern;
 using static TestFontFile;
 
-internal static class FontMeasurementChecks
+internal static partial class FontMeasurementChecks
 {
     internal static void Run(string fixturesDirectory)
     {
@@ -11,9 +11,11 @@ internal static class FontMeasurementChecks
         Check(Convert.ToHexStringLower(SHA256.HashData(lato)) ==
             "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251", "Lato fixture digest changed.");
         CheckMeasurements(lato);
+        CheckCompositeAttachments(lato);
         CheckMaps(lato);
         CheckRounding(lato);
         CheckRegistrationErrors(lato);
+        CheckBitmapFonts(lato);
         CheckLimits(lato);
     }
 
@@ -126,6 +128,14 @@ internal static class FontMeasurementChecks
 
         Malformed([]);
         Malformed(lato[..20]);
+        foreach (var (tag, headerSize) in new[] { ("name", 6), ("post", 32) })
+        {
+            Malformed(Edit(lato, bytes => "TEST"u8.CopyTo(bytes.AsSpan(DirectoryEntry(bytes, tag)))), tag);
+            Malformed(Edit(lato, bytes => Put32(bytes, DirectoryEntry(bytes, tag) + 12, (uint)headerSize - 1)), tag);
+        }
+        Malformed(Edit(lato, bytes => Put16(bytes, Table(bytes, "name") + 4, 6)), "name");
+        // Lato's format 3 post ends at the common header. Format 2 also needs a glyph name directory.
+        Malformed(Edit(lato, bytes => Put32(bytes, Table(bytes, "post"), 0x00020000)), "post");
         byte[] bad = (byte[])lato.Clone();
         Put32(bad, DirectoryEntry(bad, "hmtx") + 8, uint.MaxValue - 1);
         Malformed(bad);
@@ -178,6 +188,28 @@ internal static class FontMeasurementChecks
         {
             var font = document.RegisterFont(Edit(lato, bytes => Put16(bytes, Table(bytes, "OS/2") + 8, fsType)));
             Metrics(document.MeasureText(font, 12, "Wi"), 15.306, 11.844, -2.556);
+        }
+    }
+
+    private static void CheckBitmapFonts(byte[] lato)
+    {
+        var document = new PdfDocumentBuilder();
+        byte[] mixed = WithBitmapStrike(lato);
+        Metrics(document.MeasureText(document.RegisterFont(mixed), 12, "A"), 8.124, 11.844, -2.556);
+
+        // Both absent glyph records and a zero-contour glyph header leave the bitmaps as the only marks.
+        foreach (int glyphLength in new[] { 0, 10 })
+        {
+            byte[] bitmapOnly = Edit(mixed, bytes =>
+            {
+                int glyphCount = U16(bytes, Table(bytes, "maxp") + 4);
+                int loca = Table(bytes, "loca");
+                for (int i = 1; i <= glyphCount; i++) Put32(bytes, loca + i * 4, (uint)glyphLength);
+                int glyf = Table(bytes, "glyf");
+                Array.Clear(bytes, glyf, glyphLength);
+                Put32(bytes, DirectoryEntry(bytes, "glyf") + 12, (uint)glyphLength);
+            });
+            PdfError(() => document.RegisterFont(bitmapOnly), PdfErrorCode.UnsupportedFeature);
         }
     }
 

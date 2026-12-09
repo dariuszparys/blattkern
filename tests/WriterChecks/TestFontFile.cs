@@ -45,6 +45,37 @@ internal static class TestFontFile
         return sum;
     }
 
+    // Reuse Lato's optional GPOS storage for one sbix strike with a black pixel for glyph 3 (A).
+    internal static byte[] WithBitmapStrike(byte[] lato) => Edit(lato, font =>
+    {
+        int table = Table(font, "GPOS");
+        int entry = DirectoryEntry(font, "GPOS");
+        int lastEntry = 12 + 16 * (U16(font, 4) - 1);
+        Array.Copy(font, entry + 16, font, entry, lastEntry - entry);
+        "sbix"u8.CopyTo(font.AsSpan(lastEntry));
+        int glyphCount = U16(font, Table(font, "maxp") + 4);
+        byte[] png = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==");
+        int glyphDataOffset = 4 + 4 * (glyphCount + 1);
+        int strikeLength = glyphDataOffset + 8 + png.Length;
+        Put32(font, lastEntry + 8, (uint)table);
+        Put32(font, lastEntry + 12, (uint)(12 + strikeLength));
+
+        Put16(font, table, 1); // sbix version, flags, strike count and offset
+        Put16(font, table + 2, 1);
+        Put32(font, table + 4, 1);
+        Put32(font, table + 8, 12);
+        int strike = table + 12;
+        Put16(font, strike, 12);
+        Put16(font, strike + 2, 96);
+        for (int i = 0; i <= glyphCount; i++)
+            Put32(font, strike + 4 + i * 4, (uint)(i <= 3 ? glyphDataOffset : strikeLength));
+        int glyphData = strike + glyphDataOffset;
+        Put32(font, glyphData, 0); // x and y origins
+        "png "u8.CopyTo(font.AsSpan(glyphData + 4));
+        png.CopyTo(font, glyphData + 8);
+    });
+
     internal static byte[] WithCmap(byte[] original, params (int Platform, int Encoding, byte[] Map)[] records) =>
         Edit(original, font =>
         {

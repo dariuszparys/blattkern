@@ -6,9 +6,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.3.0</Version>
-    <PackageReleaseNotes>ReadAttachment and CopyAttachmentTo now support the same filter chains as ReadEmbeddedFile, including Flate, ASCIIHex, ASCII85 and LZW. Attachment extraction rejects missing ASCII end markers and malformed multi-filter parameters. See https://github.com/dariuszparys/blattkern/releases/tag/v0.3.0 for CLI examples and full release notes.</PackageReleaseNotes>
-    <Description>Dependency-free .NET 10 PDF library for embedded files, PDF/A-3 associated files, catalog XMP and incremental updates. Reads xref tables and streams, object streams and revision chains within fixed resource limits. Native AOT compatible.</Description>
+    <Version>0.4.0</Version>
+    <PackageReleaseNotes>PdfDocumentBuilder creates PDF 1.7 pages with searchable text and solid rules. Register a static TrueType font once, measure text in points, and draw it at a baseline on any page. The two-page carrier is verified with Raitung.Pdf 1.2.0. See https://github.com/dariuszparys/blattkern/releases/tag/v0.4.0 for examples and supported features.</PackageReleaseNotes>
+    <Description>Dependency-free .NET 10 library for creating PDF pages with positioned text, embedded TrueType fonts and lines. Reads and updates embedded files, PDF/A-3 associated files and catalog XMP. Supports incremental updates and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>
     <Copyright>Copyright (c) 2026 Dariusz Parys</Copyright>

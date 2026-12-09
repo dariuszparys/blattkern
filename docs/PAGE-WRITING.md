@@ -1,10 +1,10 @@
 # Create a PDF from positioned text and rules
 
-The Blattkern development build takes page sizes, font bytes and drawing calls and returns an ordinary PDF 1.7. You choose the labels, formatting, line breaks and pagination. To create a hybrid invoice, pass the finished PDF to Raitung’s hybrid writer with the matching Cross Industry Invoice (CII) XML. [Supported features](../src/Blattkern/README.md#page-writing-feature-matrix) · [Page-writer specification](https://github.com/dariuszparys/blattkern/issues/11/artifacts/1)
+Blattkern 0.4.0 takes page sizes, font bytes and drawing calls and returns an ordinary PDF 1.7. You choose the labels, formatting, line breaks and pagination. To create a hybrid invoice, pass the finished PDF to Raitung’s hybrid writer with the matching Cross Industry Invoice (CII) XML. [Supported features](../src/Blattkern/README.md#page-writing-feature-matrix) · [Page-writer specification](https://github.com/dariuszparys/blattkern/issues/11/artifacts/1)
 
 ## Create a ruled page
 
-The development version supports `AddPage`, `DrawLine` and `Finish`. This example creates a 300 × 200 pt page with a horizontal rule 150 pt above its lower edge.
+This example creates a 300 × 200 pt page with a horizontal rule 150 pt above its lower edge.
 
 ```csharp
 using Blattkern;
@@ -17,7 +17,7 @@ byte[] pdf = document.Finish();
 
 ## Measure an amount before creating a page
 
-Run this example from the repository root with the development build. It reads the pinned Lato Regular fixture, computes the starting X coordinate for an amount aligned at 540 pt, and gets the baseline spacing from the same font.
+Run this example with the repository root as the working directory. It reads the pinned Lato Regular fixture, computes the starting X coordinate for an amount aligned at 540 pt, and gets the baseline spacing from the same font.
 
 ```csharp
 using System;
@@ -149,7 +149,7 @@ At **288 dpi**, one device pixel spans **0.25 pt**. The raster checks allow one 
 
 ## Verify the released Raitung handoff
 
-The handoff uses a two-page invoice carrier that matches the repository’s EN 16931 CII fixture. The producer uses the candidate Blattkern writer. In a separate process, the consumer opens the PDF with the published Raitung.Pdf 1.2.0 package and its released Blattkern 0.3.0 dependency. Only the file crosses the package boundary. [Invoice XML](../pilot/fixtures/factur-x.xml) · [Raitung package versions](https://github.com/dariuszparys/raitung/blob/v1.2.0/Directory.Packages.props)
+The producer uses the Blattkern 0.4.0 page writer to create a two-page invoice carrier matching the repository’s EN 16931 CII fixture. In a separate process, the consumer opens the PDF with the published Raitung.Pdf 1.2.0 package and its pinned Blattkern 0.3.0 dependency. Only the file crosses the package boundary. [Invoice XML](../pilot/fixtures/factur-x.xml) · [Raitung package versions](https://github.com/dariuszparys/raitung/blob/v1.2.0/Directory.Packages.props)
 
 From the repository root, use the .NET 10 SDK, Python 3 and a running Docker engine with Linux amd64 image support for veraPDF. Download the pinned Mustang CLI and set `MUSTANG_JAR` to its absolute path. The validator checks the jar’s SHA-256.
 
@@ -159,7 +159,7 @@ curl -fL -o artifacts/Mustang-CLI-2.26.0.jar https://github.com/ZUGFeRD/mustangp
 export MUSTANG_JAR="$PWD/artifacts/Mustang-CLI-2.26.0.jar"
 ```
 
-Run the check first with the managed writer from source. Then pack the candidate into a directory containing only that version’s `.nupkg` and run the same check against the package.
+Run the check first with the managed writer from source. Then pack Blattkern into a directory containing only that version’s `.nupkg` and run the same check against the package.
 
 ```sh
 python3 tests/raitung_handoff.py artifacts/handoff/managed

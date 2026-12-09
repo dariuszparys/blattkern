@@ -1,8 +1,8 @@
 # Blattkern — Native AOT PDF Library Technical Specification
 
-**Package** `Blattkern` `0.3.0` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+**Package** `Blattkern` `0.4.0` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
 
-Version 0.3 extends attachment filter support to all extraction methods and adds CLI listing and extraction by index. Sections 5 and 6 record the completed 0.1 pilot and its benchmarks. [API, supported input and limits](../src/Blattkern/README.md)
+Version 0.4.0 adds an in-memory PDF 1.7 page writer with positioned, searchable text, embedded TrueType fonts and line segments. Version 0.3 extended attachment filter support to all extraction methods and added CLI listing and extraction by index. Sections 5 and 6 record the completed 0.1 pilot and its benchmarks. [API, supported input and limits](../src/Blattkern/README.md)
 
 ## 1. Product and first use case
 
@@ -12,7 +12,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### In scope
 
-| Area | Shipped in 0.3.0 |
+| Area | Reader and incremental writer in 0.4.0 |
 | --- | --- |
 | Input | Seekable PDFs using a documented subset of PDF 1.4–1.7 and 2.0, from memory, a file or a stream. Encrypted input only through the opt-in read-only profile below |
 | Structure | Classic cross-reference tables, xref streams, hybrid references, object streams and revision chains |
@@ -24,7 +24,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
 
-**Page-writing features in the development package after 0.3.0**
+**Page-writing features added in 0.4.0**
 
 | Area | Supported scope |
 | --- | --- |
@@ -37,7 +37,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### Out of scope
 
-Version 0.3.0 excludes rendering, layout, reading-order and line text extraction, OCR, PDF creation, page editing, annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, PDF repair and an internal PDF/A validator. Glyph reading reports positioned glyphs, not text lines. Archival preparation updates a carrier the caller has checked; it does not convert arbitrary PDFs to PDF/A. Do not promise support for every object/filter combination merely because a file opens. PDF/A conformance is not inferred from XMP or the presence of an attachment.
+Version 0.4.0 excludes rendering, automatic layout, reading-order and line text extraction, OCR, editing existing page content, annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, PDF repair and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
 
 ## 2. Architecture
 
@@ -47,6 +47,7 @@ Version 0.3.0 excludes rendering, layout, reading-order and line text extraction
 | Syntax | Span-based tokenization of PDF names, strings, numbers, arrays, dictionaries, references and stream headers; preserve raw forms where needed for faithful rewrite of touched structures |
 | Index | Read xref sections at open and resolve referenced objects on demand by object number and generation |
 | Document | Build only the reachable graph needed for the catalog, name tree, associated files and metadata; expose attachment descriptors, not parser internals |
+| Page writer | Measure text from caller-supplied font bytes, record positioned text and lines on new pages, and serialize a complete PDF 1.7 snapshot |
 | Writer | Plan and validate one update before output; preserve untouched dictionaries and references; serialize new and revised objects and append a minimal xref/trailer |
 | Consumer adapter | Raitung supplies invoice XML bytes and profile-specific filename, MIME type, AF relationship and XMP; the core does not interpret invoice data |
 
@@ -82,6 +83,8 @@ A requested association writes `/AFRelationship` on the same indirect Filespec t
 - Append to a linearized input like any other. Its final `startxref` points to the first-page section, so the new section’s `/Prev` is that offset, and `/Size` covers every section. Leave the linearization dictionary untouched. Readers detect the stale `/L`, so the result is a valid PDF that is no longer effectively linearized. PDF/A-3 does not require linearization.
 
 ## 3. Public API
+
+Use `PdfDocumentBuilder` to create a fresh PDF. Register fonts, add pages and draw at explicit coordinates, then call `Finish()` for the complete file bytes. [Page-writing API and examples](PAGE-WRITING.md#document-and-page-operations)
 
 This example opens a caller-owned seekable stream, copies the first attachment if present and writes a new PDF with one added attachment. [Reader API](../src/Blattkern/PdfDocument.cs) · [Writer API](../src/Blattkern/PdfDocument.Write.cs)
 
@@ -166,15 +169,17 @@ The optimized extractor passed both gates on the nine pinned PDFs under Release 
 
 The first issue also established the CLI’s distinct failure outcomes for a missing attachment and a truncated PDF. Both cases remain in the smoke suite. [Empty fixture](../fixtures/no-attachment.pdf) · [Truncated fixture](../fixtures/truncated.pdf) · [CLI checks](../tests/smoke.py)
 
-### Planned page writing
+<a name="planned-page-writing"></a>
 
-The development writer starts from an empty document. The handoff fixture uses it to create the visible pages of an invoice and passes the PDF to released Raitung for its archival attachment update. [Public API contract and two-page example](PAGE-WRITING.md) · [Parent roadmap](https://github.com/dariuszparys/blattkern/issues/11)
+### Page writing in 0.4.0
+
+The 0.4.0 writer starts from an empty document. The handoff fixture uses it to create the visible pages of an invoice and passes the PDF to Raitung.Pdf 1.2.0 for its archival attachment update. [Public API contract and two-page example](PAGE-WRITING.md) · [Page-writer acceptance criteria](https://github.com/dariuszparys/blattkern/issues/11)
 
 | Milestone | Work and completion evidence |
 | --- | --- |
 | Define the contract | Agree on the public calls, geometry, font metrics, text diagnostics and resource limits. [Contract #12](https://github.com/dariuszparys/blattkern/issues/12) |
-| Create pages and load fonts | The development build writes ruled pages and measures strings using the horizontal metrics of an embeddable static TrueType font. [Page serialization #13](https://github.com/dariuszparys/blattkern/issues/13) · [Font loading #14](https://github.com/dariuszparys/blattkern/issues/14) |
-| Draw searchable text | The development build draws runs at a supplied baseline with the measured advance. Embedded fonts preserve distinct characters that share a glyph outline. [Text drawing #15](https://github.com/dariuszparys/blattkern/issues/15) |
+| Create pages and load fonts | The writer draws ruled pages and measures strings using the horizontal metrics of an embeddable static TrueType font. [Page serialization #13](https://github.com/dariuszparys/blattkern/issues/13) · [Font loading #14](https://github.com/dariuszparys/blattkern/issues/14) |
+| Draw searchable text | The writer draws runs at a supplied baseline with the measured advance. Embedded fonts preserve distinct characters that share a glyph outline. [Text drawing #15](https://github.com/dariuszparys/blattkern/issues/15) |
 | Qualify the package | The package workflow checks extraction, placement and raster output, and compares packed JIT/AOT writer output across three platforms. The Raitung handoff checks carrier preflight, exact XML recovery, visible invoice fields, PDF/A-3b and Mustang invoice validation. [Independent page checks](PAGE-WRITING.md#verify-the-two-page-fixture) · [Package matrix](../.github/workflows/ci.yml) · [Released Raitung handoff](PAGE-WRITING.md#verify-the-released-raitung-handoff) |
 
 ## References

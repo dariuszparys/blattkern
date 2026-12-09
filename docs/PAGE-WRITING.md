@@ -15,9 +15,26 @@ page.DrawLine(24, 150, 276, 150, strokeWidth: 0.75);
 byte[] pdf = document.Finish();
 ```
 
+## Measure an amount before creating a page
+
+Run this example from the repository root with the development build. It reads the pinned Lato Regular fixture, computes the starting X coordinate for an amount aligned at 540 pt, and gets the baseline spacing from the same font.
+
+```csharp
+using System;
+using System.IO;
+using Blattkern;
+
+var document = new PdfDocumentBuilder();
+var font = document.RegisterFont(File.ReadAllBytes("fixtures/fonts/Lato-Regular.ttf"));
+var metrics = document.MeasureText(font, 12, "1.234,56\u00A0€");
+double x = 540 - metrics.Advance;
+double baselineSpacing = metrics.Ascent - metrics.Descent;
+Console.WriteLine($"Start at {x} pt, with {baselineSpacing} pt between baselines.");
+```
+
 ## Write two invoice pages
 
-Supply a static TrueType font licensed for embedding that contains the characters in the example. The example uses the planned API in the `Blattkern` namespace.
+The following example uses the planned `DrawText` operation. Supply a static TrueType font licensed for embedding that contains the characters in the example.
 
 ```csharp
 using System;

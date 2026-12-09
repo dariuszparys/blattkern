@@ -1,0 +1,101 @@
+# Create a PDF from positioned text and rules
+
+This is the public API contract for the planned Blattkern page writer. Raitung is its first caller. Raitung selects invoice fields, formats German or English labels, wraps descriptions and chooses page breaks. Blattkern takes page sizes, font bytes and drawing calls and returns an ordinary PDF 1.7. Raitung then passes those bytes to its existing hybrid writer to attach CII and supply archival metadata. [Blattkern roadmap](TECHNICAL-SPEC.md#planned-page-writing) · [Page-writer specification](https://github.com/dariuszparys/blattkern/issues/11/artifacts/1) · [Raitung renderer](https://github.com/dariuszparys/raitung/issues/33)
+
+## Write two invoice pages
+
+Supply a static TrueType font licensed for embedding that contains the characters in the example. The example uses the planned API in the `Blattkern` namespace.
+
+```csharp
+using System;
+using Blattkern;
+
+public static class InvoiceExample
+{
+    public static byte[] CreateInvoicePages(ReadOnlySpan<byte> fontBytes)
+    {
+        var document = new PdfDocumentBuilder();
+        var font = document.RegisterFont(fontBytes);
+        const double width = 595.28, height = 841.89; // A4 in points
+        const double left = 48, right = width - 48;
+
+        var first = document.AddPage(width, height);
+        first.DrawText(font, 16, "Rechnung für Müller", x: left, baselineY: 790);
+        first.DrawLine(left, 778, right, 778, strokeWidth: 0.75);
+
+        var second = document.AddPage(width, height);
+        const double size = 11, baseline = 735;
+        const string amount = "1.234,56\u00A0€";
+        var metrics = document.MeasureText(font, size, amount);
+        second.DrawText(font, size, "Total", x: left, baselineY: baseline);
+        second.DrawText(font, size, amount, x: right - metrics.Advance, baselineY: baseline);
+
+        return document.Finish();
+    }
+}
+```
+
+## Document and page operations
+
+| Member | Contract |
+| --- | --- |
+| `new PdfDocumentBuilder()` | Start an empty, in-memory document. Use each builder and its pages on one thread at a time. |
+| `PdfFontHandle RegisterFont(ReadOnlySpan<byte> fontBytes)` | Validate and copy the bytes before returning. The caller can immediately reuse its buffer. The handle is an opaque reference type belonging to this builder. Each registration counts once. All pages drawing with the same handle share one embedded font program. |
+| `PdfPageBuilder AddPage(double width, double height)` | Append an unrotated page in insertion order. Its visible box runs from `(0, 0)` to `(width, height)`. The origin is at the lower left. X increases rightwards and Y upwards. One point is 1/72 inch. |
+| `PdfTextMetrics MeasureText(PdfFontHandle font, double pointSize, string text)` | Return `double Advance`, `Ascent` and `Descent` in points, even before adding a page. Measuring never allocates character codes or consumes a drawing budget. Extra measurements leave the finished bytes identical. |
+| `void PdfPageBuilder.DrawText(PdfFontHandle font, double pointSize, string text, double x, double baselineY)` | Paint one horizontal, left-to-right run in solid black starting at the specified baseline. Validate the whole run before recording it. An empty string measures zero advance with normal ascent and descent. Drawing it validates the arguments and records nothing. |
+| `void PdfPageBuilder.DrawLine(double x1, double y1, double x2, double y2, double strokeWidth)` | Stroke a straight solid black segment between the endpoints, with a centered stroke and flat ends. |
+| `byte[] Finish()` | Return an independently owned, complete PDF snapshot. A blank page is valid. Zero pages raise `InvalidOperationException`. The builder can be used again after a snapshot. |
+
+Page dimensions, coordinates, point sizes and stroke widths are in points. Accept finite values with magnitude at most 14,400. Round geometry to six decimal places, midpoint to even, and write either sign of zero as `0`. Width, height, point size and stroke width must still be positive after rounding. Coincident line endpoints produce an empty stroke. Coordinates outside the page are valid and painting is clipped at the visible box. Text and rules paint in call order on each page, including calls made after creating a later page.
+
+Nonfinite, out-of-range or invalid positive arguments raise `ArgumentOutOfRangeException` naming the parameter. A null handle or string raises `ArgumentNullException`. Using another document's font raises `ArgumentException` for `font`, even if the two registrations used identical bytes. Failed calls leave the document as it was before the call. A failed `Finish` returns no bytes.
+
+## Fonts and text
+
+Register a single static TrueType face with `glyf` outlines, a Unicode character map and horizontal metrics. Blattkern uses the supplied bytes offline and embeds the full font for each used handle. Collections, variable fonts, CFF outlines and web font containers are unsupported. An empty or malformed font raises `ArgumentException` for `fontBytes`, identifying the invalid structure. An unsupported format or embedding permission incompatible with full outline embedding raises `PdfException` with code `UnsupportedFeature`. Restricted embedding and bitmap-only embedding are examples. A no-subsetting flag is compatible with full embedding. Check table offsets and lengths against the supplied buffer before allocating from table counts. [OpenType embedding permissions](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fstype)
+
+Select one Unicode `cmap` at registration. In priority order, the supported (platform ID, encoding ID, format) records are `(3, 10, 12)`, `(0, 4, 12)`, `(3, 1, 4)` and `(0, 3, 4)`. Use that subtable for every lookup. If none qualifies, registration raises `UnsupportedFeature`. A missing entry in the chosen map produces the text diagnostic below. [OpenType character maps](https://learn.microsoft.com/en-us/typography/opentype/spec/cmap#encoding-records-and-encodings)
+
+The following Unicode scalars are accepted when the font maps them to a glyph other than glyph zero. Ranges include both endpoints.
+
+| Repertoire | Code points |
+| --- | --- |
+| Printable ASCII, including digits, space, parentheses and backslash | U+0020–U+007E |
+| Nonbreaking space, Latin-1 punctuation and symbols, and precomposed Latin letters including ÄÖÜäöüß | U+00A0–U+00AC and U+00AE–U+00FF |
+| Capital sharp S, en and em dash, quotation marks, ellipsis and euro sign | U+1E9E, U+2013–U+2014, U+2018–U+201A, U+201C–U+201E, U+2026, U+20AC |
+
+Consume the original string one scalar at a time, with one glyph advance per scalar. Preserve each scalar in extracted text, including ordinary space and nonbreaking space when they share an outline. There is no normalization, font fallback, discretionary hyphenation, shaping, bidirectional reordering or kerning. The caller supplies separate runs for line breaks.
+
+`MeasureText` and `DrawText` report the first text error from left to right with a `PdfTextException` (an `ArgumentException` for `text`). Its `PdfTextError Reason` is one of the values below, `int Utf16Index` is the zero-based code-unit offset into the original C# string, and `int Value` holds the offending scalar or code unit. The diagnostic includes the position and hexadecimal value.
+
+| Reason | Example |
+| --- | --- |
+| `UnsupportedScalar` | `"Mu\u0308ller"` fails at index 2, value U+0308 (combining diaeresis). A supplementary scalar outside the repertoire reports its full value and the index of its high surrogate. |
+| `MissingGlyph` | For a font without €, `"9 €"` fails at index 2, value U+20AC. |
+| `MalformedUtf16` | `"A\uD800"` fails at index 1, value 0xD800. An unpaired high or low surrogate reports its own raw code unit. |
+
+## Measure and align a run
+
+Use the rounded point size for both operations. For each mapped glyph, compute its width in thousandths of an em as `1000 × hmtx.advanceWidth / head.unitsPerEm` and round to six decimal places, midpoint to even. Write those widths into the PDF. Sum them exactly at that precision, then compute `Advance = roundToEven(sumOfWidths × pointSize / 1000, 6)` in points. For example, widths of 250 and 750 give a 12 pt advance at 12 pt. This keeps long runs aligned without rounding each pen position to a whole point. The advance measures baseline displacement, so a space contributes its full width.
+
+Scale the signed `hhea.ascender` and `hhea.descender` by `pointSize / head.unitsPerEm` and round each to six decimal places, midpoint to even. A descender below the baseline is negative. For equal-size lines, `Ascent - Descent` gives a baseline interval before adding the caller's chosen gap. For example, at 10 pt, metrics of 800 and −200 in a 1,000-unit em give an ascent of 8 pt and a descent of −2 pt. Neither line gap nor glyph ink bounds enter the calculation. [OpenType horizontal metrics](https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx) · [Horizontal header](https://learn.microsoft.com/en-us/typography/opentype/spec/hhea)
+
+## Resource limits and output
+
+All maxima are inclusive and apply together. MiB means 1,048,576 bytes.
+
+| Resource | Maximum |
+| --- | --- |
+| Registered fonts | 8 per document, 8 MiB per font, 32 MiB of supplied font bytes in total |
+| Pages | 256 per document |
+| Text per run | 4,096 Unicode scalars for either measurement or drawing |
+| Drawing calls | 4,096 nonempty text runs and line segments **combined** per document. Each line counts once, including a coincident pair of endpoints. |
+| Drawn text | 250,000 scalars across all pages |
+| Finished PDF | 32 MiB including embedded fonts, streams and cross-reference data |
+
+Reject the first call that would exceed an input or drawing limit, or fail `Finish` if the complete output would exceed its ceiling. Raise `PdfException` with code `LimitExceeded` and identify the resource and its maximum. For each run, validate the first 4,096 scalars from left to right. If text remains after that valid prefix, report the run limit. Measurements apply the per-run limit independently of prior calls. Count supplied font bytes at registration, including unused fonts. The output cap applies separately to the serialized bytes, including their PDF overhead.
+
+The 0.3.0 reader allows 1,000,000 glyphs and charges content operands and operators against a separate 250,000-value budget. Encode runs as strings of two-byte character codes, with shared indirect fonts and widths for the used characters. One 4,096-scalar run then occupies 8 KiB of decoded string data. Keep the serialized structures and content within the reader's budgets at combined maxima, including its 64 MiB decoded-stream and 256 MiB operation limits. The carrier size leaves room for Raitung's incremental attachment update under the reader's 512 MiB input ceiling. [Page reader](../src/Blattkern/PdfPageInterpreter.cs) · [Parser limits](../src/Blattkern/PdfSyntax.cs) · [Stream and file limits](TECHNICAL-SPEC.md#4-resource-limits-and-privacy)
+
+Identical successful registrations, pages and drawing calls with identical inputs produce byte-identical PDFs in the same packed version, across cultures, JIT and Native AOT. Include the PDF 1.7 binary marker, stable resource names, a complete cross-reference table and repeatable identifiers. Verify the two-page example's dimensions, baselines and right edge to within 0.01 pt using an independent reader. The roadmap also calls for raster checks, exact Unicode extraction and a separate-process handoff to released Raitung for PDF/A-3b and invoice validation. [Independent checks](https://github.com/dariuszparys/blattkern/issues/16) · [Package reproducibility](https://github.com/dariuszparys/blattkern/issues/17) · [Raitung qualification](https://github.com/dariuszparys/blattkern/issues/18)

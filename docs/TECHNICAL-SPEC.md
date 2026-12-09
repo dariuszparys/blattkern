@@ -12,7 +12,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### In scope
 
-| Area | 0.3.0 |
+| Area | Shipped in 0.3.0 |
 | --- | --- |
 | Input | Seekable PDFs using a documented subset of PDF 1.4–1.7 and 2.0, from memory, a file or a stream. Encrypted input only through the opt-in read-only profile below |
 | Structure | Classic cross-reference tables, xref streams, hybrid references, object streams and revision chains |
@@ -24,9 +24,11 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
 
+**Planned after 0.3.0.** Create an ordinary PDF 1.7 from page sizes, caller-supplied fonts, positioned text and rules. [Page-writing contract](PAGE-WRITING.md) · [Implementation milestones](#planned-page-writing)
+
 ### Out of scope
 
-Rendering, layout, reading-order and line text extraction, OCR, PDF creation, page editing, annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, PDF repair and an internal PDF/A validator. Glyph reading reports positioned glyphs, not text lines. Archival preparation updates a carrier the caller has checked; it does not convert arbitrary PDFs to PDF/A. Do not promise support for every object/filter combination merely because a file opens. PDF/A conformance is not inferred from XMP or the presence of an attachment.
+Version 0.3.0 excludes rendering, layout, reading-order and line text extraction, OCR, PDF creation, page editing, annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, PDF repair and an internal PDF/A validator. Glyph reading reports positioned glyphs, not text lines. Archival preparation updates a carrier the caller has checked; it does not convert arbitrary PDFs to PDF/A. Do not promise support for every object/filter combination merely because a file opens. PDF/A conformance is not inferred from XMP or the presence of an attachment.
 
 ## 2. Architecture
 
@@ -154,6 +156,17 @@ The optimized extractor passed both gates on the nine pinned PDFs under Release 
 | 6. Raitung backend | Blattkern 0.2 replaced Raitung’s PDF implementation. Raitung’s tests passed against the packed library, and the comparison recorded the deliberate refusals. | [Comparison tooling at its last commit](https://github.com/dariuszparys/blattkern/tree/5f529506d35a6ca1a9bb72b7b1da8361ca853f6d/integration) · [Raitung’s switch to Blattkern](https://github.com/dariuszparys/raitung/pull/23) |
 
 The first issue also established the CLI’s distinct failure outcomes for a missing attachment and a truncated PDF. Both cases remain in the smoke suite. [Empty fixture](../fixtures/no-attachment.pdf) · [Truncated fixture](../fixtures/truncated.pdf) · [CLI checks](../tests/smoke.py)
+
+### Planned page writing
+
+The next writer starts from an empty document. Raitung will use it to create the visible pages of an invoice before running its existing archival attachment update. Raitung can map invoice fields while Blattkern implements the writer. [Public API contract and two-page example](PAGE-WRITING.md) · [Parent roadmap](https://github.com/dariuszparys/blattkern/issues/11)
+
+| Milestone | Work and completion evidence |
+| --- | --- |
+| Define the contract | Agree on the public calls, geometry, font metrics, text diagnostics and resource limits. [Contract #12](https://github.com/dariuszparys/blattkern/issues/12) |
+| Create pages and load fonts | Build the PDF 1.7 page tree and line drawing, and read embeddable static TrueType fonts and their metrics. These can proceed in parallel. [Page serialization #13](https://github.com/dariuszparys/blattkern/issues/13) · [Font loading #14](https://github.com/dariuszparys/blattkern/issues/14) |
+| Draw searchable text | Combine pages and fonts, preserve baseline advances and recover distinct characters even when they share an outline. [Text drawing #15](https://github.com/dariuszparys/blattkern/issues/15) |
+| Qualify the package | Verify independent extraction, placement and raster output, identical packed JIT/AOT output across three platforms, and the released Raitung preflight, exact XML round trip, veraPDF and Mustang checks. [Independent verification #16](https://github.com/dariuszparys/blattkern/issues/16) · [Package matrix #17](https://github.com/dariuszparys/blattkern/issues/17) · [Consumer handoff #18](https://github.com/dariuszparys/blattkern/issues/18) |
 
 ## References
 

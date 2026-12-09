@@ -2,8 +2,14 @@ using System.Globalization;
 using System.Text;
 using Blattkern;
 
-if (args.Length != 1) throw new ArgumentException("Supply the path to the fixtures directory.");
+if (args is ["--write-page-fixture", var outputPath])
+{
+    File.WriteAllBytes(outputPath, PageWriterChecks.CreateFixture());
+    return;
+}
+if (args.Length != 1) throw new ArgumentException("Supply the fixtures directory or --write-page-fixture <output.pdf>.");
 byte[] carrier = File.ReadAllBytes(Path.Combine(args[0], "no-attachment.pdf"));
+PageWriterChecks.Run();
 CheckStreamsAndUnicode(carrier);
 CheckVersions(carrier);
 CheckPdfA3Limits(carrier);
@@ -16,7 +22,7 @@ CheckMetadata(carrier);
 CheckFilePublication(carrier);
 CheckSizeLimits(carrier);
 CheckWholeOutputLimit(carrier);
-Console.WriteLine("Verified writer API streams, Unicode, versions, metadata, linearized carriers, atomic publishing and size limits.");
+Console.WriteLine("Verified fresh PDF pages and lines, writer API streams, Unicode, versions, metadata, linearized carriers, atomic publishing and size limits.");
 
 static void CheckStreamsAndUnicode(byte[] carrier)
 {

@@ -26,6 +26,7 @@
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="WriterChecks" />
     <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="../../LICENSE;../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../pilot/fixtures/Apache-2.0.txt" Pack="true" PackagePath="third-party/Raitung/" />

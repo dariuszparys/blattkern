@@ -24,7 +24,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
 
-**Planned after 0.3.0.** Create an ordinary PDF 1.7 from page sizes, caller-supplied fonts, positioned text and rules. [Page-writing contract](PAGE-WRITING.md) · [Implementation milestones](#planned-page-writing)
+**In development after 0.3.0.** Create an ordinary PDF 1.7 from page sizes and line segments. Caller-supplied fonts and positioned text are planned. [Page-writing contract](PAGE-WRITING.md) · [Implementation milestones](#planned-page-writing)
 
 ### Out of scope
 

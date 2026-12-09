@@ -23,4 +23,12 @@ For Windows x64, use the .NET 10 SDK, Python 3 and Visual Studio with Desktop de
 python tests/package-consumer.py artifacts/package-checks/win-x64 artifacts/packages
 ```
 
-The [package verification workflow](../../.github/workflows/ci.yml) uploads the current package and a separate JSON report for each of its three consumer platforms.
+CI also runs the two-page text fixture in fresh processes using the pinned Lato font. The JIT process runs under `en-US` and the trimmed Native AOT process under `de-DE`. Each report records the font hash in `fontSha256` and each process's effective cultures and PDF digest in `freshPdf`. The attachment round trip has its own digests in `outputSha256`. [Two-page fixture](../WriterChecks/TextDrawingFixture.cs) · [Font provenance](../../fixtures/fonts/README.md)
+
+Add `--offline` to the package-consumer command to reproduce CI's network isolation during PDF generation. Linux uses `unshare --net` with root or noninteractive sudo. macOS uses `sandbox-exec`. Windows needs PowerShell 7 (`pwsh`), an elevated shell and enabled firewall profiles for the temporary per-executable outbound rules.
+
+The workflow uploads one `consumer-<rid>/report.json` artifact per platform. Download all three artifacts into separate directories under a common parent, then run the comparison from the repository root. It requires the same package, pinned font and fresh PDF digest in all six offline results. [Package verification workflow](../../.github/workflows/ci.yml)
+
+```sh
+python3 tests/compare_consumer_reports.py artifacts/reports
+```

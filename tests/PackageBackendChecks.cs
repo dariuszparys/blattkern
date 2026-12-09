@@ -1,8 +1,29 @@
+using System.Globalization;
 using Blattkern;
 
 internal static class PackageBackendChecks
 {
-    internal static void Run(string root)
+    internal static bool TryRun(string[] args)
+    {
+        switch (args)
+        {
+            case ["backend-check", var root]:
+                Run(root);
+                return true;
+            case ["write-text-fixture", var fixtures, var output, var cultureName]:
+                var culture = CultureInfo.GetCultureInfo(cultureName);
+                CultureInfo.CurrentCulture = culture;
+                CultureInfo.CurrentUICulture = culture;
+                File.WriteAllBytes(output, TextDrawingFixture.Create(fixtures));
+                Console.WriteLine(CultureInfo.CurrentCulture.Name);
+                Console.WriteLine(CultureInfo.CurrentUICulture.Name);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void Run(string root)
     {
         byte[] carrier = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "carrier.pdf"));
         byte[] expected = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "factur-x.xml"));

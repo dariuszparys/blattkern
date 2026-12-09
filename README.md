@@ -1,20 +1,20 @@
 # Blattkern
 
-Blattkern is a .NET 10 library for listing, extracting and appending document-level PDF attachments. It reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. It uses the .NET runtime libraries and supports Native AOT consumers.
+Blattkern is a .NET 10 library for creating PDF 1.7 pages and for listing, extracting and appending document-level PDF attachments. It uses the .NET runtime libraries and supports Native AOT consumers.
 
-Blattkern 0.3.0 lets you select an attachment even when several share a filename. Use `list --json` to see each attachment’s zero-based index, then `extract --index` to select it. All three library extraction APIs now decode the same attachment filters. [0.3.0 release notes](https://github.com/dariuszparys/blattkern/releases/tag/v0.3.0)
+Blattkern 0.4.0 adds `PdfDocumentBuilder` for creating pages with searchable text and solid black rules. Register a static TrueType font once, measure a run in points, and draw it at a baseline on any page. Pages using that handle share one embedded font program. [Page-writing example and feature matrix](src/Blattkern/README.md#create-pages-with-searchable-text)
 
-The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. Raitung uses Blattkern as its PDF backend and keeps profile selection, XMP construction, XML validation and consistency comparisons itself. [Raitung](https://github.com/dariuszparys/raitung) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
+For existing PDFs, Blattkern reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. Since 0.3.0, you can select an attachment even when several share a filename. Use `list --json` to see each attachment’s zero-based index, then `extract --index` to select it. All three library extraction APIs decode the same attachment filters. [0.3.0 release notes](https://github.com/dariuszparys/blattkern/releases/tag/v0.3.0)
 
-The development version creates PDF 1.7 pages with searchable text and solid black rules. Register a static TrueType font once, measure a run in points, and draw it at a baseline on any page. Pages using that handle share one embedded font program. The release checks pass a two-page invoice carrier to Raitung.Pdf 1.2.0 and validate the resulting hybrid invoice. [Page-writing example and feature matrix](src/Blattkern/README.md#create-pages-with-searchable-text) · [Reproduce the Raitung handoff](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff)
+The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. The release checks pass a two-page PDF from the 0.4.0 writer to Raitung.Pdf 1.2.0, which uses its pinned Blattkern 0.3.0 backend to attach invoice XML. [Reproduce the Raitung handoff](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff)
 
 ## Install
 
 ```sh
-dotnet add package Blattkern --version 0.3.0
+dotnet add package Blattkern --version 0.4.0
 ```
 
-The package README covers the library API, supported input and limits. [Blattkern 0.3.0 on NuGet](https://www.nuget.org/packages/Blattkern/0.3.0) · [Package README](src/Blattkern/README.md)
+The package README covers the library API, supported input and limits. [Blattkern 0.4.0 on NuGet](https://www.nuget.org/packages/Blattkern/0.4.0) · [Package README](src/Blattkern/README.md)
 
 To test the package of a particular commit, open a successful **Package verification** run for it and download **Blattkern-package** under **Artifacts**. The Windows x64 runner creates the `.nupkg` and `.snupkg` once. Windows x64, Linux x64 and macOS arm64 then verify the SHA-256 and test the package with JIT and Native AOT. Each platform uploads its own consumer report. The artifact includes `SHA256SUMS`; you can compare it with `Get-FileHash *.nupkg -Algorithm SHA256` in PowerShell or run `shasum -a 256 -c SHA256SUMS` on macOS. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
 

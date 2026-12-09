@@ -6,6 +6,8 @@ Blattkern 0.3.0 lets you select an attachment even when several share a filename
 
 The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. Raitung uses Blattkern as its PDF backend and keeps profile selection, XMP construction, XML validation and consistency comparisons itself. [Raitung](https://github.com/dariuszparys/raitung) · [Historical pilot release decision](benchmarks/RELEASE-DECISION.md)
 
+Creating a fresh PDF with positioned text, embedded TrueType fonts and rules is planned after 0.3.0. [Page-writing contract and example](docs/PAGE-WRITING.md) · [Roadmap](docs/TECHNICAL-SPEC.md#planned-page-writing)
+
 ## Install
 
 ```sh

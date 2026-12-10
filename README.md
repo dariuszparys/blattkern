@@ -1,6 +1,6 @@
 # Blattkern
 
-Blattkern is a .NET 10 library for creating PDF 1.7 pages and for listing, extracting and appending document-level PDF attachments. It uses the .NET runtime libraries and supports Native AOT consumers.
+Blattkern is a .NET 10 library for creating PDF 1.7 pages and for listing, extracting and appending document-level PDF attachments. It uses the .NET runtime libraries and supports Native AOT consumers. [Project roadmap](ROADMAP.md)
 
 Blattkern 0.4.0 adds `PdfDocumentBuilder` for creating pages with searchable text and solid black rules. Register a static TrueType font once, measure a run in points, and draw it at a baseline on any page. Pages using that handle share one embedded font program. [Page-writing example and feature matrix](src/Blattkern/README.md#create-pages-with-searchable-text)
 

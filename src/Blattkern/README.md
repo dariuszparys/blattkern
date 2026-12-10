@@ -67,6 +67,23 @@ The writer copies the input as the exact prefix of the output and appends one re
 
 `InspectPdfA3Carrier` reports content that prevents a PDF/A-3b attachment update, such as unembedded fonts, forbidden actions or device colour without an output intent. A `DigitallySigned` finding marks a carrier with a certification signature, a document timestamp or a signed field in any revision, which the writer refuses. `PdfWriteOptions.Conversion` adds an output intent and archival registrations to a carrier you have checked. Validate the result with an external PDF/A validator such as veraPDF.
 
+## Repair a carrier before attaching a file
+
+`RepairPdfA3Carrier` returns the updated bytes, the objects it changed and the inspection of the resulting revision. With no repairs selected it returns an exact copy. Check `Inspection.Findings` before using the bytes for an archival update.
+
+```csharp
+var result = pdf.RepairPdfA3Carrier(new PdfCarrierRepairOptions
+{
+    Repairs = PdfCarrierRepairs.ImageInterpolation | PdfCarrierRepairs.AnnotationPrintFlag
+});
+```
+
+- `ImageInterpolation` writes a replacement image XObject with interpolation switched off. The new revision includes its original encoded pixels.
+- `AnnotationPrintFlag` adds the Print bit to a page annotation. Other flag bits keep their original values, and any remaining visibility problems appear in the inspection.
+- `Actions` removes additional actions from the catalog, pages, indirect page annotations and fields with an explicit field type. It removes JavaScript and Launch actions used as a catalog open action or annotation action. It retires indirect action dictionaries only after their last reference is removed.
+
+Each report entry identifies the object number, generation and first observed page where available. Original bytes, including historical action data, stay in the file. Page content streams keep their original bytes. Signed and encrypted carriers are refused.
+
 ## Read page text positions
 
 `ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. If an Identity-H code lacks a ToUnicode entry or a simple font uses an unrecognized glyph name, the reader substitutes U+FFFD and sets `HasUnicodeMapping` to false. Its position and dimensions are still available. It reports glyph positions, not lines or reading order.

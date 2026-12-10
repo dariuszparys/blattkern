@@ -54,6 +54,9 @@ jobs:
           python3 tests/page_writer.py "$RUNNER_TEMP/ruled.pdf"
           dotnet run --project tests/WriterChecks -c Release --no-build -- --write-text-fixture fixtures "$RUNNER_TEMP/searchable.pdf"
           python3 tests/text_writer.py "$RUNNER_TEMP/searchable.pdf"
+      - name: Validate incremental carrier repairs with veraPDF
+        if: runner.os == 'Linux'
+        run: python3 tests/repair_conformance.py artifacts/repair-checks
       - name: Check fixture hashes, diagnostics and writer limits
         env:
           CLI: src/Blattkern.Cli/bin/Release/net10.0/${{ matrix.cli }}

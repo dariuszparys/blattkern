@@ -1,9 +1,19 @@
 using Blattkern;
 
+if (args is ["--repair-carrier", var carrier, var destination])
+{
+    using var carrierPdf = PdfDocument.Open(carrier);
+    var result = carrierPdf.RepairPdfA3Carrier(CarrierRepairChecks.All);
+    if (result.Inspection.Findings.Count != 0 || result.AppliedRepairs.Count == 0)
+        throw new InvalidDataException($"Unexpected repair result for {carrier}: {string.Join(", ", result.Inspection.Findings)}");
+    File.WriteAllBytes(destination, result.Pdf.ToArray());
+    return;
+}
 if (args.Length != 1)
     throw new ArgumentException("Supply the path to the fixtures directory.");
 ParserInputChecks.Run(args[0]);
 ParserLimitChecks.Run(args[0]);
+CarrierRepairChecks.Run();
 OwnedAttachmentChecks.Run(args[0]);
 PageEvidenceChecks.Run();
 AttachmentFilterChecks.Run();

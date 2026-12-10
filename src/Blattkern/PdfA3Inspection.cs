@@ -35,7 +35,7 @@ public sealed partial class PdfDocument
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        using var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = CreateSyntax(cancellationToken);
         var objects = new PdfInspectionObjects(index, syntax);
         var start = syntax.ReadSpan(0, (int)Math.Min(16, syntax.Length));
         var version = Encoding.ASCII.GetString(start[..8]);

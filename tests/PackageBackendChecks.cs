@@ -25,6 +25,7 @@ internal static class PackageBackendChecks
 
     private static void Run(string root)
     {
+        ParserLimitChecks.Run(Path.Combine(root, "fixtures"));
         byte[] carrier = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "carrier.pdf"));
         byte[] expected = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "factur-x.xml"));
         using var oracle = PdfDocument.Open(Path.Combine(root, "pilot", "reports", "invoice.pdf"));

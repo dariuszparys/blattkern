@@ -13,7 +13,7 @@ public sealed partial class PdfDocument
         if (!destination.CanWrite || IsSource(destination))
             throw new ArgumentException("XMP destination must be writable and separate from the source.", nameof(destination));
         cancellationToken.ThrowIfCancellationRequested();
-        using var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = CreateSyntax(cancellationToken);
         var catalog = Dictionary(index.Root, syntax);
         if (OptionalRef(catalog, "Metadata") is not { } reference) return false;
         var metadata = index.Resolve(reference, syntax);
@@ -53,7 +53,7 @@ public sealed partial class PdfDocument
             throw new ArgumentException("Destination shares storage with the fallback ICC profile.", nameof(destination));
         cancellationToken.ThrowIfCancellationRequested();
         ValidateRequest(request, options);
-        using var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = CreateSyntax(cancellationToken);
         PdfWriteProtection.Check(index, syntax);
         var content = new byte[(int)request.ContentLength];
         byte[]? checksum = options.Conversion is null ? null : new byte[16];

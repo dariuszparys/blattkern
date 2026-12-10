@@ -106,7 +106,7 @@ Refusals distinguish unavailable bytes, prohibited embedding, unsupported fonts,
 | Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
 | Encryption | Reading only, with `OpenReadOnlyWithEmptyPassword`: Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table |
 
-The incremental writer refuses encrypted and signed input. A linearized input gets an ordinary incremental update, so the result is a valid PDF that is no longer linearized. Rendering, editing existing page content, forms, signing and repair of damaged files are outside the library's scope.
+The incremental writer refuses encrypted and signed input. A linearized input gets an ordinary incremental update, so the result is a valid PDF that is no longer linearized. Rendering, editing existing page content, forms, signing and structural recovery of damaged files are outside the library's scope.
 
 ## Limits and errors
 

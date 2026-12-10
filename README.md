@@ -2,7 +2,9 @@
 
 Blattkern is a .NET 10 library for creating PDF 1.7 pages and for listing, extracting and appending document-level PDF attachments. It uses the .NET runtime libraries and supports Native AOT consumers. [Project roadmap](ROADMAP.md)
 
-Blattkern 0.4.0 adds `PdfDocumentBuilder` for creating pages with searchable text and solid black rules. Register a static TrueType font once, measure a run in points, and draw it at a baseline on any page. Pages using that handle share one embedded font program. [Page-writing example and feature matrix](src/Blattkern/README.md#create-pages-with-searchable-text)
+Blattkern 0.5.0 adds per-document parser limits and opt-in carrier repairs. Before attaching invoice XML, callers can change image interpolation and annotation print flags, remove supported actions, or embed compatible TrueType programs they supply. [Carrier repair API](src/Blattkern/README.md#repair-a-carrier-before-attaching-a-file)
+
+Blattkern 0.4.0 introduced `PdfDocumentBuilder` for creating pages with searchable text and solid black rules. Register a static TrueType font once, measure a run in points, and draw it at a baseline on any page. Pages using that handle share one embedded font program. [Page-writing example and feature matrix](src/Blattkern/README.md#create-pages-with-searchable-text)
 
 For existing PDFs, Blattkern reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. Since 0.3.0, you can select an attachment even when several share a filename. Use `list --json` to see each attachment’s zero-based index, then `extract --index` to select it. All three library extraction APIs decode the same attachment filters. [0.3.0 release notes](https://github.com/dariuszparys/blattkern/releases/tag/v0.3.0)
 
@@ -11,10 +13,10 @@ The library also provides archival carrier inspection, incremental PDF/A-3b writ
 ## Install
 
 ```sh
-dotnet add package Blattkern --version 0.4.0
+dotnet add package Blattkern --version 0.5.0
 ```
 
-The package README covers the library API, supported input and limits. [Blattkern 0.4.0 on NuGet](https://www.nuget.org/packages/Blattkern/0.4.0) · [Package README](src/Blattkern/README.md)
+The package README covers the library API, supported input and limits. [Blattkern 0.5.0 on NuGet](https://www.nuget.org/packages/Blattkern/0.5.0) · [Package README](src/Blattkern/README.md)
 
 To test the package of a particular commit, open a successful **Package verification** run for it and download **Blattkern-package** under **Artifacts**. The Windows x64 runner creates the `.nupkg` and `.snupkg` once. Windows x64, Linux x64 and macOS arm64 then verify the SHA-256 and test the package with JIT and Native AOT. Each platform uploads its own consumer report. The artifact includes `SHA256SUMS`; you can compare it with `Get-FileHash *.nupkg -Algorithm SHA256` in PowerShell or run `shasum -a 256 -c SHA256SUMS` on macOS. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
 

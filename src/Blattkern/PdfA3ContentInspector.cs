@@ -43,8 +43,12 @@ internal sealed partial class PdfA3ContentInspector
     private readonly long _intentComponents;
     private string _location = "the document";
 
-    internal PdfA3ContentInspector(PdfInspectionObjects objects)
+    private readonly Action<PdfRef, int, PdfPageObjectKind>? locate;
+    private int pageNumber;
+
+    internal PdfA3ContentInspector(PdfInspectionObjects objects, Action<PdfRef, int, PdfPageObjectKind>? locate = null)
     {
+        this.locate = locate;
         _objects = objects;
         _intentComponents = OutputIntentComponents(objects);
     }
@@ -124,7 +128,7 @@ internal sealed partial class PdfA3ContentInspector
         }
     }
 
-    private void CheckPages()
+    internal void CheckPages()
     {
         var catalog = _objects.Dictionary(_objects.Root);
         var root = catalog?.Entries.GetValueOrDefault("Pages");
@@ -163,9 +167,15 @@ internal sealed partial class PdfA3ContentInspector
                 continue;
             }
 
-            number++;
+            pageNumber = ++number;
+            Locate(token, PdfPageObjectKind.Page);
             CheckPage(node, resources, number);
         }
+    }
+
+    private void Locate(PdfValue? token, PdfPageObjectKind kind)
+    {
+        if (token is PdfRef reference) locate?.Invoke(reference, pageNumber, kind);
     }
 
     private void CheckPage(PdfDictionary page, PdfDictionary? resources, int number)
@@ -192,6 +202,7 @@ internal sealed partial class PdfA3ContentInspector
         {
             if (_objects.Dictionary(annotation) is { } dictionary)
             {
+                Locate(annotation, PdfPageObjectKind.Annotation);
                 CheckAnnotation(dictionary, resources);
             }
         }
@@ -464,6 +475,7 @@ internal sealed partial class PdfA3ContentInspector
         switch (_objects.Name(dictionary, "Subtype"))
         {
             case "Image":
+                Locate(token, PdfPageObjectKind.Image);
                 if (_objects.Resolve(dictionary.Entries.GetValueOrDefault("ImageMask")) is not PdfBoolean { Value: true })
                 {
                     UseColourSpace(dictionary.Entries.GetValueOrDefault("ColorSpace"), resources, 0);

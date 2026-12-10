@@ -28,6 +28,7 @@ internal static class EmptyPasswordChecks
             throw new InvalidDataException("Authenticated read failed to decrypt a string or stream.");
 
         using var output = new MemoryStream();
+        MustRefuse(() => document.RepairPdfA3Carrier(CarrierRepairChecks.All));
         MustRefuse(() => document.WriteWithAttachment(new PdfAttachmentRequest("test", "text/plain", Stream.Null, 0), output));
         if (output.Length != 0) throw new InvalidDataException("Read-only write modified its destination.");
 

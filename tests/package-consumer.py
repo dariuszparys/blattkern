@@ -102,6 +102,7 @@ def main():
         dispatch = "if (PackageBackendChecks.TryRun(args)) return 0;"
         (consumer / "Program.cs").write_text(program.replace("using Blattkern;", "using Blattkern;\n\n" + dispatch))
         shutil.copy2(ROOT / "tests/PackageBackendChecks.cs", consumer)
+        shutil.copy2(ROOT / "tests/ReaderChecks/CarrierRepairChecks.cs", consumer)
         shutil.copy2(ROOT / "tests/ReaderChecks/ParserLimitChecks.cs", consumer)
         shutil.copy2(ROOT / "tests/ReaderChecks/TestPdfFile.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/TextDrawingFixture.cs", consumer)

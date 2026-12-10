@@ -45,6 +45,12 @@ internal static class SignatureChecks
         var findings = document.InspectPdfA3Carrier().Findings.Where(finding => finding.Kind == PdfA3FindingKind.DigitallySigned).ToList();
         if (findings is not [{ } finding] || finding.Message != Prefix + reason)
             throw new InvalidDataException($"Expected one signed finding for '{reason}': {string.Join(", ", findings)}");
+        try
+        {
+            document.RepairPdfA3Carrier(CarrierRepairChecks.All);
+            throw new InvalidDataException("Accepted a signed carrier for repair.");
+        }
+        catch (PdfException error) when (error.Code == PdfErrorCode.ProtectedDocument && error.Message == reason) { }
         using var content = new MemoryStream("x"u8.ToArray());
         using var output = new MemoryStream();
         try

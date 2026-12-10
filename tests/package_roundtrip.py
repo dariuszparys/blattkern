@@ -124,7 +124,7 @@ def main():
     [pkg] = args.feed.glob("*.nupkg")
     data = dict(rid=rid, sdk=subprocess.check_output(["dotnet", "--version"], text=True).strip(),
                 package=pkg.name, packageSha256=digest(pkg.read_bytes()), runtimeDependencies=[],
-                backendChecks=["extract", "preflight", "archival-write", "page-evidence", "per-document-parser-limit"],
+                backendChecks=["extract", "preflight", "archival-write", "page-evidence", "per-document-parser-limit", "carrier-repairs"],
                 nativeFormat=file_type,
                 inputSha256=digest(original.read_bytes()), invoiceSha256=expected,
                 addedPayloadSha256=digest(payload), outputSha256=results,

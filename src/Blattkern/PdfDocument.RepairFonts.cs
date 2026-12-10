@@ -13,12 +13,11 @@ public sealed partial class PdfDocument
         private readonly Dictionary<string, (TrueTypeFont? Font, PdfFontEmbeddingStatus Status)> supplied = new(StringComparer.Ordinal);
         private readonly Dictionary<TrueTypeFont, PdfRef> programs = [];
 
-        private void EmbedFonts(PdfRepairFontUsage usage)
+        private void EmbedFonts(Dictionary<PdfRef, HashSet<byte>> usage)
         {
-            foreach (var (reference, codes) in usage.Missing.OrderBy(pair => pair.Key.Number))
+            foreach (var (reference, codes) in usage.OrderBy(pair => pair.Key.Number))
             {
                 syntax.Cancellation.ThrowIfCancellationRequested();
-                if (codes.Count == 0) continue;
                 var font = reader.Dictionary(reference)!;
                 string name = reader.Name(font, "BaseFont") ?? "(unnamed)";
                 var status = EmbedFont(reference, font, name, codes);
@@ -80,27 +79,37 @@ public sealed partial class PdfDocument
 
         private PdfFontEmbeddingStatus CheckCharacters(PdfDictionary font, string encoding, TrueTypeFont program, HashSet<byte> codes)
         {
-            if (reader.Get<PdfInteger>(font, "FirstChar") is not { Value: >= 0 and <= 255 } first ||
-                reader.Get<PdfInteger>(font, "LastChar") is not { Value: >= 0 and <= 255 } last ||
-                reader.Get<PdfArray>(font, "Widths") is not { } widths || widths.Items.Count != last.Value - first.Value + 1)
+            try
+            {
+                if (reader.Get<PdfInteger>(font, "FirstChar") is not { Value: >= 0 and <= 255 } first ||
+                    reader.Get<PdfInteger>(font, "LastChar") is not { Value: >= 0 and <= 255 } last ||
+                    reader.Get<PdfArray>(font, "Widths") is not { } widths || widths.Items.Count != last.Value - first.Value + 1 ||
+                    codes.Any(code => code < first.Value || code > last.Value))
+                    return PdfFontEmbeddingStatus.IncompatibleMetrics;
+                foreach (var width in widths.Items)
+                    if (reader.Resolve(width) is not (PdfInteger or PdfReal)) return PdfFontEmbeddingStatus.IncompatibleMetrics;
+            }
+            catch (PdfException error) when (error.Code == PdfErrorCode.MalformedPdf)
+            {
                 return PdfFontEmbeddingStatus.IncompatibleMetrics;
+            }
 
             var glyphs = new PdfGlyphFont(reader, syntax, font, ref remainingFontMappings);
             Span<byte> codeBuffer = stackalloc byte[1];
             foreach (byte code in codes.Order())
             {
-                if (code < first.Value || code > last.Value) return PdfFontEmbeddingStatus.IncompatibleMetrics;
                 if (code < 32 || code == 127) return PdfFontEmbeddingStatus.IncompatibleMapping;
                 // WinAnsi uses the glyph names space and hyphen at these duplicate positions.
-                char scalar = encoding == "WinAnsiEncoding" ? code switch
+                char? scalar = encoding == "WinAnsiEncoding" ? code switch
                 {
                     160 => ' ', 173 => '-', _ => PdfGlyphFont.WinAnsiCharacter(code)
                 } : PdfGlyphFont.MacRomanCharacter(code);
-                ushort glyph = program.GlyphId(scalar);
+                if (scalar is not char character) return PdfFontEmbeddingStatus.IncompatibleMapping;
+                ushort glyph = program.GlyphId(character);
                 codeBuffer[0] = code;
                 var encoded = codeBuffer;
                 var original = glyphs.Read(ref encoded);
-                char text = encoding == "WinAnsiEncoding" ? PdfGlyphFont.WinAnsiCharacter(code) : scalar;
+                char text = encoding == "WinAnsiEncoding" ? PdfGlyphFont.WinAnsiCharacter(code) : character;
                 if (glyph == 0 || !original.HasUnicodeMapping || original.Text.Length != 1 || original.Text[0] != text)
                     return PdfFontEmbeddingStatus.IncompatibleMapping;
                 double width = 1000.0 * program.AdvanceWidth(glyph) / program.UnitsPerEm;

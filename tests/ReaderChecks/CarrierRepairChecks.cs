@@ -43,5 +43,23 @@ internal static class CarrierRepairChecks
             !partial.Inspection.Findings.Any(f => f.Kind == PdfA3FindingKind.ForbiddenAnnotation) ||
             partial.AppliedRepairs.Any(r => r.ObjectNumber == 7))
             throw new InvalidDataException("A shared action or an unselected finding was lost.");
+
+        // The child's field type is inherited. Object 6 is an XObject resource map with the same keys as a field.
+        using var fields = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [7 0 R] >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /XObject 6 0 R >> /Contents 4 0 R >>",
+            TestPdfFile.Stream("/AA Do"),
+            "<< /Type /XObject /Subtype /Image /ColorSpace /DeviceGray /Width 1 /Height 1 /BitsPerComponent 8 /Length 1 >>\nstream\nx\nendstream",
+            "<< /FT 5 0 R /AA 5 0 R >>", "<< /FT /Tx /Kids [8 0 R] >>",
+            "<< /Parent 7 0 R /T (field) /AA << /K << /S /Named /N /NextPage >> >> >>"
+        ]));
+        if (fields.InspectPdfA3Carrier().Findings is not [{ Kind: PdfA3FindingKind.ForbiddenAction }])
+            throw new InvalidDataException("Only the AcroForm field has an additional action.");
+        var fieldRepair = fields.RepairPdfA3Carrier(All);
+        using var preserved = PdfDocument.Open(fieldRepair.Pdf);
+        if (fieldRepair.AppliedRepairs is not [{ ObjectNumber: 8, Kind: PdfCarrierRepairs.Actions }] ||
+            fieldRepair.Inspection.Findings.Count != 0 || preserved.ReadPageEvidence() is not [{ ImageCount: 1, Error: null }])
+            throw new InvalidDataException("Removing a field action changed the page resources.");
     }
 }

@@ -46,11 +46,12 @@ public sealed partial class PdfDocument
         var protection = new List<PdfA3Finding>();
         if (IsEncrypted)
             protection.Add(new PdfA3Finding(PdfA3FindingKind.Encrypted, "The PDF is encrypted; PDF/A forbids encryption."));
-        if (PdfWriteProtection.FindSignature(index, syntax) is { } reason)
+        var fieldsWithAdditionalActions = new HashSet<PdfRef?>();
+        if (PdfWriteProtection.FindSignature(index, syntax, fieldsWithAdditionalActions) is { } reason)
             protection.Add(new PdfA3Finding(PdfA3FindingKind.DigitallySigned, SignedMessage + reason));
 
         var check = new PdfA3ContentInspector(objects);
-        var findings = check.InspectContent(check.HandledFilespecOwners());
+        var findings = check.InspectContent(check.HandledFilespecOwners(), fieldsWithAdditionalActions);
         return new PdfA3Inspection(version, validHeader, protection.Count == 0 ? findings : [.. protection, .. findings]);
     }
 }

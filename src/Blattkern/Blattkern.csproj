@@ -6,8 +6,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.5.0</Version>
-    <PackageReleaseNotes>Configure the parsed value and operator limit per document. Opt into incremental PDF/A carrier repairs for image interpolation, annotation print flags and removable actions, and embed matching caller-supplied TrueType fonts in existing PDFs. Repair results identify affected objects and remaining preflight findings.</PackageReleaseNotes>
+    <Version>0.5.1</Version>
+    <PackageReleaseNotes>Preserve XObject resources during action repair, validate PDF MacRoman glyphs, ignore font selections that show no characters, and report malformed widths on the affected font.</PackageReleaseNotes>
     <Description>Dependency-free .NET 10 library for creating PDF pages with positioned text, embedded TrueType fonts and lines. Reads and updates embedded files, PDF/A-3 associated files and catalog XMP. Supports incremental updates and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>

@@ -39,9 +39,17 @@ internal static class CarrierFontChecks
         var sharedResult = shared.RepairPdfA3Carrier(options);
         if (!sharedResult.Fonts.Any(f => f.ObjectNumber == 5 && f.Status == PdfFontEmbeddingStatus.IncompatibleMetrics))
             throw new InvalidDataException("Missed the inherited font on a repeated form.");
-        using var unused = PdfDocument.Open(Carrier(font, "BT /F 12 Tf ET"));
-        if (unused.RepairPdfA3Carrier(options with { FontResolver = _ => throw new Exception("Resolved an unused font.") }).Fonts.Count != 0)
+        using var unused = PdfDocument.Open(Carrier(font, "BT /F 12 Tf [() 15] TJ () Tj ET"));
+        if (unused.InspectPdfA3Carrier().Findings.Count != 0 ||
+            unused.RepairPdfA3Carrier(options with { FontResolver = _ => throw new Exception("Resolved an unused font.") }).Fonts.Count != 0)
             throw new InvalidDataException("An unused font was reported.");
+        CheckRefusal(Carrier(font.Replace("677 999", "677 /bad"), "BT /F 12 Tf (A) Tj ET"), options, PdfFontEmbeddingStatus.IncompatibleMetrics);
+        const string mac = "<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Regular /FirstChar 189 /LastChar 189 /Widths [808] /Encoding /MacRomanEncoding >>";
+        CheckRefusal(Carrier(mac, "BT /F 12 Tf <BD> Tj ET"), options, PdfFontEmbeddingStatus.IncompatibleMapping);
+        using var currency = PdfDocument.Open(Carrier(mac.Replace("189", "219").Replace("808", "580"), "BT /F 12 Tf <DB> Tj ET"));
+        if (currency.RepairPdfA3Carrier(options).Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded }] ||
+            currency.ReadPageEvidence().Single().Glyphs.Single().Unicode != "¤")
+            throw new InvalidDataException("The PDF MacRoman currency glyph was not preserved.");
     }
 
     private static void CheckRefusal(byte[] original, PdfCarrierRepairOptions options, PdfFontEmbeddingStatus status)

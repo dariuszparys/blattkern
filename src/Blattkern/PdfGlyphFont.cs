@@ -199,7 +199,7 @@ internal sealed class PdfGlyphFont
         // ISO 32000-1 Annex D.2. The Mac OS extensions in table 115 are undefined in PDF MacRoman.
         const string high = "ÄÅÇÉÑÖÜáàâäãåçéè" + "êëíìîïñóòôöõúùûü" +
             "†°¢£§•¶ß®©™´¨\0ÆØ" + "\0±\0\0¥µ\0\0\0\0\0ªº\0æø" +
-            "¿¡¬\0ƒ\0\0«»… ÀÃÕŒœ" + "–—“”‘’÷\0ÿŸ⁄¤‹›ﬁﬂ" +
+            "¿¡¬\0ƒ\0\0«»…\u00a0ÀÃÕŒœ" + "–—“”‘’÷\0ÿŸ⁄¤‹›ﬁﬂ" +
             "‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ" + "\0ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
         if (code < 128) return code is >= 32 and < 127 ? (char)code : null;
         char value = high[code - 128];

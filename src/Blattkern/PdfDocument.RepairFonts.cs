@@ -99,18 +99,16 @@ public sealed partial class PdfDocument
             foreach (byte code in codes.Order())
             {
                 if (code < 32 || code == 127) return PdfFontEmbeddingStatus.IncompatibleMapping;
-                // WinAnsi uses the glyph names space and hyphen at these duplicate positions.
-                char? scalar = encoding == "WinAnsiEncoding" ? code switch
-                {
-                    160 => ' ', 173 => '-', _ => PdfGlyphFont.WinAnsiCharacter(code)
-                } : PdfGlyphFont.MacRomanCharacter(code);
-                if (scalar is not char character) return PdfFontEmbeddingStatus.IncompatibleMapping;
-                ushort glyph = program.GlyphId(character);
+                char? text = encoding == "WinAnsiEncoding" ? PdfGlyphFont.WinAnsiCharacter(code) : PdfGlyphFont.MacRomanCharacter(code);
+                if (text is not char character) return PdfFontEmbeddingStatus.IncompatibleMapping;
+                // Annex D.2 uses the space and hyphen glyphs at the duplicate nonbreaking-space and soft-hyphen positions.
+                char glyphCharacter = character switch { '\u00a0' => ' ', '\u00ad' => '-', _ => character };
+                ushort glyph = program.GlyphId(glyphCharacter);
                 codeBuffer[0] = code;
                 var encoded = codeBuffer;
                 var original = glyphs.Read(ref encoded);
-                char text = encoding == "WinAnsiEncoding" ? PdfGlyphFont.WinAnsiCharacter(code) : character;
-                if (glyph == 0 || !original.HasUnicodeMapping || original.Text.Length != 1 || original.Text[0] != text)
+                if (glyph == 0 || !original.HasUnicodeMapping || original.Text.Length != 1 ||
+                    (original.Text[0] != character && original.Text[0] != glyphCharacter))
                     return PdfFontEmbeddingStatus.IncompatibleMapping;
                 double width = 1000.0 * program.AdvanceWidth(glyph) / program.UnitsPerEm;
                 if (Math.Abs(original.Width - width) > 0.5) return PdfFontEmbeddingStatus.IncompatibleMetrics;

@@ -50,6 +50,10 @@ internal static class CarrierFontChecks
         if (currency.RepairPdfA3Carrier(options).Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded }] ||
             currency.ReadPageEvidence().Single().Glyphs.Single().Unicode != "¤")
             throw new InvalidDataException("The PDF MacRoman currency glyph was not preserved.");
+        using var space = PdfDocument.Open(Carrier(mac.Replace("189", "202").Replace("808", "256"), "BT /F 12 Tf <CA> Tj ET"));
+        if (space.RepairPdfA3Carrier(options).Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded }] ||
+            space.ReadPageEvidence().Single().Glyphs.Single().Unicode != "\u00a0")
+            throw new InvalidDataException("The PDF MacRoman nonbreaking space must use the space glyph.");
     }
 
     private static void CheckRefusal(byte[] original, PdfCarrierRepairOptions options, PdfFontEmbeddingStatus status)

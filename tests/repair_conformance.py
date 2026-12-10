@@ -1,9 +1,11 @@
 """Generate individual carrier violations and validate the managed incremental repairs with veraPDF."""
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape
 
 from handoff_conformance import VERAPDF_IMAGE
 
@@ -47,6 +49,11 @@ def cases():
     catalog, resources, page = map(dictionary, [2, 5, 7])
     image = b"<< /Type /XObject /Subtype /Image /ColorSpace /DeviceRGB /Width 1 /Height 1 /BitsPerComponent 8 /Interpolate true >>"
     return {
+        "font": ("6.2.11.4.1", {7: page.replace(b"/Contents 6 0 R", b"/Contents [6 0 R 26 0 R]"),
+                                20: with_entry(dictionary(20), b"/Test 25 0 R"),
+                                25: b"<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Regular /FirstChar 65 "
+                                    b"/LastChar 65 /Widths [677] /Encoding /WinAnsiEncoding >>",
+                                26: stream(b"<< >>", b"q BT /Test 24 Tf 100 100 Td (AAA) Tj ET Q\n")}),
         "image": ("6.2.8", {5: resources.replace(b"/XObject << >>", b"/XObject << /Pic 25 0 R >>"),
                             7: page.replace(b"/Contents 6 0 R", b"/Contents [6 0 R 26 0 R]"),
                             25: stream(image, bytes(3)), 26: stream(b"<< >>", b"q 10 0 0 10 0 0 cm /Pic Do Q\n")}),
@@ -59,6 +66,21 @@ def cases():
     }
 
 
+def compare_font_rasters(original, fixed, font):
+    # Only the independent renderer resolves a local font for the unembedded baseline.
+    config = original.parent / "fonts.conf"
+    cache = original.parent / "font-cache"
+    config.write_text(f"<fontconfig><dir>{escape(str(font.parent))}</dir><cachedir>{escape(str(cache))}</cachedir>"
+                      "<alias><family>Lato-Regular</family><prefer><family>Lato</family></prefer></alias></fontconfig>")
+    env = {**os.environ, "FONTCONFIG_FILE": str(config)}
+    assert Path(subprocess.check_output(["fc-match", "-f", "%{file}", "Lato-Regular"], env=env, text=True)) == font
+    assert str(font) in subprocess.check_output(["pdffonts", "-subst", original], env=env, text=True)
+    assert "Lato-Regular" not in subprocess.check_output(["pdffonts", "-subst", fixed], env=env, text=True)
+    for pdf in original, fixed:
+        subprocess.run(["pdftoppm", "-gray", "-r", "144", "-singlefile", pdf, pdf.with_suffix("")], env=env, check=True)
+    assert original.with_suffix(".pgm").read_bytes() == fixed.with_suffix(".pgm").read_bytes()
+
+
 def main(output):
     output.mkdir(parents=True, exist_ok=True)
     expected = {}
@@ -66,14 +88,17 @@ def main(output):
     for name, (rule, changes) in cases().items():
         original, fixed = (output / f"{name}-{suffix}.pdf" for suffix in ("original", "fixed"))
         original.write_bytes(append_fixture_objects(carrier, changes))
+        font = ROOT / "fixtures/fonts/Lato-Regular.ttf"
         subprocess.run(["dotnet", "run", "--project", ROOT / "tests/ReaderChecks", "-c", "Release", "--no-build",
-                        "--", "--repair-carrier", original, fixed], check=True)
+                        "--", "--repair-carrier", original, fixed, *([font] if name == "font" else [])], check=True)
         assert fixed.read_bytes().startswith(original.read_bytes())
         subprocess.run(["qpdf", "--check", fixed], check=True)
         for args in (["pdftotext", "-layout"], ["qpdf", "--show-object=6", "--raw-stream-data"],
-                     *([["qpdf", "--show-object=26", "--raw-stream-data"]] if name == "image" else [])):
+                     *([["qpdf", "--show-object=26", "--raw-stream-data"]] if name in ("font", "image") else [])):
             suffix = ["-"] if args[0] == "pdftotext" else []
             assert subprocess.check_output([*args, original, *suffix]) == subprocess.check_output([*args, fixed, *suffix])
+        if name == "font":
+            compare_font_rasters(original, fixed, font)
         expected[original.name] = {rule}
         expected[fixed.name] = set()
 

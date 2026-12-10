@@ -30,7 +30,10 @@ internal sealed partial class TrueTypeFont
     // Glyphs beyond the last long metric have their own side bearings but share its advance.
     internal int AdvanceWidth(ushort glyph) => U16(longMetrics.Span, Math.Min(glyph * 4, longMetrics.Length - 4));
 
-    internal static TrueTypeFont Parse(ReadOnlySpan<byte> fontBytes)
+    internal static TrueTypeFont Parse(ReadOnlySpan<byte> fontBytes) => ParseForEmbedding(fontBytes, simpleFont: false)
+        ?? throw Unsupported("OS/2.fsType prohibits full outline embedding.");
+
+    internal static TrueTypeFont? ParseForEmbedding(ReadOnlySpan<byte> fontBytes, bool simpleFont)
     {
         // RegisterFont checks document byte limits before entry. Parse the private snapshot so
         // every validated offset refers to the same bytes retained for eventual embedding.
@@ -52,7 +55,7 @@ internal sealed partial class TrueTypeFont
         }
 
         var os2 = Table("OS/2", 10).Span;
-        CheckEmbedding(os2);
+        if (!AllowsEmbedding(os2)) return null;
         var name = Table("name", 6).Span;
         CheckNameHeader(name);
         var head = Table("head", 54).Span;
@@ -79,7 +82,7 @@ internal sealed partial class TrueTypeFont
         var glyf = Table("glyf", 0).Span;
         bool hasOutlinePoints = ValidateOutlines(loca.Span, entrySize, glyf, glyphCount);
         if (hasBitmaps && !hasOutlinePoints) throw Unsupported("Bitmap-only fonts are unsupported.");
-        var cmap = TrueTypeCmap.Parse(Table("cmap", 4), glyphCount);
+        var cmap = TrueTypeCmap.Parse(Table("cmap", 4), glyphCount, simpleFont);
         var descriptor = ReadDescriptor(ReadPostScriptName(name, program.Span), head, hhea, os2, post,
             GlyphHeader(cmap.GlyphId('H'), loca.Span, entrySize, glyf),
             GlyphHeader(cmap.GlyphId('|'), loca.Span, entrySize, glyf));
@@ -151,7 +154,7 @@ internal sealed partial class TrueTypeFont
             throw Bad("Invalid post glyph name directory.");
     }
 
-    private static void CheckEmbedding(ReadOnlySpan<byte> os2)
+    private static bool AllowsEmbedding(ReadOnlySpan<byte> os2)
     {
         int version = U16(os2, 0);
         // Legacy version 0 may end at usLastCharIndex. Later versions have fixed minimum lengths.
@@ -168,8 +171,7 @@ internal sealed partial class TrueTypeFont
             throw Bad("Conflicting OS/2.fsType permissions.");
         // Versions 0–2 permit the least restrictive of multiple grants. Bits above the
         // permission field became meaningful in version 2. Full embedding permits no-subsetting.
-        if (permissions == 0x0002 || (version >= 2 && (flags & 0x0200) != 0))
-            throw Unsupported("OS/2.fsType prohibits full outline embedding.");
+        return permissions != 0x0002 && (version < 2 || (flags & 0x0200) == 0);
     }
 
     private readonly record struct Component(ushort Glyph, ushort ChildPoint, int ParentPoint);

@@ -1,0 +1,141 @@
+using System.Globalization;
+
+namespace Blattkern;
+
+public sealed partial class PdfDocument
+{
+    private sealed partial class CarrierRepairPlan
+    {
+        internal readonly List<PdfFontEmbeddingResult> Fonts = [];
+        private long nextNumber = document.index.Size;
+        private int suppliedFontBytes;
+        private int remainingFontMappings = 1_000_000;
+        private readonly Dictionary<string, (TrueTypeFont? Font, PdfFontEmbeddingStatus Status)> supplied = new(StringComparer.Ordinal);
+        private readonly Dictionary<TrueTypeFont, PdfRef> programs = [];
+
+        private void EmbedFonts(PdfRepairFontUsage usage)
+        {
+            foreach (var (reference, codes) in usage.Missing.OrderBy(pair => pair.Key.Number))
+            {
+                syntax.Cancellation.ThrowIfCancellationRequested();
+                if (codes.Count == 0) continue;
+                var font = reader.Dictionary(reference)!;
+                string name = reader.Name(font, "BaseFont") ?? "(unnamed)";
+                var status = EmbedFont(reference, font, name, codes);
+                Fonts.Add(new(name, reference.Number, reference.Generation, locations[reference].Page, status));
+            }
+        }
+
+        private PdfFontEmbeddingStatus EmbedFont(PdfRef reference, PdfDictionary font, string name, HashSet<byte> codes)
+        {
+            if (reader.Name(font, "Subtype") != "TrueType") return PdfFontEmbeddingStatus.UnsupportedFont;
+            var descriptor = reader.Get<PdfDictionary>(font, "FontDescriptor");
+            if (reader.Get<PdfInteger>(descriptor, "Flags") is { } flags && (flags.Value & 4) != 0)
+                return PdfFontEmbeddingStatus.UnsupportedFont;
+            var encoding = reader.Resolve(font.Entries.GetValueOrDefault("Encoding"));
+            var baseEncoding = (encoding as PdfName)?.Value ?? reader.Name(encoding as PdfDictionary, "BaseEncoding");
+            if (baseEncoding is not ("WinAnsiEncoding" or "MacRomanEncoding") ||
+                encoding is PdfDictionary encodingDictionary && encodingDictionary.Entries.ContainsKey("Differences"))
+                return PdfFontEmbeddingStatus.IncompatibleMapping;
+            var (program, status) = ResolveProgram(name);
+            if (program is null) return status;
+            if (program.Descriptor.PostScriptName.Replace("#23", "#", StringComparison.Ordinal) != name)
+                return PdfFontEmbeddingStatus.IncompatibleMapping;
+            status = CheckCharacters(font, baseEncoding, program, codes);
+            if (status != PdfFontEmbeddingStatus.Embedded) return status;
+
+            if (!programs.TryGetValue(program, out var file))
+            {
+                var stream = new PdfDictionary(new Dictionary<string, PdfValue> { ["Length1"] = new PdfInteger(program.Program.Length) });
+                file = AddFontObject(stream, program.Program);
+                programs.Add(program, file);
+            }
+            var updated = MakeDescriptor(descriptor, program.Descriptor, name, file);
+            var fields = Objects.TryGetValue(reference, out var previous) ? ((PdfDictionary)previous.Value).Entries : font.Entries;
+            var embedded = new Dictionary<string, PdfValue>(fields) { ["FontDescriptor"] = AddFontObject(updated) };
+            Objects[reference] = new(reference, new PdfDictionary(embedded));
+            Record(reference, PdfCarrierRepairs.EmbedTrueTypeFonts);
+            return PdfFontEmbeddingStatus.Embedded;
+        }
+
+        private (TrueTypeFont? Font, PdfFontEmbeddingStatus Status) ResolveProgram(string name)
+        {
+            if (supplied.TryGetValue(name, out var cached)) return cached;
+            if (options.FontResolver?.Invoke(name) is not { } bytes)
+                return supplied[name] = (null, PdfFontEmbeddingStatus.Unavailable);
+            if (bytes.Length > PdfDocumentBuilder.MaxFontBytes || bytes.Length > PdfDocumentBuilder.MaxTotalFontBytes - suppliedFontBytes)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "Supplied TrueType programs exceed the font byte limit.");
+            suppliedFontBytes += bytes.Length;
+            try
+            {
+                var program = TrueTypeFont.ParseForEmbedding(bytes.Span, simpleFont: true);
+                return supplied[name] = (program, program is null ? PdfFontEmbeddingStatus.EmbeddingForbidden : PdfFontEmbeddingStatus.Embedded);
+            }
+            catch (ArgumentException) { return supplied[name] = (null, PdfFontEmbeddingStatus.UnsupportedFont); }
+            catch (PdfException error) when (error.Code == PdfErrorCode.UnsupportedFeature)
+            {
+                return supplied[name] = (null, PdfFontEmbeddingStatus.UnsupportedFont);
+            }
+        }
+
+        private PdfFontEmbeddingStatus CheckCharacters(PdfDictionary font, string encoding, TrueTypeFont program, HashSet<byte> codes)
+        {
+            if (reader.Get<PdfInteger>(font, "FirstChar") is not { Value: >= 0 and <= 255 } first ||
+                reader.Get<PdfInteger>(font, "LastChar") is not { Value: >= 0 and <= 255 } last ||
+                reader.Get<PdfArray>(font, "Widths") is not { } widths || widths.Items.Count != last.Value - first.Value + 1)
+                return PdfFontEmbeddingStatus.IncompatibleMetrics;
+
+            var glyphs = new PdfGlyphFont(reader, syntax, font, ref remainingFontMappings);
+            Span<byte> codeBuffer = stackalloc byte[1];
+            foreach (byte code in codes.Order())
+            {
+                if (code < first.Value || code > last.Value) return PdfFontEmbeddingStatus.IncompatibleMetrics;
+                if (code < 32 || code == 127) return PdfFontEmbeddingStatus.IncompatibleMapping;
+                // WinAnsi uses the glyph names space and hyphen at these duplicate positions.
+                char scalar = encoding == "WinAnsiEncoding" ? code switch
+                {
+                    160 => ' ', 173 => '-', _ => PdfGlyphFont.WinAnsiCharacter(code)
+                } : PdfGlyphFont.MacRomanCharacter(code);
+                ushort glyph = program.GlyphId(scalar);
+                codeBuffer[0] = code;
+                var encoded = codeBuffer;
+                var original = glyphs.Read(ref encoded);
+                char text = encoding == "WinAnsiEncoding" ? PdfGlyphFont.WinAnsiCharacter(code) : scalar;
+                if (glyph == 0 || !original.HasUnicodeMapping || original.Text.Length != 1 || original.Text[0] != text)
+                    return PdfFontEmbeddingStatus.IncompatibleMapping;
+                double width = 1000.0 * program.AdvanceWidth(glyph) / program.UnitsPerEm;
+                if (Math.Abs(original.Width - width) > 0.5) return PdfFontEmbeddingStatus.IncompatibleMetrics;
+            }
+            return PdfFontEmbeddingStatus.Embedded;
+        }
+
+        private PdfRef AddFontObject(PdfDictionary dictionary, ReadOnlyMemory<byte>? data = null)
+        {
+            if (nextNumber > int.MaxValue) throw new PdfException(PdfErrorCode.LimitExceeded, "No supported object number is available for the font.");
+            var reference = new PdfRef((int)nextNumber++, 0);
+            Objects.Add(reference, new(reference, dictionary, data));
+            return reference;
+        }
+
+        private static PdfDictionary MakeDescriptor(PdfDictionary? original, TrueTypeFontDescriptor metrics, string name, PdfRef file)
+        {
+            var fields = original is null ? new Dictionary<string, PdfValue>() : new(original.Entries);
+            fields.Remove("FontFile");
+            fields.Remove("FontFile3");
+            fields["Type"] = new PdfName("FontDescriptor");
+            fields["FontName"] = new PdfName(name);
+            fields["Flags"] = new PdfInteger((metrics.Flags & ~4) | 32);
+            fields["FontBBox"] = new PdfArray([Number(metrics.XMin), Number(metrics.YMin), Number(metrics.XMax), Number(metrics.YMax)]);
+            fields["ItalicAngle"] = Number(metrics.ItalicAngle);
+            fields["Ascent"] = Number(metrics.Ascent);
+            fields["Descent"] = Number(metrics.Descent);
+            fields["CapHeight"] = Number(metrics.CapHeight);
+            fields["StemV"] = Number(metrics.StemV);
+            fields["FontFile2"] = file;
+            return new(fields);
+
+            static PdfValue Number(decimal value) => decimal.IsInteger(value) ? new PdfInteger((long)value) :
+                new PdfReal((double)value) { Lexeme = value.ToString("0.######", CultureInfo.InvariantCulture) };
+        }
+    }
+}

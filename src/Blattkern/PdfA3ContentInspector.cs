@@ -44,11 +44,14 @@ internal sealed partial class PdfA3ContentInspector
     private string _location = "the document";
 
     private readonly Action<PdfRef, int, PdfPageObjectKind>? locate;
+    private readonly PdfRepairFontUsage? fontUsage;
     private int pageNumber;
 
-    internal PdfA3ContentInspector(PdfInspectionObjects objects, Action<PdfRef, int, PdfPageObjectKind>? locate = null)
+    internal PdfA3ContentInspector(PdfInspectionObjects objects, Action<PdfRef, int, PdfPageObjectKind>? locate = null,
+        PdfRepairFontUsage? fontUsage = null)
     {
         this.locate = locate;
+        this.fontUsage = fontUsage;
         _objects = objects;
         _intentComponents = OutputIntentComponents(objects);
     }
@@ -181,6 +184,11 @@ internal sealed partial class PdfA3ContentInspector
     private void CheckPage(PdfDictionary page, PdfDictionary? resources, int number)
     {
         _location = $"Page {number}";
+        if (fontUsage is not null)
+        {
+            fontUsage.Selected = null;
+            fontUsage.Saved.Clear();
+        }
         if (page.Entries.ContainsKey("AA"))
         {
             Report(PdfA3FindingKind.ForbiddenAction, $"{_location} has additional actions (/AA).");
@@ -288,20 +296,28 @@ internal sealed partial class PdfA3ContentInspector
     private void ScanForm(PdfValue token, PdfDictionary? parentResources, int depth)
     {
         CheckDepth(depth);
-        if (token is PdfRef reference && !_visitedStreams.Add(reference))
+        if (token is not PdfRef reference || !_visitedStreams.Add(reference)) return;
+        var selected = fontUsage?.Selected;
+        var saved = fontUsage?.Saved;
+        if (fontUsage is not null) fontUsage.Saved = [];
+        try
         {
-            return;
+            if (_objects.Stream(token) is not { } form) return;
+            var dictionary = (PdfDictionary)form.Value;
+            var resources = _objects.Dictionary(dictionary.Entries.GetValueOrDefault("Resources")) ?? parentResources;
+            CheckGroup(dictionary, resources);
+            ScanStream(form, resources, depth + 1);
         }
-
-        if (_objects.Stream(token) is not { } form)
+        finally
         {
-            return;
+            // A shared form can draw with a different inherited font on each invocation.
+            if (fontUsage is not null)
+            {
+                fontUsage.Selected = selected;
+                fontUsage.Saved = saved!;
+                _visitedStreams.Remove(reference);
+            }
         }
-
-        var dictionary = (PdfDictionary)form.Value;
-        var resources = _objects.Dictionary(dictionary.Entries.GetValueOrDefault("Resources")) ?? parentResources;
-        CheckGroup(dictionary, resources);
-        ScanStream(form, resources, depth + 1);
     }
 
     // Global stream checks report these even when their page contents cannot be decoded.
@@ -328,6 +344,7 @@ internal sealed partial class PdfA3ContentInspector
 
     private void Operate(string operation, IReadOnlyList<PdfValue> operands, PdfDictionary? resources, int depth)
     {
+        fontUsage?.Observe(operation, operands, _objects.Syntax.Cancellation);
         var name = operands.Count > 0 ? operands[^1] as PdfName : null;
         switch (operation)
         {
@@ -490,6 +507,7 @@ internal sealed partial class PdfA3ContentInspector
 
     private void UseFont(PdfValue? token, PdfDictionary? resources, int depth)
     {
+        if (fontUsage is not null) fontUsage.Selected = token as PdfRef;
         if (token is PdfRef reference && !_checkedFonts.Add(reference))
         {
             return;
@@ -520,10 +538,17 @@ internal sealed partial class PdfA3ContentInspector
         }
 
         var descriptor = _objects.Dictionary(described.Entries.GetValueOrDefault("FontDescriptor"));
-        var embedded = descriptor is not null
-            && (descriptor.Entries.ContainsKey("FontFile") || descriptor.Entries.ContainsKey("FontFile2") || descriptor.Entries.ContainsKey("FontFile3"));
+        var embedded = descriptor is not null &&
+            (_objects.Stream(descriptor.Entries.GetValueOrDefault("FontFile")) is not null ||
+             _objects.Stream(descriptor.Entries.GetValueOrDefault("FontFile2")) is not null ||
+             _objects.Stream(descriptor.Entries.GetValueOrDefault("FontFile3")) is not null);
         if (!embedded)
         {
+            if (fontUsage is not null && token is PdfRef missing)
+            {
+                fontUsage.Missing.TryAdd(missing, []);
+                Locate(missing, PdfPageObjectKind.Font);
+            }
             var baseFont = _objects.Name(font, "BaseFont") ?? "(unnamed)";
             Report(PdfA3FindingKind.FontNotEmbedded, $"{_location} uses the font {baseFont}, which is not embedded.");
         }
@@ -558,6 +583,9 @@ internal sealed partial class PdfA3ContentInspector
         {
             Report(PdfA3FindingKind.ForbiddenGraphicsState, $"{_location} uses a transfer function (/TR2).");
         }
+
+        if (_objects.Get<PdfArray>(state, "Font") is { Items.Count: 2 } setting)
+            UseFont(setting.Items[0], resources, depth);
 
         if (_objects.Dictionary(state.Entries.GetValueOrDefault("SMask")) is { } mask && mask.Entries.TryGetValue("G", out var group))
         {

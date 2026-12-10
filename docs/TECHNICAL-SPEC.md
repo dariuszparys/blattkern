@@ -1,8 +1,8 @@
 # Blattkern — Native AOT PDF Library Technical Specification
 
-**Package** `Blattkern` `0.4.0` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+**Package** `Blattkern` `0.5.0` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
 
-Version 0.4.0 adds an in-memory PDF 1.7 page writer with positioned, searchable text, embedded TrueType fonts and line segments. Version 0.3 extended attachment filter support to all extraction methods and added CLI listing and extraction by index. Sections 5 and 6 record the completed 0.1 pilot and its benchmarks. [API, supported input and limits](../src/Blattkern/README.md)
+Version 0.5.0 adds per-document parser limits, incremental dictionary repairs and embedding of supplied TrueType fonts in existing carriers. Version 0.4.0 added an in-memory PDF 1.7 page writer with positioned, searchable text, embedded TrueType fonts and line segments. Version 0.3 extended attachment filter support to all extraction methods and added CLI listing and extraction by index. Sections 5 and 6 record the completed 0.1 pilot and its benchmarks. [API, supported input and limits](../src/Blattkern/README.md)
 
 ## 1. Product and first use case
 
@@ -12,7 +12,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### In scope
 
-| Area | Reader and incremental writer in 0.4.0 |
+| Area | Reader and incremental writer in 0.5.0 |
 | --- | --- |
 | Input | Seekable PDFs using a documented subset of PDF 1.4–1.7 and 2.0, from memory, a file or a stream. Encrypted input only through the opt-in read-only profile below |
 | Structure | Classic cross-reference tables, xref streams, hybrid references, object streams and revision chains |
@@ -37,7 +37,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### Out of scope
 
-Version 0.4.0 excludes rendering, automatic layout, reading-order and line text extraction, OCR, editing existing page content, annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, PDF repair and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
+Version 0.5.0 excludes rendering, automatic layout, reading-order and line text extraction, OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
 
 ## 2. Architecture
 

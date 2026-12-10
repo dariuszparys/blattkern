@@ -16,7 +16,7 @@ internal sealed class TrueTypeCmap
         this.format = format;
     }
 
-    internal static TrueTypeCmap Parse(ReadOnlyMemory<byte> table, int glyphCount)
+    internal static TrueTypeCmap Parse(ReadOnlyMemory<byte> table, int glyphCount, bool simpleFont)
     {
         var bytes = table.Span;
         if (bytes.Length < 4 || U16(bytes, 0) != 0)
@@ -41,6 +41,8 @@ internal sealed class TrueTypeCmap
                 (0, 3, 4) => 3,
                 _ => int.MaxValue
             };
+            // A nonsymbolic simple font uses the Windows Unicode BMP cmap for named characters.
+            if (simpleFont && rank != 2) continue;
             if (rank < bestRank)
             {
                 selected = (int)offset;

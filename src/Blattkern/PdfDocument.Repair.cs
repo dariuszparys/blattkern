@@ -8,7 +8,7 @@ public sealed partial class PdfDocument
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(options);
-        const PdfCarrierRepairs supported = PdfCarrierRepairs.ImageInterpolation | PdfCarrierRepairs.AnnotationPrintFlag | PdfCarrierRepairs.Actions;
+        const PdfCarrierRepairs supported = PdfCarrierRepairs.ImageInterpolation | PdfCarrierRepairs.AnnotationPrintFlag | PdfCarrierRepairs.Actions | PdfCarrierRepairs.EmbedTrueTypeFonts;
         if ((options.Repairs & ~supported) != 0) throw new ArgumentOutOfRangeException(nameof(options));
         EnsureWritable();
         cancellationToken.ThrowIfCancellationRequested();
@@ -17,13 +17,13 @@ public sealed partial class PdfDocument
         var plan = new CarrierRepairPlan(this, syntax, options);
         plan.Build();
         if (plan.Objects.Count == 0)
-            return new(syntax.ReadBytes(0, checked((int)syntax.Length)), plan.Applied.AsReadOnly(), InspectPdfA3Carrier(cancellationToken));
+            return new(syntax.ReadBytes(0, checked((int)syntax.Length)), plan.Applied.AsReadOnly(), InspectPdfA3Carrier(cancellationToken)) { Fonts = plan.Fonts.AsReadOnly() };
 
         using var output = new MemoryStream();
         PdfRevisionWriter.Write(index, syntax, plan.Objects.Values.ToArray(), output, PdfWriteOptions.Default);
         var bytes = output.GetBuffer().AsMemory(0, checked((int)output.Length));
         using var updated = Open(bytes, cancellationToken, new PdfOpenOptions { MaximumParsedValues = maximumParsedValues });
-        return new(bytes, plan.Applied.AsReadOnly(), updated.InspectPdfA3Carrier(cancellationToken));
+        return new(bytes, plan.Applied.AsReadOnly(), updated.InspectPdfA3Carrier(cancellationToken)) { Fonts = plan.Fonts.AsReadOnly() };
     }
 
     private sealed partial class CarrierRepairPlan(PdfDocument document, PdfSyntax syntax, PdfCarrierRepairOptions options)
@@ -39,7 +39,8 @@ public sealed partial class PdfDocument
         internal void Build()
         {
             if (options.Repairs == PdfCarrierRepairs.None) return;
-            new PdfA3ContentInspector(reader, (r, page, kind) => locations.TryAdd(r, (page, kind))).CheckPages();
+            var usage = options.Repairs.HasFlag(PdfCarrierRepairs.EmbedTrueTypeFonts) ? new PdfRepairFontUsage() : null;
+            new PdfA3ContentInspector(reader, (r, page, kind) => locations.TryAdd(r, (page, kind)), usage).CheckPages();
             foreach (var reference in reader.LiveReferences())
             {
                 var obj = reader.Indirect(reference);
@@ -48,6 +49,7 @@ public sealed partial class PdfDocument
             // An unreferenced live action can still fail PDF/A. Retire only objects whose last use was removed.
             RetireUnused(removedAdditional);
             RetireUnused(removedActions);
+            if (usage is not null) EmbedFonts(usage);
         }
 
         private void RepairDictionary(PdfIndirect obj, PdfDictionary dictionary)

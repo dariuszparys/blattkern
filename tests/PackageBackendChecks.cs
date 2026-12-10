@@ -26,6 +26,7 @@ internal static class PackageBackendChecks
     private static void Run(string root)
     {
         CarrierRepairChecks.Run();
+        CarrierFontChecks.Run(Path.Combine(root, "fixtures"));
         ParserLimitChecks.Run(Path.Combine(root, "fixtures"));
         byte[] carrier = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "carrier.pdf"));
         byte[] expected = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "factur-x.xml"));

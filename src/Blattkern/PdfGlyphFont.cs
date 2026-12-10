@@ -181,11 +181,23 @@ internal sealed class PdfGlyphFont
     {
         if (simpleEncoding == "WinAnsiEncoding")
         {
-            const string high = "€•‚ƒ„…†‡ˆ‰Š‹Œ•Ž••‘’“”•–—˜™š›œ•žŸ";
-            return code is >= 128 and <= 159 ? high[code - 128].ToString() : ((char)code).ToString();
+            return WinAnsiCharacter(code).ToString();
         }
+        if (simpleEncoding == "MacRomanEncoding") return MacRomanCharacter(code).ToString();
         if (code is >= 32 and <= 126) return ((char)code).ToString();
         throw Unsupported("Missing Unicode mapping for a non-ASCII simple font character.");
+    }
+
+    internal static char WinAnsiCharacter(int code)
+    {
+        const string high = "€•‚ƒ„…†‡ˆ‰Š‹Œ•Ž••‘’“”•–—˜™š›œ•žŸ";
+        return code is >= 128 and <= 159 ? high[code - 128] : (char)code;
+    }
+
+    internal static char MacRomanCharacter(int code)
+    {
+        const string high = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»…\u00a0ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\uf8ffÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
+        return code < 128 ? (char)code : high[code - 128];
     }
 
     private static string? GlyphName(string name)

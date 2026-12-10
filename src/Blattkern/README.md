@@ -84,6 +84,14 @@ var result = pdf.RepairPdfA3Carrier(new PdfCarrierRepairOptions
 
 Each report entry identifies the object number, generation and first observed page where available. Original bytes, including historical action data, stay in the file. Page content streams keep their original bytes. Signed and encrypted carriers are refused.
 
+### Embed a supplied TrueType font
+
+Set `Repairs = PdfCarrierRepairs.EmbedTrueTypeFonts` and supply a `FontResolver` on the same options. The resolver receives the exact PDF `BaseFont` name and returns the font bytes or null. Each distinct name is resolved once. Inspect `result.Fonts` for the status of each missing indirect font used to draw text.
+
+This operation supports static, nonsymbolic TrueType fonts with an explicit WinAnsi or MacRoman encoding and a Windows Unicode BMP cmap. It checks the PostScript name, Unicode mapping and advance width for the codes used in text. Widths may differ by up to half a thousandth of an em to allow integer rounding. A matching program gets a private descriptor and a full embedded font stream. Identical uses of the same program share the stream.
+
+Refusals distinguish unavailable bytes, prohibited embedding, unsupported fonts, incompatible mappings and incompatible metrics. Custom encoding differences, CID fonts, and Type 1 substitution are outside this operation’s supported profile. The resolver supplies up to 8 MiB per font and 32 MiB in total.
+
 ## Read page text positions
 
 `ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. If an Identity-H code lacks a ToUnicode entry or a simple font uses an unrecognized glyph name, the reader substitutes U+FFFD and sets `HasUnicodeMapping` to false. Its position and dimensions are still available. It reports glyph positions, not lines or reading order.

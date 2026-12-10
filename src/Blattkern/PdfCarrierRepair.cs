@@ -8,12 +8,16 @@ public enum PdfCarrierRepairs
     ImageInterpolation = 1,
     AnnotationPrintFlag = 2,
     Actions = 4,
+    EmbedTrueTypeFonts = 8,
 }
 
 /// <summary>Opt-in changes for a carrier that will receive an archival attachment.</summary>
 public sealed record PdfCarrierRepairOptions
 {
     public PdfCarrierRepairs Repairs { get; init; }
+
+    /// <summary>Supplies a full static TrueType program by its PDF BaseFont name, or null if unavailable.</summary>
+    public Func<string, ReadOnlyMemory<byte>?>? FontResolver { get; init; }
 }
 
 /// <summary>An updated indirect object. Page is the first observed one-based page, when known.</summary>
@@ -21,6 +25,17 @@ public sealed record PdfAppliedRepair(PdfCarrierRepairs Kind, int ObjectNumber, 
 
 /// <summary>Carrier bytes and the preflight of the effective revision, including remaining problems.</summary>
 public sealed record PdfCarrierRepairResult(ReadOnlyMemory<byte> Pdf, IReadOnlyList<PdfAppliedRepair> AppliedRepairs,
-    PdfA3Inspection Inspection);
+    PdfA3Inspection Inspection)
+{
+    public IReadOnlyList<PdfFontEmbeddingResult> Fonts { get; init; } = [];
+}
 
-internal enum PdfPageObjectKind { Page, Annotation, Image }
+public enum PdfFontEmbeddingStatus
+{
+    Embedded, Unavailable, EmbeddingForbidden, UnsupportedFont, IncompatibleMapping, IncompatibleMetrics
+}
+
+public sealed record PdfFontEmbeddingResult(string BaseFont, int ObjectNumber, int Generation, int Page,
+    PdfFontEmbeddingStatus Status);
+
+internal enum PdfPageObjectKind { Page, Annotation, Image, Font }

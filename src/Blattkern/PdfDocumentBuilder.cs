@@ -7,8 +7,8 @@ public sealed class PdfDocumentBuilder
     private const int MaxDrawingCalls = 4096;
     private const int MaxDrawnScalars = 250_000;
     private const int MaxFonts = 8;
-    private const int MaxFontBytes = 8 * 1024 * 1024;
-    private const int MaxTotalFontBytes = 32 * 1024 * 1024;
+    internal const int MaxFontBytes = 8 * 1024 * 1024;
+    internal const int MaxTotalFontBytes = 32 * 1024 * 1024;
     private readonly List<PdfPageBuilder> pages = [];
     private readonly List<PdfFontHandle> fonts = [];
     private int drawingCalls;

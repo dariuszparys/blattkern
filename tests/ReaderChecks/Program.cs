@@ -1,9 +1,12 @@
 using Blattkern;
 
-if (args is ["--repair-carrier", var carrier, var destination])
+if (args is ["--repair-carrier", var carrier, var destination, .. var fonts])
 {
     using var carrierPdf = PdfDocument.Open(carrier);
-    var result = carrierPdf.RepairPdfA3Carrier(CarrierRepairChecks.All);
+    var options = CarrierRepairChecks.All;
+    if (fonts is [var path])
+        options = options with { Repairs = options.Repairs | PdfCarrierRepairs.EmbedTrueTypeFonts, FontResolver = _ => File.ReadAllBytes(path) };
+    var result = carrierPdf.RepairPdfA3Carrier(options);
     if (result.Inspection.Findings.Count != 0 || result.AppliedRepairs.Count == 0)
         throw new InvalidDataException($"Unexpected repair result for {carrier}: {string.Join(", ", result.Inspection.Findings)}");
     File.WriteAllBytes(destination, result.Pdf.ToArray());
@@ -14,6 +17,7 @@ if (args.Length != 1)
 ParserInputChecks.Run(args[0]);
 ParserLimitChecks.Run(args[0]);
 CarrierRepairChecks.Run();
+CarrierFontChecks.Run(args[0]);
 OwnedAttachmentChecks.Run(args[0]);
 PageEvidenceChecks.Run();
 AttachmentFilterChecks.Run();

@@ -5,7 +5,7 @@ internal static class PreflightChecks
     internal static void Run()
     {
         const string first = "BT (/Unused 14 Tf) Tj /F";
-        const string second = "11 Tf ET BI /W 4 /H 1 /BPC 8 /CS /G ID  EI  EI 0 0 0 0 k";
+        const string second = "11 Tf (printed) Tj ET BI /W 4 /H 1 /BPC 8 /CS /G ID  EI  EI 0 0 0 0 k";
         string[] objects = [
             "<< /Type /Catalog /Pages 2 0 R /AcroForm << /NeedAppearances true /XFA [] >> >>",
             "<< /Type /Pages /Count 1 /Kids [3 0 R] /Resources << /Font << /F 6 0 R /Unused 7 0 R >> >> >>",

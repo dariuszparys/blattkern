@@ -80,7 +80,7 @@ var result = pdf.RepairPdfA3Carrier(new PdfCarrierRepairOptions
 
 - `ImageInterpolation` writes a replacement image XObject with interpolation switched off. The new revision includes its original encoded pixels.
 - `AnnotationPrintFlag` adds the Print bit to a page annotation. Other flag bits keep their original values, and any remaining visibility problems appear in the inspection.
-- `Actions` removes additional actions from the catalog, pages, indirect page annotations and fields with an explicit field type. It removes JavaScript and Launch actions used as a catalog open action or annotation action. It retires indirect action dictionaries only after their last reference is removed.
+- `Actions` removes additional actions from the catalog, pages, indirect page annotations and indirect fields in the current AcroForm field tree, including fields that inherit their type. It removes JavaScript and Launch actions used as a catalog open action or annotation action. It retires indirect action dictionaries only after their last reference is removed.
 
 Each report entry identifies the object number, generation and first observed page where available. Original bytes, including historical action data, stay in the file. Page content streams keep their original bytes. Signed and encrypted carriers are refused.
 

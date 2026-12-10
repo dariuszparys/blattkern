@@ -2,34 +2,42 @@ namespace Blattkern;
 
 internal static class PdfWriteProtection
 {
-    internal static void Check(PdfIndex index, PdfSyntax syntax)
+    internal static void Check(PdfIndex index, PdfSyntax syntax, HashSet<PdfRef?>? fieldsWithAdditionalActions = null)
     {
-        if (FindSignature(index, syntax) is { } reason) throw Protected(reason);
+        if (FindSignature(index, syntax, fieldsWithAdditionalActions) is { } reason) throw Protected(reason);
     }
 
     /// <summary>
     /// Returns why the writer refuses the document as signed, or null when no revision has a signature.
     /// Certification, document timestamps, signed fields and an unclear status all count as signed.
     /// </summary>
-    internal static string? FindSignature(PdfIndex index, PdfSyntax syntax)
+    internal static string? FindSignature(PdfIndex index, PdfSyntax syntax, HashSet<PdfRef?>? fieldsWithAdditionalActions = null)
     {
         syntax.Cancellation.ThrowIfCancellationRequested();
         try
         {
-            index.VisitRevisions(syntax, (root, resolve) => CheckCatalog(root, resolve, syntax.Cancellation));
+            index.VisitRevisions(syntax, (root, resolve) =>
+            {
+                // Revisions are visited oldest first. Only the current field tree can be inspected or repaired.
+                fieldsWithAdditionalActions?.Clear();
+                CheckCatalog(root, resolve, syntax.Cancellation, fieldsWithAdditionalActions);
+            });
             return null;
         }
         catch (PdfException error) when (error.Code == PdfErrorCode.ProtectedDocument)
         {
+            fieldsWithAdditionalActions?.Clear();
             return error.Message;
         }
         catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature)
         {
+            fieldsWithAdditionalActions?.Clear();
             return "Cannot establish signature status from the form or permissions in a revision.";
         }
     }
 
-    private static void CheckCatalog(PdfRef root, Func<PdfRef, PdfIndirect> resolve, CancellationToken token)
+    private static void CheckCatalog(PdfRef root, Func<PdfRef, PdfIndirect> resolve, CancellationToken token,
+        HashSet<PdfRef?>? fieldsWithAdditionalActions)
     {
         if (Read(root, resolve) is not PdfDictionary catalog ||
             catalog.Entries.GetValueOrDefault("Type") is not PdfName { Value: "Catalog" })
@@ -55,6 +63,7 @@ internal static class PdfWriteProtection
             if (depth > 64) throw new PdfException(PdfErrorCode.LimitExceeded, "Form field depth exceeds the limit.");
             if ((field is PdfRef reference && !visited.Add(reference)) || Read(field, resolve) is not PdfDictionary node)
                 throw Protected("Ambiguous field hierarchy.");
+            if (node.Entries.ContainsKey("AA")) fieldsWithAdditionalActions?.Add(field as PdfRef);
             if (node.Entries.GetValueOrDefault("Parent") is { } declaredParent && declaredParent is not PdfNull &&
                 (declaredParent is not PdfRef declaredRef || declaredRef != parent))
                 throw Protected("Inconsistent form field parent.");

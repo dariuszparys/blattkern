@@ -177,13 +177,13 @@ internal sealed class PdfGlyphFont
     private static string Destination(PdfValue value) => value is PdfString { Bytes.Length: > 0 and <= 256 } s && (s.Bytes.Length & 1) == 0 ?
         Encoding.BigEndianUnicode.GetString(s.Bytes) : throw Bad("Invalid ToUnicode destination string.");
 
-    private string SimpleCharacter(int code)
+    private string? SimpleCharacter(int code)
     {
         if (simpleEncoding == "WinAnsiEncoding")
         {
             return WinAnsiCharacter(code).ToString();
         }
-        if (simpleEncoding == "MacRomanEncoding") return MacRomanCharacter(code).ToString();
+        if (simpleEncoding == "MacRomanEncoding") return MacRomanCharacter(code)?.ToString();
         if (code is >= 32 and <= 126) return ((char)code).ToString();
         throw Unsupported("Missing Unicode mapping for a non-ASCII simple font character.");
     }
@@ -194,10 +194,16 @@ internal sealed class PdfGlyphFont
         return code is >= 128 and <= 159 ? high[code - 128] : (char)code;
     }
 
-    internal static char MacRomanCharacter(int code)
+    internal static char? MacRomanCharacter(int code)
     {
-        const string high = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»…\u00a0ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\uf8ffÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
-        return code < 128 ? (char)code : high[code - 128];
+        // ISO 32000-1 Annex D.2. The Mac OS extensions in table 115 are undefined in PDF MacRoman.
+        const string high = "ÄÅÇÉÑÖÜáàâäãåçéè" + "êëíìîïñóòôöõúùûü" +
+            "†°¢£§•¶ß®©™´¨\0ÆØ" + "\0±\0\0¥µ\0\0\0\0\0ªº\0æø" +
+            "¿¡¬\0ƒ\0\0«»…\u00a0ÀÃÕŒœ" + "–—“”‘’÷\0ÿŸ⁄¤‹›ﬁﬂ" +
+            "‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ" + "\0ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
+        if (code < 128) return code is >= 32 and < 127 ? (char)code : null;
+        char value = high[code - 128];
+        return value == '\0' ? null : value;
     }
 
     private static string? GlyphName(string name)

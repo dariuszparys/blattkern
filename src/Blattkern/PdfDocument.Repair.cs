@@ -13,8 +13,9 @@ public sealed partial class PdfDocument
         EnsureWritable();
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = CreateSyntax(cancellationToken);
-        PdfWriteProtection.Check(index, syntax);
-        var plan = new CarrierRepairPlan(this, syntax, options);
+        var fieldsWithAdditionalActions = new HashSet<PdfRef?>();
+        PdfWriteProtection.Check(index, syntax, options.Repairs.HasFlag(PdfCarrierRepairs.Actions) ? fieldsWithAdditionalActions : null);
+        var plan = new CarrierRepairPlan(this, syntax, options, fieldsWithAdditionalActions);
         plan.Build();
         if (plan.Objects.Count == 0)
             return new(syntax.ReadBytes(0, checked((int)syntax.Length)), plan.Applied.AsReadOnly(), InspectPdfA3Carrier(cancellationToken)) { Fonts = plan.Fonts.AsReadOnly() };
@@ -26,7 +27,8 @@ public sealed partial class PdfDocument
         return new(bytes, plan.Applied.AsReadOnly(), updated.InspectPdfA3Carrier(cancellationToken)) { Fonts = plan.Fonts.AsReadOnly() };
     }
 
-    private sealed partial class CarrierRepairPlan(PdfDocument document, PdfSyntax syntax, PdfCarrierRepairOptions options)
+    private sealed partial class CarrierRepairPlan(PdfDocument document, PdfSyntax syntax, PdfCarrierRepairOptions options,
+        HashSet<PdfRef?> fieldsWithAdditionalActions)
     {
         internal readonly Dictionary<PdfRef, PdfWriteObject> Objects = [];
         internal readonly List<PdfAppliedRepair> Applied = [];
@@ -39,7 +41,7 @@ public sealed partial class PdfDocument
         internal void Build()
         {
             if (options.Repairs == PdfCarrierRepairs.None) return;
-            var usage = options.Repairs.HasFlag(PdfCarrierRepairs.EmbedTrueTypeFonts) ? new PdfRepairFontUsage() : null;
+            var usage = options.Repairs.HasFlag(PdfCarrierRepairs.EmbedTrueTypeFonts) ? new Dictionary<PdfRef, HashSet<byte>>() : null;
             new PdfA3ContentInspector(reader, (r, page, kind) => locations.TryAdd(r, (page, kind)), usage).CheckPages();
             foreach (var reference in reader.LiveReferences())
             {
@@ -59,7 +61,6 @@ public sealed partial class PdfDocument
             bool annotation = located && location.Kind == PdfPageObjectKind.Annotation;
             bool page = located && location.Kind == PdfPageObjectKind.Page;
             bool catalog = obj.Reference == reader.Root;
-            bool field = fields.ContainsKey("FT");
             Dictionary<string, PdfValue>? edits = null;
             PdfCarrierRepairs changes = PdfCarrierRepairs.None;
             if (options.Repairs.HasFlag(PdfCarrierRepairs.ImageInterpolation) && obj.StreamOffset.HasValue &&
@@ -81,7 +82,7 @@ public sealed partial class PdfDocument
             }
             if (options.Repairs.HasFlag(PdfCarrierRepairs.Actions))
             {
-                if ((catalog || page || annotation || field) && fields.TryGetValue("AA", out var aa) &&
+                if ((catalog || page || annotation || fieldsWithAdditionalActions.Contains(obj.Reference)) && fields.TryGetValue("AA", out var aa) &&
                     reader.Dictionary(aa) is { } additional)
                 {
                     (edits ??= new(fields)).Remove("AA");

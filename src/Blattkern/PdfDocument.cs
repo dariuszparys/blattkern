@@ -14,48 +14,69 @@ public sealed partial class PdfDocument : IDisposable
     private readonly Stream input;
     private readonly bool leaveOpen;
     private readonly bool readOnly;
+    private readonly int maximumParsedValues;
     private readonly PdfIndex index;
     private readonly object handleOwner = new();
     private IReadOnlyList<PdfAttachment>? attachments;
     private bool disposed;
 
-    private PdfDocument(Stream input, bool leaveOpen, CancellationToken cancellationToken, bool allowEmptyPassword = false)
+    private PdfDocument(Stream input, bool leaveOpen, CancellationToken cancellationToken, PdfOpenOptions? options,
+        bool allowEmptyPassword = false)
     {
         this.input = input;
         this.leaveOpen = leaveOpen;
         readOnly = allowEmptyPassword;
+        maximumParsedValues = (options ?? PdfOpenOptions.Default).MaximumParsedValues;
         cancellationToken.ThrowIfCancellationRequested();
-        using var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = CreateSyntax(cancellationToken);
         index = new PdfIndex(syntax, cancellationToken, allowEmptyPassword);
     }
 
     /// <summary>Whether this document was opened from an encrypted PDF after authentication.</summary>
     public bool IsEncrypted => index.Security is not null;
 
-    public static PdfDocument Open(string path, CancellationToken cancellationToken = default)
+    private PdfSyntax CreateSyntax(CancellationToken cancellationToken) => new(input, maximumParsedValues, cancellationToken);
+
+    // Keep the original open signatures callable by consumers compiled against earlier releases.
+    public static PdfDocument Open(string path, CancellationToken cancellationToken) =>
+        Open(path, cancellationToken, options: null);
+
+    public static PdfDocument Open(string path, CancellationToken cancellationToken = default, PdfOpenOptions? options = null)
     {
         var stream = File.OpenRead(path);
-        try { return new PdfDocument(stream, false, cancellationToken); }
+        try { return new PdfDocument(stream, false, cancellationToken, options); }
         catch { stream.Dispose(); throw; }
     }
 
-    public static PdfDocument Open(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default) =>
-        new(new ReadOnlyPdfMemory(input), false, cancellationToken);
+    public static PdfDocument Open(ReadOnlyMemory<byte> input, CancellationToken cancellationToken) =>
+        Open(input, cancellationToken, options: null);
+
+    public static PdfDocument Open(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default,
+        PdfOpenOptions? options = null) =>
+        new(new ReadOnlyPdfMemory(input), false, cancellationToken, options);
+
+    public static PdfDocument OpenReadOnlyWithEmptyPassword(ReadOnlyMemory<byte> input, CancellationToken cancellationToken) =>
+        OpenReadOnlyWithEmptyPassword(input, cancellationToken, options: null);
 
     /// <summary>
     /// Opens a read-only document, authenticating the empty user password when encrypted. The supported
     /// profile uses one classic xref, Standard revision 6, AESV3 for strings and all streams, and permits extraction.
     /// </summary>
-    public static PdfDocument OpenReadOnlyWithEmptyPassword(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default) =>
-        new(new ReadOnlyPdfMemory(input), false, cancellationToken, allowEmptyPassword: true);
+    public static PdfDocument OpenReadOnlyWithEmptyPassword(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default,
+        PdfOpenOptions? options = null) =>
+        new(new ReadOnlyPdfMemory(input), false, cancellationToken, options, allowEmptyPassword: true);
 
-    public static PdfDocument Open(Stream input, bool leaveOpen = false, CancellationToken cancellationToken = default)
+    public static PdfDocument Open(Stream input, bool leaveOpen, CancellationToken cancellationToken) =>
+        Open(input, leaveOpen, cancellationToken, options: null);
+
+    public static PdfDocument Open(Stream input, bool leaveOpen = false, CancellationToken cancellationToken = default,
+        PdfOpenOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         if (!input.CanRead || !input.CanSeek)
             throw new ArgumentException("PDF input must support reading and seeking.", nameof(input));
         // Ownership transfers only after a document has been opened successfully.
-        return new PdfDocument(input, leaveOpen, cancellationToken);
+        return new PdfDocument(input, leaveOpen, cancellationToken, options);
     }
 
     public IReadOnlyList<PdfAttachment> ListAttachments(CancellationToken cancellationToken = default)
@@ -64,7 +85,7 @@ public sealed partial class PdfDocument : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         if (attachments != null) return attachments;
 
-        using var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = CreateSyntax(cancellationToken);
         return attachments = new AttachmentDiscovery(this, syntax, cancellationToken).Read();
     }
 
@@ -75,7 +96,7 @@ public sealed partial class PdfDocument : IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        using var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = CreateSyntax(cancellationToken);
         return new AttachmentDiscovery(this, syntax, cancellationToken, specifications: true).Read();
     }
 
@@ -85,7 +106,7 @@ public sealed partial class PdfDocument : IDisposable
     {
         ValidateHandle(handle);
         cancellationToken.ThrowIfCancellationRequested();
-        using var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = CreateSyntax(cancellationToken);
         var file = Dictionary(handle.Reference, syntax);
         if (file.Entries.GetValueOrDefault("EF") is not { } entry || Value(entry, syntax) is not PdfDictionary embedded)
             return null;
@@ -107,7 +128,7 @@ public sealed partial class PdfDocument : IDisposable
         if (!destination.CanWrite || IsSource(destination))
             throw new ArgumentException("Destination must be writable and separate from the PDF source.", nameof(destination));
         cancellationToken.ThrowIfCancellationRequested();
-        using var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = CreateSyntax(cancellationToken);
         var target = AttachmentStream(handle, syntax);
         PdfStreams.DecodeEmbedded(target, syntax, r => index.Resolve(r, syntax), destination);
     }
@@ -117,7 +138,7 @@ public sealed partial class PdfDocument : IDisposable
     {
         ValidateHandle(handle);
         cancellationToken.ThrowIfCancellationRequested();
-        using var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = CreateSyntax(cancellationToken);
         var target = AttachmentStream(handle, syntax);
         return PdfStreams.DecodeEmbedded(target, syntax, r => index.Resolve(r, syntax));
     }

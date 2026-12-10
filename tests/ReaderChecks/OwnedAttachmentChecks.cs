@@ -67,7 +67,8 @@ internal static class OwnedAttachmentChecks
             {
                 ExpectPdf(PdfErrorCode.LimitExceeded, () => pdf.ReadAttachment(handle));
                 byte[] armored = Encoding.ASCII.GetBytes(Convert.ToHexString(encoded) + ">");
-                using var chained = PdfDocument.Open(WithPayload(carrier, armored, "/Filter [/AHx /Fl]").Pdf);
+                using var chained = PdfDocument.Open(WithPayload(carrier, armored, "/Filter [/AHx /Fl]").Pdf,
+                    options: new PdfOpenOptions { MaximumParsedValues = 2_000_000 });
                 var chainedHandle = chained.ListAttachments().Single().Handle;
                 ExpectPdf(PdfErrorCode.LimitExceeded, () => chained.CopyAttachmentTo(chainedHandle, Stream.Null));
             }

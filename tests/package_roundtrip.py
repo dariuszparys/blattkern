@@ -123,7 +123,9 @@ def main():
     assert results["jit"] == results["native-aot"]
     [pkg] = args.feed.glob("*.nupkg")
     data = dict(rid=rid, sdk=subprocess.check_output(["dotnet", "--version"], text=True).strip(),
-                package=pkg.name, packageSha256=digest(pkg.read_bytes()), runtimeDependencies=[], backendChecks=["extract", "preflight", "archival-write", "page-evidence"], nativeFormat=file_type,
+                package=pkg.name, packageSha256=digest(pkg.read_bytes()), runtimeDependencies=[],
+                backendChecks=["extract", "preflight", "archival-write", "page-evidence", "per-document-parser-limit"],
+                nativeFormat=file_type,
                 inputSha256=digest(original.read_bytes()), invoiceSha256=expected,
                 addedPayloadSha256=digest(payload), outputSha256=results,
                 offlineGeneration=args.offline, fontSha256=font_hash, freshPdf=fresh_pdf)

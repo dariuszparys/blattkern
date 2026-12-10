@@ -85,7 +85,15 @@ The incremental writer refuses encrypted and signed input. A linearized input ge
 
 ## Limits and errors
 
-Blattkern enforces fixed resource limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. The parser has not been fuzzed yet. It accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB. Each filter stage can produce up to 64 MiB and counts toward that total. ASCIIHex, ASCII85, LZW and multi-filter attachments also have a 64 MiB encoded-input limit. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
+Each parser operation allows 250,000 parsed values and operators by default, counted across the operation’s nested streams. To raise the limit for a known carrier, pass a positive `MaximumParsedValues` when opening the document. Inspection and incremental writing each start with that limit.
+
+```csharp
+var options = new PdfOpenOptions { MaximumParsedValues = 2_000_000 };
+using var pdf = PdfDocument.Open("carrier.pdf", options: options);
+var inspection = pdf.InspectPdfA3Carrier();
+```
+
+Blattkern enforces independent byte, depth and object limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. The parser has not been fuzzed yet. It accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB. Each filter stage can produce up to 64 MiB and counts toward that total. ASCIIHex, ASCII85, LZW and multi-filter attachments also have a 64 MiB encoded-input limit. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
 
 PDF processing failures raise `PdfException`. Its `Code` is `MalformedPdf`, `UnsupportedFeature`, `LimitExceeded`, `ProtectedDocument` or `DuplicateAttachment`. Reader and incremental writer operations accept a `CancellationToken`. When measuring or drawing text, `PdfTextException` identifies an unsupported scalar, missing glyph or malformed UTF-16 sequence and gives its UTF-16 index.
 

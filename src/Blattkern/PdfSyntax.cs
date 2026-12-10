@@ -41,10 +41,10 @@ internal sealed class PdfSyntax : IDisposable
     private long position;
     private long objectEndLimit = long.MaxValue;
 
-    private sealed class OperationBudget
+    private sealed class OperationBudget(int values)
     {
         public long SyntaxBytes = 64L << 20;
-        public int Values = 250_000;
+        public int Values = values;
         public long EncodedBytes = 512L << 20;
         public long DecodedBytes = 256L << 20;
         public readonly HashSet<PdfRef> References = [];
@@ -67,10 +67,10 @@ internal sealed class PdfSyntax : IDisposable
         return new ReferenceScope(budget.References, reference);
     }
 
-    public PdfSyntax(Stream input, CancellationToken cancellationToken = default)
+    public PdfSyntax(Stream input, int maximumParsedValues, CancellationToken cancellationToken)
     {
         cancellation = cancellationToken;
-        budget = new OperationBudget();
+        budget = new OperationBudget(maximumParsedValues);
         Length = input.Length;
         if (input is ReadOnlyPdfMemory borrowed)
         {
@@ -93,9 +93,9 @@ internal sealed class PdfSyntax : IDisposable
         position = windowStart = offset;
         windowLength = tail.Length;
         Length = offset + tail.Length;
-        budget = new OperationBudget
+        budget = new OperationBudget(remaining.Values)
         {
-            SyntaxBytes = remaining.SyntaxBytes, Values = remaining.Values,
+            SyntaxBytes = remaining.SyntaxBytes,
             EncodedBytes = remaining.EncodedBytes, DecodedBytes = remaining.DecodedBytes
         };
     }

@@ -3,6 +3,7 @@ using Blattkern;
 if (args.Length != 1)
     throw new ArgumentException("Supply the path to the fixtures directory.");
 ParserInputChecks.Run(args[0]);
+ParserLimitChecks.Run(args[0]);
 OwnedAttachmentChecks.Run(args[0]);
 PageEvidenceChecks.Run();
 AttachmentFilterChecks.Run();

@@ -14,7 +14,7 @@ public sealed partial class PdfDocument
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        using var syntax = new PdfSyntax(input, cancellationToken);
+        using var syntax = CreateSyntax(cancellationToken);
         var info = index.Trailer.Entries.GetValueOrDefault("Info") is { } entry and not PdfNull
             ? Dictionary(entry, syntax) : null;
         return new PdfDocumentInformation(Field("Title"), Field("Author"), Field("Subject"), Field("Keywords"),

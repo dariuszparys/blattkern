@@ -70,21 +70,27 @@ internal sealed class FuzzSeed
     }
 
     /// <summary>Every PDF below the fixtures directory up to the size cap, in ordinal path order, then the built-in seeds.</summary>
-    internal static List<FuzzSeed> Load(string fixtures, int maximumBytes)
+    internal static List<FuzzSeed> Load(string fixtures, int maximumBytes, out List<string> replayOnly)
     {
         var seeds = new List<FuzzSeed>();
+        replayOnly = [];
         foreach (string path in Directory.EnumerateFiles(fixtures, "*.pdf", SearchOption.AllDirectories)
                      .Select(path => Path.GetRelativePath(fixtures, path).Replace('\\', '/'))
                      .Order(StringComparer.Ordinal))
         {
-            byte[] bytes = File.ReadAllBytes(Path.Combine(fixtures, path));
-            if (bytes.Length <= maximumBytes) seeds.Add(new FuzzSeed(path, bytes));
+            string fullPath = Path.Combine(fixtures, path);
+            if (new FileInfo(fullPath).Length <= maximumBytes)
+                seeds.Add(new FuzzSeed(path, File.ReadAllBytes(fullPath)));
+            else if (IsRegression(path))
+                replayOnly.Add(path);
         }
         seeds.Add(new FuzzSeed("built-in/object-stream", ObjectStreamDocument()));
         seeds.Add(new FuzzSeed("built-in/filter-chains", FilterChainDocument()));
         seeds.Add(new FuzzSeed("built-in/empty-password", EmptyPasswordDocument()));
         return seeds;
     }
+
+    internal static bool IsRegression(string name) => name.StartsWith("fuzz/regressions/", StringComparison.Ordinal);
 
     internal static string Digest(IReadOnlyList<FuzzSeed> seeds)
     {
@@ -187,7 +193,7 @@ internal sealed class FuzzSeed
             "<< /Type /Catalog /AF [2 0 R] >>",
             $"<< /Type /Filespec /UF <{filename}> /EF << /UF 3 0 R >> >>",
             $"<< /Type /EmbeddedFile /Length 32 >>\nstream\n{stream}\nendstream",
-            encryption,
+            encryption.ReplaceLineEndings("\n"),
         ], "/Encrypt 4 0 R /ID [<11223344><11223344>]", "1.7");
     }
 }

@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Blattkern;
 
 /// <summary>A result the reader must never produce for any input bytes.</summary>
@@ -35,6 +36,8 @@ internal static class FuzzTarget
     /// <summary>Four times the documented decoded-byte budget of one operation.</summary>
     internal const long AllocationLimit = 1L << 30;
     private const int FilesPerCase = 8;
+    private const string AddedName = "fuzz-added.txt";
+    private static readonly byte[] AddedKey = System.Text.Encoding.ASCII.GetBytes(AddedName);
     private static readonly byte[] Added = "added by the fuzz run\n"u8.ToArray();
 
     internal static void Run(byte[] data, bool fromStream, FuzzTally tally)
@@ -49,11 +52,13 @@ internal static class FuzzTarget
         using (pdf)
         {
             IReadOnlyList<PdfAttachment>? files = null;
+            var payloadHashes = new Dictionary<PdfAttachmentHandle, byte[]>();
             if (Stage(2, tally, () => files = pdf.ListAttachments()) == 0)
                 foreach (var file in files!.Take(FilesPerCase))
                     Stage(3, tally, () =>
                     {
                         var payload = pdf.ReadAttachment(file.Handle);
+                        payloadHashes.Add(file.Handle, SHA256.HashData(payload.Span));
                         using var copy = new MemoryStream();
                         pdf.CopyAttachmentTo(file.Handle, copy);
                         if (!copy.GetBuffer().AsSpan(0, (int)copy.Length).SequenceEqual(payload.Span))
@@ -70,7 +75,7 @@ internal static class FuzzTarget
             Stage(7, tally, () => pdf.ReadInformation());
             Stage(8, tally, () => tally.Glyphs += pdf.ReadPageEvidence().Sum(page => page.Glyphs.Count));
             Stage(9, tally, () => pdf.InspectPdfA3Carrier());
-            Stage(10, tally, () => Append(pdf, data, files));
+            Stage(10, tally, () => Append(pdf, data, files, payloadHashes));
         }
     }
 
@@ -78,10 +83,11 @@ internal static class FuzzTarget
     /// An accepted update must keep the input as its exact prefix. When the input's attachments were listable,
     /// the result must list them plus the new one and return its bytes.
     /// </summary>
-    private static void Append(PdfDocument pdf, byte[] data, IReadOnlyList<PdfAttachment>? files)
+    private static void Append(PdfDocument pdf, byte[] data, IReadOnlyList<PdfAttachment>? files,
+        IReadOnlyDictionary<PdfAttachmentHandle, byte[]> payloadHashes)
     {
         using var output = new MemoryStream();
-        pdf.WriteWithAttachment(new PdfAttachmentRequest("fuzz-added.txt", "text/plain", new MemoryStream(Added), Added.Length), output);
+        pdf.WriteWithAttachment(new PdfAttachmentRequest(AddedName, "text/plain", new MemoryStream(Added), Added.Length), output);
         byte[] written = output.ToArray();
         if (written.Length <= data.Length || !written.AsSpan(0, data.Length).SequenceEqual(data))
             throw new FuzzDefect(Stages[10], "changed input bytes", "the output does not start with the unchanged input");
@@ -90,14 +96,41 @@ internal static class FuzzTarget
         {
             using var reopened = PdfDocument.Open(written);
             var after = reopened.ListAttachments();
-            var added = after.Where(file => file.DisplayName == "fuzz-added.txt").ToList();
-            if (after.Count != files.Count + 1 || added.Count != 1 || !reopened.ReadAttachment(added[0].Handle).Span.SequenceEqual(Added))
+            if (after.Count != files.Count + 1)
                 throw new FuzzDefect(Stages[10], "lost attachment", $"{files.Count} attachments before, {after.Count} after");
+
+            var added = after.Where(file => file.NameTreeKeys.Any(key => key.Bytes.Span.SequenceEqual(AddedKey))).ToList();
+            if (added.Count != 1 || added[0].DisplayName != AddedName || !reopened.ReadAttachment(added[0].Handle).Span.SequenceEqual(Added))
+                throw new FuzzDefect(Stages[10], "invalid added attachment", "the new key, filename or payload did not round-trip");
+
+            int originalIndex = 0;
+            foreach (var file in after)
+            {
+                if (ReferenceEquals(file, added[0])) continue;
+                var original = files[originalIndex++];
+                if (!SameAttachment(original, file))
+                    throw new FuzzDefect(Stages[10], "changed attachment", $"metadata or name-tree keys changed for {original.DisplayName}");
+                if (payloadHashes.TryGetValue(original.Handle, out var hash) &&
+                    !SHA256.HashData(reopened.ReadAttachment(file.Handle).Span).AsSpan().SequenceEqual(hash))
+                    throw new FuzzDefect(Stages[10], "changed attachment", $"payload changed for {original.DisplayName}");
+            }
         }
         catch (PdfException error)
         {
             throw new FuzzDefect(Stages[10], "unreadable output", $"{error.Code}: {error.Message}");
         }
+    }
+
+    private static bool SameAttachment(PdfAttachment before, PdfAttachment after)
+    {
+        if (before.DisplayName != after.DisplayName || before.FileName != after.FileName ||
+            before.UnicodeFileName != after.UnicodeFileName || before.Relationship != after.Relationship ||
+            before.MediaType != after.MediaType || before.DeclaredSize != after.DeclaredSize ||
+            before.Sources != after.Sources || before.NameTreeKeys.Count != after.NameTreeKeys.Count) return false;
+        // Inserting a key can shift a key's absolute position while preserving the original traversal order.
+        for (int i = 0; i < before.NameTreeKeys.Count; i++)
+            if (!before.NameTreeKeys[i].Bytes.Span.SequenceEqual(after.NameTreeKeys[i].Bytes.Span)) return false;
+        return true;
     }
 
     private static int Stage(int stage, FuzzTally tally, Action operation)

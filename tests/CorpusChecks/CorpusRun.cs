@@ -112,17 +112,18 @@ internal static class CorpusRun
             $"{Show(name)}, type {Show(type)}, relationship {Show(relationship)}, declared size {declared?.ToString() ?? "none"}, {bytes} bytes, SHA-256 {hash}";
     }
 
-    /// <summary>The second discovery route also accepts file specifications stored as direct dictionaries.</summary>
+    /// <summary>The second discovery route also accepts direct dictionaries and references without embedded files.</summary>
     private static Check Specifications(PdfDocument pdf, JsonElement expected)
     {
         var files = pdf.ListFileSpecifications();
-        var wanted = expected.GetProperty("attachments");
+        var wanted = expected.TryGetProperty("fileSpecifications", out var specifications) ? specifications : expected.GetProperty("attachments");
         if (files.Count != wanted.GetArrayLength())
             return Mismatch($"expected {wanted.GetArrayLength()} file specifications, found {files.Count}");
         for (int i = 0; i < files.Count; i++)
         {
             var want = wanted[i];
-            string wantedFile = $"{Show(Text(want, "displayName"))}, relationship {Show(Text(want, "relationship"))}, SHA-256 {Text(want, "sha256")}";
+            string wantedFile = $"{Show(Text(want, "displayName"))}, relationship {Show(Text(want, "relationship"))}, " +
+                (Text(want, "sha256") is { } hash ? $"SHA-256 {hash}" : "no payload");
             string found = $"{Show(files[i].DisplayName)}, relationship {Show(files[i].Relationship)}, " +
                 (pdf.ReadEmbeddedFile(files[i].Handle) is { } payload ? $"SHA-256 {Convert.ToHexStringLower(SHA256.HashData(payload.Span))}" : "no payload");
             if (found != wantedFile) return Mismatch($"file specification {i}: expected {wantedFile}; found {found}");

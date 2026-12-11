@@ -81,7 +81,7 @@
 | `pypdf2-overlay` | PyPDF2 | PDF 1.3, classic xref table | 0 files | no packet | 1 page, 63 glyphs, 0 images | DigitallySigned, ForbiddenFormSetting |
 | `qpdf-attach-example` | qpdf | PDF 1.3, classic xref table | 1 file | no packet | 2 pages, 28 glyphs, 0 images | FontNotEmbedded ×2, ForbiddenAnnotation |
 | `qpdf-duplicate-names` | qpdf | PDF 1.3, classic xref table | 6 files | no packet | 1 page, 6 glyphs, 0 images | FontNotEmbedded |
-| `qpdf-encrypted-attachments` | qpdf | PDF 1.7, xref stream, object streams, linearized, encrypted (Standard revision 6) | – | – | – | – |
+| `qpdf-encrypted-attachments` | Adobe Acrobat XI | PDF 1.7, xref stream, object streams, linearized, encrypted (Standard revision 6) | – | – | – | – |
 | `qpdf-linearized-attachments` | qpdf | PDF 1.7, xref stream, object streams, linearized | 2 files | 2988 bytes | 30 pages, 260 glyphs, 0 images | FontNotEmbedded, ForbiddenAction |
 | `qpdf-unicode-filename` | qpdf | PDF 1.3, classic xref table | 2 files | no packet | 1 page, 6 glyphs, 0 images | FontNotEmbedded |
 | `qt-wkhtmltopdf` | Qt 5.12.8 | PDF 1.4, classic xref table | 0 files | no packet | 1 page, 22 glyphs, 0 images | no findings |

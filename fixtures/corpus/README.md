@@ -49,6 +49,8 @@ dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
 
 The expected results come from qpdf and pypdf, not from Blattkern. They were recorded with pikepdf 10.18.4 (qpdf 12.4.2) and pypdf 7.3.1 before the reader ran on the corpus. pikepdf supplies the page count, the information fields, the XMP packet and the attachment list with payload hashes. Each expected phrase is a substring of the page text that pypdf extracts, compared without white space.
 
+The verifier walks the EmbeddedFiles name tree in stored order, then the catalog `/AF` array. Multiple references to the same indirect file specification count once. When a specification has no embedded payload, the verifier also records the full ordered `fileSpecifications` list and sets that specification's `sha256` to null.
+
 A refusal counts as documented only when the manifest names the error code and quotes the documentation that announces it. The corpus has three such inputs: two encrypted PDFs and one PDF that starts 656 bytes into the file. Everything else that differs from the expectation is reported as unexpected.
 
 To recompute the expectations, install both tools and run the verification script from the repository root. The script prints each value that differs from the manifest.
@@ -70,6 +72,10 @@ Every file is an unmodified copy of a file in a public repository, pinned to a c
 | [veraPDF/veraPDF-corpus](https://github.com/veraPDF/veraPDF-corpus/tree/bb75f4f0073d9350dfd058c0162a367e6fadf25e) | 5: `verapdf-*` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated in the repository README | veraPDF Consortium |
 | [ZUGFeRD/mustangproject](https://github.com/ZUGFeRD/mustangproject/tree/9728e23956a93bf312dfde66aaded2cd415c6484) | 2: `mustang-*` | [Apache-2.0](../../LICENSE). The files are the project's own test resources. | Mustangproject, Copyright 2014 Jochen Staerk |
 | [qpdf/qpdf](https://github.com/qpdf/qpdf/tree/ef1d5e746fff340928cbc8ee4dffe82074abbbc7) | 5: `qpdf-*` | [Apache-2.0](../../LICENSE). The files belong to the qpdf test suite and examples. | qpdf is copyright (c) 2005-2021 Jay Berkenbilt, 2022-2026 Jay Berkenbilt and Manfred Holger |
+
+The py-pdf collection credits Sebastian Krause for `reportlab-inline-image`. [Upstream fixture credit](https://github.com/py-pdf/sample-files/blob/ef81aaf7595f8662f063375a9cd5cb6671ffb295/008-reportlab-inline-image/README.md)
+
+The qpdf collection includes `qpdf-encrypted-attachments`, which Adobe Acrobat XI encrypted. [Upstream encryption test](https://github.com/qpdf/qpdf/blob/ef1d5e746fff340928cbc8ee4dffe82074abbbc7/qpdf/qtest/encryption.test#L20-L28)
 
 These terms apply to the files in `files/` only. The Blattkern NuGet package does not include them. Samples whose terms could not be established for the individual file, such as copies of the FeRD and FNFE invoice examples in other repositories, were left out.
 

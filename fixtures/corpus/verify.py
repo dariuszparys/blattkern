@@ -27,6 +27,58 @@ def squeeze(text):
     return "".join(text.split())
 
 
+def catalog_file_specs(catalog):
+    """Yield (name-tree key, Filespec) in stored tree order, then catalog /AF order."""
+    tree = catalog.get("/Names", {}).get("/EmbeddedFiles")
+    pending = [tree] if tree is not None else []
+    visited = set()
+    while pending:
+        node = pending.pop()
+        if node.is_indirect:
+            if node.objgen in visited:
+                raise ValueError(f"Repeated EmbeddedFiles tree node {node.objgen}")
+            visited.add(node.objgen)
+        if "/Kids" in node:
+            pending.extend(reversed(list(node["/Kids"])))
+        else:
+            names = iter(node["/Names"])
+            yield from zip(names, names, strict=True)
+    for spec in catalog.get("/AF", []):
+        yield None, spec
+
+
+def describe_files(catalog):
+    attachments, specifications = [], []
+    seen = set()
+    for key, spec in catalog_file_specs(catalog):
+        # Two keys or an /AF entry can refer to the same indirect Filespec.
+        # Direct dictionaries and distinct objects with the same filename are separate entries.
+        if spec.is_indirect:
+            if spec.objgen in seen:
+                continue
+            seen.add(spec.objgen)
+        name = spec.get("/UF", spec.get("/F", key))
+        relationship = spec.get("/AFRelationship")
+        entry = {"displayName": str(name) if name is not None else "",
+                 "relationship": str(relationship)[1:] if relationship is not None else None,
+                 "sha256": None}
+        specifications.append(entry)
+        embedded = spec.get("/EF", {})
+        stream = embedded.get("/UF", embedded.get("/F"))
+        if stream is None:
+            continue
+        payload = stream.read_bytes()
+        entry["sha256"] = sha256(payload)
+        media_type = stream.get("/Subtype")
+        size = stream.get("/Params", {}).get("/Size")
+        attachments.append({**entry, "mediaType": str(media_type)[1:] if media_type is not None else None,
+                            "declaredSize": int(size) if size is not None else None, "bytes": len(payload)})
+    facts = {"attachments": attachments}
+    if len(specifications) != len(attachments):
+        facts["fileSpecifications"] = specifications
+    return facts
+
+
 def describe(path, password=None):
     """Facts a complete reader reports for this file, from qpdf (through pikepdf) and pypdf."""
     import pikepdf
@@ -47,21 +99,7 @@ def describe(path, password=None):
         metadata = pdf.Root.get("/Metadata")
         packet = metadata.read_bytes() if metadata is not None else None
         facts["xmp"] = None if packet is None else {"bytes": len(packet), "sha256": sha256(packet)}
-        facts["attachments"] = []
-        for spec in pdf.attachments.values():
-            stream = spec.get_file()
-            payload = stream.read_bytes()
-            relationship = spec.obj.get("/AFRelationship")
-            parameters = stream.obj.get("/Params")
-            size = parameters.get("/Size") if parameters is not None else None
-            facts["attachments"].append({
-                "displayName": spec.filename,
-                "mediaType": stream.mime_type or None,
-                "relationship": str(relationship)[1:] if relationship is not None else None,
-                "declaredSize": int(size) if size is not None else None,
-                "bytes": len(payload),
-                "sha256": sha256(payload),
-            })
+        facts.update(describe_files(pdf.Root))
     reader = pypdf.PdfReader(path, password=password)
     facts["pypdfText"] = [squeeze(page.extract_text()) for page in reader.pages]
     return facts
@@ -104,9 +142,11 @@ def check_expectations(manifest):
         text = facts.pop("pypdfText", [])
         if "userPassword" in fixture and describe(ROOT / fixture["file"])["open"] != "password required":
             failures.append(f"{fixture['id']}: opens without the recorded password")
-        for key, value in facts.items():
-            if expected.get(key) != value:
-                failures.append(f"{fixture['id']}: {key} is {json.dumps(value, ensure_ascii=False)}")
+        for key in sorted((set(expected) - {"text"}) | set(facts)):
+            if key not in facts:
+                failures.append(f"{fixture['id']}: {key} is absent")
+            elif key not in expected or expected[key] != facts[key]:
+                failures.append(f"{fixture['id']}: {key} is {json.dumps(facts[key], ensure_ascii=False)}")
         for number, snippet in expected.get("text", {}).items():
             if squeeze(snippet) not in text[int(number) - 1]:
                 failures.append(f"{fixture['id']}: pypdf does not find {snippet!r} on page {number}")

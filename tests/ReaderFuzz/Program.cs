@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 
 // A bounded, repeatable mutation fuzz run of the public reader API. See fixtures/fuzz/README.md.
@@ -12,7 +13,8 @@ ulong runSeed = 1;
 long first = 0, cases = 200_000;
 double timeLimit = 10;
 string artifacts = Path.Combine("artifacts", "fuzz");
-string? writeCase = null, minimizeInput = null, output = null;
+long? writeCase = null;
+string? minimizeInput = null, output = null;
 bool listSeeds = false;
 try
 {
@@ -24,21 +26,24 @@ try
             case "--cases": cases = long.Parse(args[++i], CultureInfo.InvariantCulture); break;
             case "--time-limit": timeLimit = double.Parse(args[++i], CultureInfo.InvariantCulture); break;
             case "--artifacts": artifacts = args[++i]; break;
-            case "--write-case": (writeCase, output) = (args[++i], args[++i]); break;
+            case "--write-case": writeCase = long.Parse(args[++i], CultureInfo.InvariantCulture); output = args[++i]; break;
             case "--minimize": (minimizeInput, output) = (args[++i], args[++i]); break;
             case "--list-seeds": listSeeds = true; break;
             default: return Usage();
         }
 }
 catch (Exception error) when (error is FormatException or OverflowException or IndexOutOfRangeException) { return Usage(); }
+if (first < 0 || cases < 0 || writeCase < 0 || (cases > 0 && first > long.MaxValue - (cases - 1)) ||
+    !double.IsFinite(timeLimit) || timeLimit <= 0) return Usage();
 
-long currentCase = -1, started = 0;
-byte[]? currentInput = null;
-var seeds = FuzzSeed.Load(fixtures, MaximumSeedBytes);
+var watchdogLock = new object();
+ActiveCase? active = null;
+string progressPath = Path.Combine(artifacts, "current-case.txt");
+var seeds = FuzzSeed.Load(fixtures, MaximumSeedBytes, out var replayOnly);
 string digest = FuzzSeed.Digest(seeds);
-if (writeCase is not null)
+if (writeCase is long indexToWrite)
 {
-    File.WriteAllBytes(output!, FuzzMutator.Create(seeds, runSeed, long.Parse(writeCase, CultureInfo.InvariantCulture), out var source));
+    File.WriteAllBytes(output!, FuzzMutator.Create(seeds, runSeed, indexToWrite, out var source));
     Console.WriteLine($"Wrote case {writeCase} of seed {runSeed}, derived from {source.Name}, to {output}.");
     return 0;
 }
@@ -46,21 +51,45 @@ if (minimizeInput is not null) return OnFuzzThread(() => Minimize(minimizeInput,
 if (listSeeds) return OnFuzzThread(ListSeeds);
 
 Directory.CreateDirectory(artifacts);
-string progressPath = Path.Combine(artifacts, "current-case.txt");
 if (File.Exists(progressPath))
 {
-    // The previous run ended inside a case, for example through a stack overflow that no handler can catch.
-    string[] previous = File.ReadAllText(progressPath).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-    File.Delete(progressPath);
-    // A case that exceeded the time limit was reported and saved when the run ended.
-    if (previous.Length == 3 && previous[2] == digest && !File.Exists(Path.Combine(artifacts, $"hang-{previous[0]}-{previous[1]}.pdf")))
+    string previousMarker = File.ReadAllText(progressPath);
+    string[] previous = previousMarker.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    byte[]? crashedInput = null;
+    string? artifactId = null, label = null;
+    if (previous is [("replay-memory" or "replay-stream") and var mode, var hash])
     {
-        string crash = Path.Combine(artifacts, $"crash-{previous[0]}-{previous[1]}.pdf");
-        File.WriteAllBytes(crash, FuzzMutator.Create(seeds, ulong.Parse(previous[0]), long.Parse(previous[1]), out _));
-        Console.Error.WriteLine($"The previous run stopped inside case {previous[1]} of seed {previous[0]}. Its input is {crash}.");
+        foreach (var seed in ReplaySeeds())
+            if (InputHash(seed.Bytes) == hash)
+            {
+                crashedInput = seed.Bytes;
+                artifactId = $"{mode}-{hash}";
+                label = $"{mode} of {seed.Name}";
+                break;
+            }
+    }
+    else if (previous is [var seedText, var indexText, var previousDigest] && previousDigest == digest &&
+             ulong.TryParse(seedText, CultureInfo.InvariantCulture, out ulong previousSeed) &&
+             long.TryParse(indexText, CultureInfo.InvariantCulture, out long previousIndex) && previousIndex >= 0)
+    {
+        artifactId = FormattableString.Invariant($"{previousSeed}-{previousIndex}");
+        // Older runs left a space-terminated marker even after saving a timeout.
+        if (!previousMarker.EndsWith(' ') || !File.Exists(Path.Combine(artifacts, $"hang-{artifactId}.pdf")))
+        {
+            crashedInput = FuzzMutator.Create(seeds, previousSeed, previousIndex, out _);
+            label = $"case {previousIndex} of seed {previousSeed}";
+        }
+    }
+    if (crashedInput is not null)
+    {
+        string crash = Path.Combine(artifacts, $"crash-{artifactId}.pdf");
+        File.WriteAllBytes(crash, crashedInput);
+        File.Delete(progressPath);
+        Console.Error.WriteLine($"The previous run stopped inside {label}. Its input is {crash}.");
         Console.Error.WriteLine("Treat a crash or hang as a possible vulnerability and follow SECURITY.md before sharing the file.");
         return 3;
     }
+    File.Delete(progressPath);
 }
 
 var report = new StringBuilder();
@@ -70,35 +99,35 @@ var tally = new FuzzTally();
 int result = OnFuzzThread(() =>
 {
     // Unchanged seeds first. This also replays every retained regression case.
+    using var progress = new FileStream(progressPath, FileMode.Create, FileAccess.Write, FileShare.Read | FileShare.Delete);
     int regressions = 0;
-    foreach (var seed in seeds)
+    foreach (var seed in ReplaySeeds())
     {
-        if (seed.Name.StartsWith("fuzz/regressions/", StringComparison.Ordinal)) regressions++;
+        if (FuzzSeed.IsRegression(seed.Name)) regressions++;
+        string hash = InputHash(seed.Bytes);
         foreach (bool fromStream in new[] { false, true })
-            Check(seed.Bytes, fromStream, new FuzzTally(), $"unchanged seed {seed.Name}", () => seed.Bytes);
+        {
+            string mode = fromStream ? "replay-stream" : "replay-memory";
+            Check(progress, seed.Bytes, fromStream, new FuzzTally(), $"{mode} of {seed.Name}", $"{mode}-{hash}", $"{mode} {hash}");
+        }
     }
     report.Append(CultureInfo.InvariantCulture, $"Seeds: {seeds.Count} files up to {MaximumSeedBytes} bytes, SHA-256 {digest}\n");
     report.Append(CultureInfo.InvariantCulture, $"Regression cases replayed: {regressions}\n");
 
-    using var progress = new FileStream(progressPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-    for (long index = first; index < first + cases; index++)
+    for (long offset = 0; offset < cases; offset++)
     {
+        long index = first + offset;
         byte[] input = FuzzMutator.Create(seeds, runSeed, index, out _);
-        progress.Position = 0;
-        progress.Write(Encoding.ASCII.GetBytes($"{runSeed} {index} {digest} "));
-        progress.Flush();
-        currentInput = input;
-        Volatile.Write(ref started, Stopwatch.GetTimestamp());
-        Volatile.Write(ref currentCase, index);
-        Check(input, (index & 7) == 7, tally, $"case {index}", () => input);
-        Volatile.Write(ref currentCase, -1);
+        Check(progress, input, (index & 7) == 7, tally, $"case {index} of seed {runSeed}",
+            FormattableString.Invariant($"{runSeed}-{index}"), FormattableString.Invariant($"{runSeed} {index} {digest}"));
     }
     return 0;
 });
 if (result != 0) return result;
 File.Delete(progressPath);
 
-report.Append(CultureInfo.InvariantCulture, $"Run seed {runSeed}, cases {first} to {first + cases - 1}\n\n");
+if (cases == 0) report.Append(CultureInfo.InvariantCulture, $"Run seed {runSeed}, no mutation cases\n\n");
+else report.Append(CultureInfo.InvariantCulture, $"Run seed {runSeed}, cases {first} to {first + (cases - 1)}\n\n");
 report.Append("| Operation | ").AppendJoin(" | ", FuzzTally.Outcomes).Append(" |\n| --- |");
 report.Insert(report.Length, " ---: |", FuzzTally.Outcomes.Length).Append('\n');
 for (int stage = 0; stage < FuzzTarget.Stages.Length; stage++)
@@ -115,17 +144,36 @@ Console.Write(report);
 File.WriteAllText(Path.Combine(artifacts, "report.md"), report.ToString());
 return defects.Count == 0 ? 0 : 1;
 
-void Check(byte[] input, bool fromStream, FuzzTally counts, string label, Func<byte[]> bytes)
+IEnumerable<(string Name, byte[] Bytes)> ReplaySeeds()
 {
+    foreach (var seed in seeds) yield return (seed.Name, seed.Bytes);
+    foreach (var name in replayOnly) yield return (name, File.ReadAllBytes(Path.Combine(fixtures, name)));
+}
+
+static string InputHash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+void Check(FileStream progress, byte[] input, bool fromStream, FuzzTally counts, string label, string artifactId, string marker)
+{
+    progress.Write(Encoding.ASCII.GetBytes(marker));
+    progress.Flush();
+    lock (watchdogLock) active = new ActiveCase(label, artifactId, input, Stopwatch.GetTimestamp());
     try { FuzzTarget.Run(input, fromStream, counts); }
     catch (FuzzDefect defect)
     {
-        if (defects.ContainsKey(defect.Signature)) return;
-        string path = Path.Combine(artifacts, $"defect-{defects.Count + 1}.pdf");
-        File.WriteAllBytes(path, bytes());
-        defects[defect.Signature] = $"first in {label}, saved as {path}";
-        Console.Error.WriteLine($"Defect in {label}: {defect.Message}");
+        if (!defects.ContainsKey(defect.Signature))
+        {
+            string path = Path.Combine(artifacts, $"defect-{defects.Count + 1}.pdf");
+            File.WriteAllBytes(path, input);
+            defects[defect.Signature] = $"first in {label}, saved as {path}";
+            Console.Error.WriteLine($"Defect in {label}: {defect.Message}");
+        }
     }
+    lock (watchdogLock)
+    {
+        CheckTimeout();
+        active = null;
+    }
+    progress.SetLength(0);
 }
 
 // Cases run on a thread with a fixed stack, so recursion limits behave alike on every platform.
@@ -136,17 +184,20 @@ int OnFuzzThread(Func<int> work)
     var thread = new Thread(() => code = work(), ThreadStackBytes);
     thread.Start();
     while (!thread.Join(250))
-    {
-        long index = Volatile.Read(ref currentCase);
-        if (index < 0 || Stopwatch.GetElapsedTime(Volatile.Read(ref started)).TotalSeconds < timeLimit) continue;
-        if (index != Volatile.Read(ref currentCase)) continue;
-        string path = Path.Combine(artifacts, $"hang-{runSeed}-{index}.pdf");
-        File.WriteAllBytes(path, currentInput!);
-        Console.Error.WriteLine($"Case {index} of seed {runSeed} ran longer than {timeLimit} s. Its input is {path}.");
-        Console.Error.WriteLine("Treat a hang as a possible vulnerability and follow SECURITY.md before sharing the file.");
-        Environment.Exit(4);
-    }
+        lock (watchdogLock) CheckTimeout();
     return code;
+}
+
+// Both callers hold the lock so the watchdog saves the input whose elapsed time it observed.
+void CheckTimeout()
+{
+    if (active is null || Stopwatch.GetElapsedTime(active.Started).TotalSeconds <= timeLimit) return;
+    string path = Path.Combine(artifacts, $"hang-{active.ArtifactId}.pdf");
+    File.WriteAllBytes(path, active.Input);
+    File.Delete(progressPath);
+    Console.Error.WriteLine($"{active.Label} ran longer than {timeLimit} s. Its input is {path}.");
+    Console.Error.WriteLine("Treat a hang as a possible vulnerability and follow SECURITY.md before sharing the file.");
+    Environment.Exit(4);
 }
 
 // Shows what each unchanged seed reaches, and which mutations apply to it.
@@ -205,3 +256,5 @@ static int Usage()
     Console.Error.WriteLine("       ReaderFuzz <fixtures-directory> --list-seeds");
     return 2;
 }
+
+internal sealed record ActiveCase(string Label, string ArtifactId, byte[] Input, long Started);

@@ -11,13 +11,13 @@ dotnet build Blattkern.slnx -c Release
 dotnet run --project tests/ReaderFuzz -c Release --no-build -- fixtures
 ```
 
-The run first sends every unchanged seed through the reader, which replays the regression cases. It then runs cases 0 to 199,999 of seed 1 and prints the report. The exit code is 0 when no defect was found. CI runs this command on Windows and Linux. On the macOS arm64 development machine it takes about 17 seconds.
+The run replays all unchanged mutation seeds and retained regression cases, then runs cases 0 to 199,999 of seed 1. It exits with code 0 when all checks pass. Windows and Linux CI compare the seed-set digest with the published report. CI prints the report on success and a generic message on failure. Rerun a failed check locally to get the input and diagnostics.
 
 | Option | Effect |
 | --- | --- |
 | `--seed N` | Run seed. The default is 1. |
-| `--first N`, `--cases N` | First case index and number of cases. The defaults are 0 and 200,000. |
-| `--time-limit SECONDS` | Time allowed for one case. The default is 10. |
+| `--first N`, `--cases N` | Nonnegative first case index and count. The defaults are 0 and 200,000. A count of 0 runs only the unchanged inputs. |
+| `--time-limit SECONDS` | Positive, finite time allowed to run all stages on one input. The default is 10 seconds. |
 | `--artifacts DIR` | Directory for the report, saved inputs and the progress file. The default is `artifacts/fuzz`. |
 | `--write-case INDEX FILE` | Write the input of one case to a file instead of running. |
 | `--minimize INPUT OUTPUT` | Remove bytes from an input while it still triggers the same defect. |
@@ -31,13 +31,13 @@ Each case opens one input from memory. Every eighth case uses a seekable stream.
 2. `ListAttachments`, then `ReadAttachment` and `CopyAttachmentTo` for the first eight attachments.
 3. `ListFileSpecifications`, then `ReadEmbeddedFile` for the first eight specifications.
 4. `TryCopyCatalogXmpTo`, `ReadInformation`, `ReadPageEvidence` and `InspectPdfA3Carrier`.
-5. `WriteWithAttachment` with a small text file, which runs the signature check and the update planning.
+5. `WriteWithAttachment` with a small text file. If the original attachments were listable, reopen the output, find the added file by its raw name-tree key and verify its payload. Compare each original attachment’s metadata, aliases and order, and the payload hashes of the files read in step 2.
 
 The run does not cover `RepairPdfA3Carrier`, the archival conversion options, the page writer or the TrueType parser for fonts that the caller supplies. It does not measure code coverage, and the mutations are not guided by it. The table of outcomes in the report shows how many cases reach each operation.
 
 ### Seeds
 
-The seeds are all PDFs of up to 100,000 bytes below `fixtures/`, read in ordinal path order, followed by three documents that the program builds. The report prints the number of seeds and a SHA-256 over their names and contents. Adding or changing a fixture changes the inputs of every case.
+The mutation seeds are all PDFs of up to 100,000 bytes below `fixtures/`, read in ordinal path order, followed by three documents that the program builds. The report prints the number of mutation seeds and a SHA-256 over their names and contents. Changing this set can change the inputs generated for the same run seed and case index.
 
 | Seeds | Count | Purpose |
 | --- | ---: | --- |
@@ -63,7 +63,7 @@ A case is a defect when one of the following happens:
 - `ReadAttachment` and `CopyAttachmentTo` return different bytes.
 - An accepted update does not start with the unchanged input, or loses an attachment that the input listed, or does not return the added file.
 
-The run saves the input of each distinct defect in the artifacts directory and exits with code 1. A case that exceeds the time limit ends the run with code 4. Before each case the program records the seed and index in `current-case.txt`. If the process ends inside a case, the next run finds that file, writes the input and exits with code 3.
+The run saves the input of each distinct defect in the artifacts directory and exits with code 1. A case that exceeds the time limit ends the run with code 4. Before running each input, the program records its identity in `current-case.txt`. If the process ends inside that case, the next run recovers the input and exits with code 3.
 
 ## Results
 
@@ -102,7 +102,7 @@ Defects: 0
 
 ## Regression cases
 
-The run replays every PDF in `regressions/` unchanged and also mutates it as a seed.
+The run replays every PDF in `regressions/` unchanged from memory and a stream. Regression files up to 100,000 bytes also participate in mutation.
 
 | Case | Origin | Defect |
 | --- | --- | --- |

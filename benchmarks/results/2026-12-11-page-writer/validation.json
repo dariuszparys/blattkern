@@ -1,0 +1,25 @@
+{
+  "verapdfImage": "verapdf/cli@sha256:d5ee329657cf9bc4b2400392dd54c7d0a0ce9980ff6fa2da5590eebeec007cdb",
+  "temurinImage": "eclipse-temurin@sha256:deee19a121792ea973a52def16ed7c845f981a594df0d6a2720023b0d1ea256b",
+  "mustangCliSha256": "42d7868cb68264874a7b8cab4c3587b03b23ccc7cd72373da917f66758bb9736",
+  "workloads": [
+    {
+      "id": "one-page",
+      "invoiceSha256": "e0ba0cbd578035823409096d12d15dd262ceffda2361196f125de0b7811b96eb",
+      "verapdf": "one-page/verapdf.xml",
+      "mustang": "one-page/mustang.xml"
+    },
+    {
+      "id": "two-page",
+      "invoiceSha256": "f3233de9feaa47e2e40d6f33447afc66c3fceecea7b13ab867174cb7a0517e25",
+      "verapdf": "two-page/verapdf.xml",
+      "mustang": "two-page/mustang.xml"
+    },
+    {
+      "id": "sixteen-page",
+      "invoiceSha256": "76521cdef4fe8760472e0a3079bf3d657f1bafb97eb0257660587390b6e57133",
+      "verapdf": "sixteen-page/verapdf.xml",
+      "mustang": "sixteen-page/mustang.xml"
+    }
+  ]
+}

@@ -2,6 +2,8 @@
 
 The optimized extractor meets both 50% targets on the frozen nine-PDF corpus. Both runs measured open and extract, first listing, and incremental append against the same inputs. [Release decision and reproduction commands](RELEASE-DECISION.md) · [Optimized measurements](results/2026-12-08-optimized/summary.md) · [Raw samples](results/2026-12-08-optimized/raw.csv) · [Pre-optimization measurements](results/2026-12-08/summary.md)
 
+The page-writing benchmark covers the 0.5.1 page writer and the hybrid writer of Raitung.Pdf 1.5.0. It reports time and allocations for page creation and for the attachment step, and the share of each carrier that the embedded font occupies. [Page-writing results and reproduction commands](PAGE-WRITING.md) · [Measurements](results/2026-12-11-page-writer/summary.md) · [Raw samples](results/2026-12-11-page-writer/raw.csv)
+
 ## Original Raitung extraction baseline
 
 On the 1,121-byte classic-xref fixture, Raitung’s `HybridPdf.Extract(byte[])` took **17.93 µs per extraction** and allocated **30,536 managed bytes per extraction** on the calling thread. These are medians of 31 batch averages measured on 2026-12-07. The result covers one warm, in-memory fixture and one implementation. [Raw observations](raitung-classic.csv)

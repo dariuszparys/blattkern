@@ -1,0 +1,4 @@
+runtime=.NET 10.0.14 arch=Arm64 server_gc=False stopwatch_frequency_hz=1000000000 samples=31 warmup_batches=2 raitung_pdf=1.5.0+02731414de5735b68b3918621029233ea22fd9c0 blattkern=0.5.1+8434af4c18646560e6278f08cb36f3e129f5b60d
+workload=one-page operations_per_sample=16
+workload=two-page operations_per_sample=16
+workload=sixteen-page operations_per_sample=8

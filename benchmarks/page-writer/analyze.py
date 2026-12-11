@@ -137,9 +137,9 @@ def render(directory, outputs, groups, rows, count, issues):
         out += [f"- {issue}" for issue in issues] + [""]
     else:
         out += [f"**VALID.** All {rows} measured batches reproduced the checked carrier or hybrid invoice byte for byte. "
-                "Every hybrid invoice passed Raitung's checks, veraPDF and Mustang outside the timed interval.", ""]
-    out += [f"The run measured {len(workloads)} workloads with {outputs['raitungPdf'].split('+')[0]} of Raitung.Pdf and "
-            f"{outputs['blattkern'].split('+')[0]} of Blattkern. Expected {count} samples for each of {len(STEPS)} steps "
+                "Every hybrid invoice passed Raitung’s checks, veraPDF and Mustang outside the timed interval.", ""]
+    out += [f"The run measured {len(workloads)} workloads with Raitung.Pdf {outputs['raitungPdf'].split('+')[0]} and "
+            f"Blattkern {outputs['blattkern'].split('+')[0]}. Expected {count} samples for each of {len(STEPS)} steps "
             f"per workload, {expected} rows in total. Observed {rows} CSV rows. "
             "[raw.csv](<raw.csv>) · [outputs.json](<outputs.json>) · [environment.json](<environment.json>)", "",
             f"Raw CSV SHA-256 `{hashlib.sha256((directory / 'raw.csv').read_bytes()).hexdigest()}`.", ""]
@@ -200,7 +200,7 @@ def render(directory, outputs, groups, rows, count, issues):
     out += ["## Embedded font program", "",
             f"The pinned font holds {number(font['glyphs'])} glyphs in {len(font['tables'])} tables, "
             f"and the writer embeds all {number(font['bytes'])} bytes. "
-            "The table lengths come from the font's table directory and exclude its header and padding.", "",
+            "The table lengths come from the font’s table directory and exclude its header and padding.", "",
             table(["Table", "Bytes", "Share of font"], ["---", "---:", "---:"],
                   [[f"`{entry['tag']}`", number(entry["bytes"]), percent(entry["bytes"], font["bytes"])] for entry in large]
                   + [[f"{len(small)} tables below 1% each", number(sum(entry["bytes"] for entry in small)),

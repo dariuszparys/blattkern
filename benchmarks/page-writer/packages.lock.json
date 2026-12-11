@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Blattkern": {
+        "type": "Direct",
+        "requested": "[0.5.1, 0.5.1]",
+        "resolved": "0.5.1",
+        "contentHash": "6pcDUa0acivfuF786RLzyKLoBrII7I5m4vfFOlxk6xTfEA6gVEbGkyz0CW3tRRKPXTMoO5IS4Ft9Rz2Zb1aYGw=="
+      },
+      "Raitung.Pdf": {
+        "type": "Direct",
+        "requested": "[1.5.0, 1.5.0]",
+        "resolved": "1.5.0",
+        "contentHash": "9qV0rPvOaQMS4LvnUd29Kt7eSMZc0g7KRnxZC7qU/w/VCDdzy1UyXEQsSaTArRn924ZS4Me4uIJoyJY91S43KA==",
+        "dependencies": {
+          "Blattkern": "[0.5.1]",
+          "Raitung": "1.5.0"
+        }
+      },
+      "Raitung": {
+        "type": "Transitive",
+        "resolved": "1.5.0",
+        "contentHash": "VyU2NEXsKIfsIb/1n/Lw/MXHP25Pv/+8vlR1meE8kC23hFVmtySe7lcC2WQLUUaOTqoNRYDCvbnxJfuTxA1DtQ=="
+      }
+    }
+  }
+}

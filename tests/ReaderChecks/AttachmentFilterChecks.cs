@@ -35,6 +35,8 @@ internal static class AttachmentFilterChecks
         CheckError("/A85", "uuuuu~>"u8.ToArray(), PdfErrorCode.MalformedPdf);
         CheckError("[/AHx /Fl]", "789c6b60f80f00028201>"u8.ToArray(), PdfErrorCode.MalformedPdf);
         CheckError("[/AHx /Fl]", "789c6b60f80f000282018000>"u8.ToArray(), PdfErrorCode.MalformedPdf);
+        // A zlib header that asks for a preset dictionary, which the runtime reports with a non-public exception type.
+        CheckError("/FlateDecode", [0x78, 0x20, 0, 0, 0, 1, 0x03, 0], PdfErrorCode.MalformedPdf);
         TestEarlyAsciiTerminator();
         TestFileSelection();
     }

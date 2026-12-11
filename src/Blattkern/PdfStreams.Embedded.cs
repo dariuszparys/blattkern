@@ -233,6 +233,7 @@ internal static partial class PdfStreams
     {
         private readonly byte[] chunk = new byte[FilterChunkSize];
         private int offset, length;
+        private long delivered;
         public bool HasData()
         {
             if (offset < length) return true;
@@ -248,6 +249,8 @@ internal static partial class PdfStreams
             int remaining = length - offset;
             int count = Math.Min(remaining > 1 ? remaining - 1 : 1, buffer.Length);
             chunk.AsSpan(offset, count).CopyTo(buffer);
+            RejectPresetDictionary(buffer[..count], delivered);
+            delivered += count;
             offset += count;
             return count;
         }

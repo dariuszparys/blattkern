@@ -45,6 +45,10 @@ jobs:
         run: |
           dotnet run --project tests/ReaderChecks -c Release --no-build -- fixtures
           dotnet run --project tests/WriterChecks -c Release --no-build -- fixtures
+      - name: Check the reader corpus against the published results
+        run: dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
+      - name: Fuzz the reader with the fixed seed and case budget
+        run: dotnet run --project tests/ReaderFuzz -c Release --no-build -- fixtures
       - name: Verify fresh pages with qpdf and Poppler
         if: runner.os == 'Linux'
         run: |

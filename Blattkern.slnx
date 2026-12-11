@@ -1,6 +1,8 @@
 <Solution>
   <Project Path="src/Blattkern/Blattkern.csproj" />
   <Project Path="src/Blattkern.Cli/Blattkern.Cli.csproj" />
+  <Project Path="tests/CorpusChecks/CorpusChecks.csproj" />
   <Project Path="tests/ReaderChecks/ReaderChecks.csproj" />
+  <Project Path="tests/ReaderFuzz/ReaderFuzz.csproj" />
   <Project Path="tests/WriterChecks/WriterChecks.csproj" />
 </Solution>

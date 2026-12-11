@@ -104,7 +104,7 @@ Refusals distinguish unavailable bytes, prohibited embedding, unsupported fonts,
 | Attachment filters | `ReadAttachment`, `CopyAttachmentTo` and `ReadEmbeddedFile` accept unfiltered data and chains of up to eight FlateDecode, ASCIIHexDecode, ASCII85Decode or LZWDecode filters, including their short names. Attachment decoding supports predictor 1 and LZW EarlyChange 0 or 1. |
 | Xref stream predictors | PNG predictors 10–15 for 8-bit, single-component rows |
 | Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
-| Encryption | Reading only, with `OpenReadOnlyWithEmptyPassword`: Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table |
+| Encryption | Reading only, with `OpenReadOnlyWithEmptyPassword`: Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table. `Open` and `OpenReadOnlyWithEmptyPassword` refuse any other encrypted input with `ProtectedDocument`. |
 
 The incremental writer refuses encrypted and signed input. A linearized input gets an ordinary incremental update, so the result is a valid PDF that is no longer linearized. Rendering, editing existing page content, forms, signing and structural recovery of damaged files are outside the library's scope.
 
@@ -118,7 +118,7 @@ using var pdf = PdfDocument.Open("carrier.pdf", options: options);
 var inspection = pdf.InspectPdfA3Carrier();
 ```
 
-Blattkern enforces independent byte, depth and object limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. The parser has not been fuzzed yet. It accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB. Each filter stage can produce up to 64 MiB and counts toward that total. ASCIIHex, ASCII85, LZW and multi-filter attachments also have a 64 MiB encoded-input limit. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
+Blattkern enforces independent byte, depth and object limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. A repeatable fuzz run checks the reader on every build. [Fuzz scope and results](https://github.com/dariuszparys/blattkern/blob/main/fixtures/fuzz/README.md) It accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB. Each filter stage can produce up to 64 MiB and counts toward that total. ASCIIHex, ASCII85, LZW and multi-filter attachments also have a 64 MiB encoded-input limit. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
 
 PDF processing failures raise `PdfException`. Its `Code` is `MalformedPdf`, `UnsupportedFeature`, `LimitExceeded`, `ProtectedDocument` or `DuplicateAttachment`. Reader and incremental writer operations accept a `CancellationToken`. When measuring or drawing text, `PdfTextException` identifies an unsupported scalar, missing glyph or malformed UTF-16 sequence and gives its UTF-16 index.
 

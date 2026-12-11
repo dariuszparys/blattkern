@@ -41,6 +41,8 @@ jobs:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
       - name: Build the Release solution
         run: dotnet build Blattkern.slnx -c Release
+      - name: Test page-writing benchmark runner and evidence checks
+        run: ${{ matrix.python }} -m unittest discover -s benchmarks/page-writer
       - name: Check reader and writer APIs
         run: |
           dotnet run --project tests/ReaderChecks -c Release --no-build -- fixtures

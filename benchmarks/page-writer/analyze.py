@@ -12,6 +12,7 @@ from statistics import median
 
 
 STEPS = ("pages", "attach", "end-to-end")
+REQUIRED_WORKLOADS = {"one-page", "two-page", "sixteen-page"}
 HEADER = "workload,step,sample,operations,stopwatch_frequency_hz,elapsed_ticks,managed_bytes,status,error".split(",")
 FIELD_COUNT = 8
 MAX_LONG = 2**63 - 1
@@ -218,18 +219,37 @@ def render(directory, outputs, groups, rows, count, issues):
     return "\n".join(out)
 
 
+def check_environment(path, samples):
+    environment = json.loads(path.read_bytes())
+    if not isinstance(environment, dict):
+        raise ValueError("Expected a run record in environment.json.")
+    for key in ("harnessCommit", "sdk", "runtime", "architecture", "configuration", "mode"):
+        if not isinstance(environment.get(key), str) or not environment[key].strip():
+            raise ValueError(f"Expected a nonempty {key} in environment.json.")
+    for key in ("machine", "packages", "runtimeSettings"):
+        if not isinstance(environment.get(key), dict) or not environment[key]:
+            raise ValueError(f"Expected a nonempty {key} record in environment.json.")
+    if environment.get("samples") != samples:
+        raise ValueError(f"Expected {samples} samples per step in environment.json.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("results", type=Path, help="directory with raw.csv, outputs.json, validation.json and the reports")
+    parser.add_argument("results", type=Path,
+                        help="directory with raw.csv, outputs.json, environment.json, validation.json and the reports")
     parser.add_argument("--samples", type=int, default=31)
     parser.add_argument("--output", type=Path, help="write the Markdown summary here instead of standard output")
     args = parser.parse_args()
     try:
+        check_environment(args.results / "environment.json", args.samples)
         outputs = json.loads((args.results / "outputs.json").read_bytes())
         validation = json.loads((args.results / "validation.json").read_bytes())
         batch_sizes = {w["id"]: w["operationsPerSample"] for w in outputs["workloads"]}
-        if not batch_sizes or len(batch_sizes) != len(outputs["workloads"]):
+        if len(batch_sizes) != len(outputs["workloads"]):
             raise ValueError("Expected uniquely named workloads in outputs.json.")
+        missing = REQUIRED_WORKLOADS.difference(batch_sizes)
+        if missing:
+            raise ValueError(f"Missing required workloads in outputs.json: {', '.join(sorted(missing))}")
         groups, issues, rows = read_samples(args.results / "raw.csv", batch_sizes, args.samples)
         validated = {entry["id"]: entry for entry in validation["workloads"]}
         for workload in outputs["workloads"]:

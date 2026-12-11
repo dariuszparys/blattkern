@@ -76,9 +76,9 @@ You need Git, tar, Python 3.10 or later, the .NET 10 SDK, access to nuget.org an
    python3 benchmarks/page-writer/run.py
    ```
 
-   The runner restores the locked packages, measures the three workloads, runs both validators and writes `summary.md`. Each run gets a new directory under `artifacts/benchmarks/`, and the runner prints its path. To choose the directory, pass a path as the argument. Each workload’s subdirectory contains `carrier.pdf`, `invoice.pdf` and the validator reports. The runner exits with 0 when the evidence is complete and every check passed. [Runner](page-writer/run.py)
+   The runner restores the locked packages, measures the three workloads, runs both validators and writes `summary.md`. Each run gets a new directory under `artifacts/benchmarks/`, and the runner prints its path. To choose the directory, pass a new or empty directory as the argument. Each workload’s subdirectory contains `carrier.pdf`, `invoice.pdf` and the validator reports. The runner exits with 0 when the evidence is complete and every check passed. [Runner](page-writer/run.py)
 
-To check the committed evidence without rerunning the benchmark, run the analysis from the repository root. It prints the summary and exits with 0 for valid evidence and 2 for missing samples or a failed check. [Analysis script](page-writer/analyze.py)
+To check the committed evidence without rerunning the benchmark, run the analysis from the repository root. It requires the environment record and checks samples and validator reports for all three workloads. It exits with 0 for valid evidence and 2 for incomplete or invalid evidence. [Analysis script](page-writer/analyze.py)
 
 ```sh
 python3 benchmarks/page-writer/analyze.py benchmarks/results/2026-12-11-page-writer --samples 31

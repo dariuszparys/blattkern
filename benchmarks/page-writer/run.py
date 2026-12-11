@@ -19,7 +19,6 @@ SOURCES = (PROJECT, "fixtures/fonts", "pilot/fixtures/factur-x.xml", "tests/Hand
            "tests/RaitungHandoff/HandoffChecks.cs", "tests/handoff_conformance.py")
 # Disable tiering as in the attachment benchmarks. Both steps share these GC and JIT settings.
 RUNTIME_SETTINGS = {"DOTNET_TieredCompilation": "0", "DOTNET_gcServer": "0", "DOTNET_ReadyToRun": "1"}
-RESULTS = ("raw.csv", "outputs.json", "runner.log", "environment.json", "validation.json", "summary.md")
 
 
 def run(*command):
@@ -41,6 +40,13 @@ def machine():
     return dict(os=platform.platform(), cpu=platform.processor(), logicalCores=os.cpu_count())
 
 
+def load_average():
+    try:
+        return list(os.getloadavg())
+    except (AttributeError, OSError):
+        return None  # The host may not expose load averages.
+
+
 def export(revision, destination):
     """Extract the committed harness and inputs, so that the recorded revision identifies what ran."""
     archive = subprocess.Popen(["git", "-C", ROOT, "archive", revision, *SOURCES], stdout=subprocess.PIPE)
@@ -51,7 +57,7 @@ def export(revision, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path, nargs="?", help="new results directory (default: under artifacts/benchmarks)")
+    parser.add_argument("output", type=Path, nargs="?", help="new or empty results directory (default: under artifacts/benchmarks)")
     parser.add_argument("--samples", type=int, default=31, help="odd number of measured batches per step, at least 15")
     args = parser.parse_args()
     if not os.environ.get("MUSTANG_JAR"):
@@ -60,12 +66,11 @@ def main():
     if args.output:
         args.output.mkdir(parents=True, exist_ok=True)
         out = args.output.resolve()
+        if any(out.iterdir()):
+            parser.error(f"Choose a new or empty results directory to preserve the contents of {out}.")
     else:
         (ROOT / "artifacts/benchmarks").mkdir(parents=True, exist_ok=True)
         out = Path(mkdtemp(prefix="page-writer.", dir=ROOT / "artifacts/benchmarks"))
-    for result in RESULTS:
-        if (out / result).exists():
-            parser.error(f"Choose a new results directory to preserve {out / result}.")
     print(f"Recording results in {out}", file=sys.stderr)
 
     revision = run("git", "-C", ROOT, "rev-parse", "HEAD")
@@ -84,10 +89,10 @@ def main():
             startedUtc=datetime.now(timezone.utc).isoformat(timespec="seconds"), harnessCommit=revision,
             packages={name: dict(version=entry["resolved"], contentHash=entry["contentHash"]) for name, entry in locked.items()},
             sdk=run("dotnet", "--version"), architecture=platform.machine(), machine=machine(),
-            loadAverageAtStart=list(os.getloadavg()), configuration="Release", mode="JIT", samples=args.samples,
+            loadAverageAtStart=load_average(), configuration="Release", mode="JIT", samples=args.samples,
             runtimeSettings=RUNTIME_SETTINGS)
 
-        with (out / "runner.log").open("wb") as log:
+        with (out / "runner.log").open("xb") as log:
             status = subprocess.run(
                 ["dotnet", harness, source / "fixtures/fonts/Lato-Regular.ttf", source / "pilot/fixtures/factur-x.xml",
                  out, str(args.samples)], stderr=log, env=os.environ | RUNTIME_SETTINGS).returncode

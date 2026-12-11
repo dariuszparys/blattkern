@@ -1,0 +1,43 @@
+{
+  "startedUtc": "2026-12-11T09:17:19+00:00",
+  "harnessCommit": "3d2ebbedbfbe41a411823a6f2892acd25f37d4f8",
+  "packages": {
+    "Blattkern": {
+      "version": "0.5.1",
+      "contentHash": "6pcDUa0acivfuF786RLzyKLoBrII7I5m4vfFOlxk6xTfEA6gVEbGkyz0CW3tRRKPXTMoO5IS4Ft9Rz2Zb1aYGw=="
+    },
+    "Raitung.Pdf": {
+      "version": "1.5.0",
+      "contentHash": "9qV0rPvOaQMS4LvnUd29Kt7eSMZc0g7KRnxZC7qU/w/VCDdzy1UyXEQsSaTArRn924ZS4Me4uIJoyJY91S43KA=="
+    },
+    "Raitung": {
+      "version": "1.5.0",
+      "contentHash": "VyU2NEXsKIfsIb/1n/Lw/MXHP25Pv/+8vlR1meE8kC23hFVmtySe7lcC2WQLUUaOTqoNRYDCvbnxJfuTxA1DtQ=="
+    }
+  },
+  "sdk": "10.0.114",
+  "architecture": "arm64",
+  "machine": {
+    "os": "macOS 27.2",
+    "build": "26B123",
+    "model": "Mac17,9",
+    "cpu": "Apple M5 Pro",
+    "logicalCores": 18,
+    "physicalCores": 18,
+    "ramBytes": 68719476736
+  },
+  "loadAverageAtStart": [
+    2.00732421875,
+    2.107421875,
+    2.1376953125
+  ],
+  "configuration": "Release",
+  "mode": "JIT",
+  "samples": 31,
+  "runtimeSettings": {
+    "DOTNET_TieredCompilation": "0",
+    "DOTNET_gcServer": "0",
+    "DOTNET_ReadyToRun": "1"
+  },
+  "runtime": ".NET 10.0.14"
+}

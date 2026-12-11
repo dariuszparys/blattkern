@@ -41,6 +41,8 @@ jobs:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
       - name: Build the Release solution
         run: dotnet build Blattkern.slnx -c Release
+      - name: Test page-writing benchmark runner and evidence checks
+        run: ${{ matrix.python }} -m unittest discover -s benchmarks/page-writer
       - name: Check reader and writer APIs
         run: |
           dotnet run --project tests/ReaderChecks -c Release --no-build -- fixtures
@@ -187,6 +189,9 @@ jobs:
           python3 tests/raitung_handoff.py artifacts/handoff/packed --package artifacts/package
           cmp artifacts/handoff/{managed,packed}/carrier.pdf
           cmp artifacts/handoff/{managed,packed}/invoice.pdf
+      - name: Check that the page-writing benchmark still runs and validates
+        # Hosted runners give unrepresentative timings. This run checks the harness, its outputs and the evidence format.
+        run: python3 benchmarks/page-writer/run.py "$RUNNER_TEMP/page-writer-benchmark" --samples 15
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

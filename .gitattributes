@@ -9,3 +9,4 @@ pilot/reports/*.xml text eol=lf
 pilot/reports/*.json text eol=lf
 benchmarks/results/**/*.csv text eol=lf
 benchmarks/results/**/*.json text eol=lf
+benchmarks/results/**/*.xml text eol=lf

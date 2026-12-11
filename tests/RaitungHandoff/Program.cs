@@ -12,47 +12,11 @@ string raitungVersion = RequireRelease(typeof(HybridPdf).Assembly, "1.2.0+1eb3f5
 string blattkernVersion = RequireRelease(typeof(PdfDocument).Assembly, "0.3.0+0af88714285037cdc7dc6054a578e9cc6c5597a0");
 byte[] carrier = File.ReadAllBytes(carrierPath);
 byte[] xml = File.ReadAllBytes(xmlPath);
-var problems = HybridPdf.Check(carrier);
-if (problems.Count != 0)
-    throw new InvalidDataException($"Raitung rejected the carrier: {string.Join(", ", problems)}");
-using (var document = PdfDocument.Open(carrier))
-{
-    var pages = document.ReadPageEvidence();
-    if (pages.Count != 2)
-        throw new InvalidDataException($"Expected two carrier pages, found {pages.Count}.");
-    foreach (var page in pages)
-    {
-        if (page.Error is not null)
-            throw new InvalidDataException($"Could not read carrier page {page.Number}: {page.ErrorMessage}");
-    }
-    if (document.ListAttachments().Count != 0)
-        throw new InvalidDataException("The ordinary carrier already has an attachment.");
-}
+HandoffChecks.RequireCarrier(carrier, pageCount: 2);
 
 var timestamp = new DateTimeOffset(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
 byte[] hybrid = HybridPdf.Create(carrier, xml, new HybridPdfOptions { Timestamp = timestamp });
-var extracted = HybridPdf.Extract(hybrid);
-if (extracted is not { IsAssociatedFile: true, FileName: "factur-x.xml", Relationship: AttachmentRelationship.Alternative }
-    || !extracted.Xml.Span.SequenceEqual(xml))
-    throw new InvalidDataException("The associated invoice attachment differs from the original CII fixture.");
-
-var expectedPages = new Dictionary<string, int>
-{
-    ["BT-1"] = 1, ["BT-2"] = 1, ["BT-9"] = 1, ["BT-31"] = 1, ["BT-84"] = 1,
-    ["BT-109"] = 2, ["BT-110"] = 2, ["BT-112"] = 2
-};
-var consistency = HybridPdf.CheckConsistency(hybrid);
-foreach (var check in consistency.Checks)
-{
-    if (!expectedPages.Remove(check.Term, out int page))
-        throw new InvalidDataException($"Unexpected visible-field check for {check.Term}.");
-    if (check.Outcome != PdfConsistencyOutcome.Found)
-        throw new InvalidDataException($"{check.Term} ({check.XmlValue}): {check.Outcome}. {check.Message}");
-    if (check.Page != page)
-        throw new InvalidDataException($"{check.Term} ({check.XmlValue}) expected on page {page}, found on page {check.Page}.");
-}
-if (!consistency.IsConsistent || expectedPages.Count != 0)
-    throw new InvalidDataException($"Visible comparison {consistency.Status}. Missing checks: {string.Join(", ", expectedPages.Keys)}.");
+var (extracted, consistency) = HandoffChecks.RequireInvoice(hybrid, xml, sellerPage: 1, totalsPage: 2);
 
 var report = new
 {
@@ -61,7 +25,7 @@ var report = new
     timestamp,
     carrierSha256 = Convert.ToHexStringLower(SHA256.HashData(carrier)),
     hybridSha256 = Convert.ToHexStringLower(SHA256.HashData(hybrid)),
-    preflightProblems = problems.Count,
+    preflightProblems = 0,
     extractedBytes = extracted.Xml.Length,
     extractedSha256 = Convert.ToHexStringLower(SHA256.HashData(extracted.Xml.Span)),
     consistency = consistency.Status.ToString(),

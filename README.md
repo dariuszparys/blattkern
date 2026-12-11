@@ -103,8 +103,19 @@ The layout checks require qpdf and Poppler’s `pdfdetach`. They append twice on
 
 The opt-in Raitung pilot includes the German EN 16931 invoice, PDF/A-3b carrier, incremental result and validation reports. Its adapter and validators are separate from the library package. [Pilot and reproduction instructions](pilot/README.md)
 
+## Qualify the reader
+
+```sh
+dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
+dotnet run --project tests/ReaderFuzz -c Release --no-build -- fixtures
+```
+
+The corpus check runs 32 redistributable PDFs from independent producers through the public reader API. It compares each result with expectations recorded from qpdf and pypdf and with the published report. Of the 32 files, 23 pass every operation, 3 return documented refusals, and 6 fail at least one operation although qpdf and pypdf read them. [Corpus, provenance and results](fixtures/corpus/README.md)
+
+The fuzz run derives 200,000 inputs from a fixed seed and replays the retained regression cases. Any failure other than `PdfException`, a case that exceeds its time or allocation limit, or an update that changes the input bytes fails the run. [Fuzz scope, budget and results](fixtures/fuzz/README.md)
+
 ## License
 
-Apache-2.0. Parts of the PDF/A-3 content inspector are adapted from Raitung, also under Apache-2.0. [License](LICENSE) · [Notice](NOTICE)
+Apache-2.0. Parts of the PDF/A-3 content inspector are adapted from Raitung, also under Apache-2.0. The third-party PDFs in `fixtures/corpus/files` keep their upstream licenses (CC BY-SA 4.0, CC BY 4.0 or Apache-2.0), which the corpus records for each source. They are not part of the NuGet package. [License](LICENSE) · [Notice](NOTICE) · [Corpus provenance and terms](fixtures/corpus/README.md#provenance-and-redistribution-terms)
 
 Report vulnerabilities privately, not as issues. [Security policy](SECURITY.md)

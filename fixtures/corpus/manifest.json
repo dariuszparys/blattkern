@@ -1,0 +1,1238 @@
+{
+  "schemaVersion": 1,
+  "expectationTools": {
+    "pikepdf": "10.18.4",
+    "qpdf": "12.4.2",
+    "pypdf": "7.3.1"
+  },
+  "sources": {
+    "py-pdf": {
+      "repository": "https://github.com/py-pdf/sample-files",
+      "commit": "ef81aaf7595f8662f063375a9cd5cb6671ffb295",
+      "license": "CC-BY-SA-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+      "attribution": "py-pdf sample-files contributors",
+      "terms": "The repository README places every PDF under CC-BY-SA-4.0."
+    },
+    "pdf-association": {
+      "repository": "https://github.com/pdf-association/pdf20examples",
+      "commit": "c20f2c17bfcc4baab7cfe62e70fae64caf14d5fa",
+      "license": "CC-BY-SA-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+      "attribution": "PDF Association",
+      "terms": "LICENSE.md provides the example files under CC BY-SA 4.0."
+    },
+    "verapdf": {
+      "repository": "https://github.com/veraPDF/veraPDF-corpus",
+      "commit": "bb75f4f0073d9350dfd058c0162a367e6fadf25e",
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "veraPDF Consortium",
+      "terms": "The repository README licenses the corpus under CC BY 4.0."
+    },
+    "mustang": {
+      "repository": "https://github.com/ZUGFeRD/mustangproject",
+      "commit": "9728e23956a93bf312dfde66aaded2cd415c6484",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "attribution": "Mustangproject, Copyright 2014 Jochen Staerk",
+      "terms": "Project test resources with fictitious parties, covered by the repository's Apache-2.0 LICENSE and NOTICE."
+    },
+    "qpdf": {
+      "repository": "https://github.com/qpdf/qpdf",
+      "commit": "ef1d5e746fff340928cbc8ee4dffe82074abbbc7",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
+      "attribution": "qpdf, copyright (c) 2005-2021 Jay Berkenbilt, 2022-2026 Jay Berkenbilt and Manfred Holger",
+      "terms": "Test-suite files written for qpdf, covered by the repository's Apache-2.0 license."
+    }
+  },
+  "fixtures": [
+    {
+      "id": "fpdf2-annotations",
+      "file": "files/fpdf2-annotations.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "024-annotations/annotated_pdf.pdf",
+      "producer": "produced by FPDF2",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.6, classic xref table",
+      "bytes": 1833,
+      "sha256": "c327f921abfba23a5c42d5c429ba99ded1cf5511521003aba6d2aff9c940d9cc",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": "Annotated PDF",
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": "created by Martin Thoma",
+          "producer": "produced by FPDF2"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Some text."
+        }
+      }
+    },
+    {
+      "id": "ghostscript-pdfa",
+      "file": "files/ghostscript-pdfa.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "021-pdfa/crazyones-pdfa.pdf",
+      "producer": "GPL Ghostscript 10.00.0",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.4, classic xref table",
+      "bytes": 16368,
+      "sha256": "f05f2738a1fa8c1d2e1147881fe1a62516a7f8caaf784067790731f56df626c4",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": "",
+          "author": "",
+          "subject": "",
+          "keywords": "",
+          "creator": "",
+          "producer": "GPL Ghostscript 10.00.0"
+        },
+        "xmp": {
+          "bytes": 1486,
+          "sha256": "0580232638eaf17bd495117e9c5f5adf687d31f861f2442b71a117b48c6722db"
+        },
+        "attachments": [],
+        "text": {
+          "1": "The Crazy Ones"
+        }
+      }
+    },
+    {
+      "id": "imagemagick-lzw",
+      "file": "files/imagemagick-lzw.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "007-imagemagick-images/imagemagick-lzw.pdf",
+      "producer": "https://imagemagick.org",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.7, classic xref table",
+      "bytes": 2678,
+      "sha256": "ee7ce5f301920761371b0a2537634c39b9a8cd2ab578dee4c17056da297628d8",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": "imagemagick-lzw\u0000",
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": "https://imagemagick.org"
+        },
+        "xmp": null,
+        "attachments": []
+      }
+    },
+    {
+      "id": "libreoffice-form",
+      "file": "files/libreoffice-form.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "012-libreoffice-form/libreoffice-form.pdf",
+      "producer": "LibreOffice 6.4",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.5, classic xref table",
+      "bytes": 34186,
+      "sha256": "9105eeef8c8cafdb141b7edd768a5e08adffe320d1d4f89e1a7112a2b37d1c57",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": "Writer",
+          "producer": "LibreOffice 6.4"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Example for a Form"
+        }
+      }
+    },
+    {
+      "id": "libreoffice-password",
+      "file": "files/libreoffice-password.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "005-libreoffice-writer-password/libreoffice-writer-password.pdf",
+      "producer": "LibreOffice 6.4",
+      "producerEvidence": "Info /Producer, read with the user password",
+      "structure": "PDF 1.5, classic xref table, encrypted (Standard revision 3)",
+      "bytes": 12783,
+      "sha256": "3e333bff0196d0c5320f40cdd1b7a3abd21b316de79de3c0f9083accdaef9358",
+      "userPassword": "openpassword",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "encryption": {
+          "revision": 3,
+          "version": 2,
+          "streams": "none"
+        },
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": "Writer",
+          "producer": "LibreOffice 6.4"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Lorem ipsum dolor sit amet"
+        }
+      },
+      "refusals": {
+        "open": {
+          "code": "ProtectedDocument",
+          "documented": "`Open` rejects encrypted input (`ProtectedDocument`). [Reader rule 2](../../docs/TECHNICAL-SPEC.md#reader-rules)"
+        },
+        "emptyPassword": {
+          "code": "ProtectedDocument",
+          "documented": "`OpenReadOnlyWithEmptyPassword` reads Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table, and refuses other encrypted input with `ProtectedDocument`. [Supported input](../../src/Blattkern/README.md#supported-input) This file uses revision 3 (RC4) and a user password."
+        }
+      }
+    },
+    {
+      "id": "libreoffice-writer",
+      "file": "files/libreoffice-writer.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "002-trivial-libre-office-writer/002-trivial-libre-office-writer.pdf",
+      "producer": "LibreOffice 6.4",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.5, classic xref table",
+      "bytes": 12609,
+      "sha256": "fc67ce4f76ffb44e818ebe4f673dbeb6002ad93a59f3856ff14fb1d3625f10a5",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": "Writer",
+          "producer": "LibreOffice 6.4"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Lorem ipsum dolor sit amet"
+        }
+      }
+    },
+    {
+      "id": "mustang-facturx",
+      "file": "files/mustang-facturx.pdf",
+      "source": "mustang",
+      "upstreamPath": "library/src/test/resources/MustangBeispiel20221026.pdf",
+      "producer": "weclapp (via mustangproject.org 2.5.3.weclapp1)",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.4, classic xref table",
+      "bytes": 77162,
+      "sha256": "98a694e3eaca6c7e37a85cba73a640977c121c01549e09182836b433d8d53a18",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": "Karsten Kunde (karsten.kunde@example.com)",
+          "producer": "weclapp (via mustangproject.org 2.5.3.weclapp1)"
+        },
+        "xmp": {
+          "bytes": 4311,
+          "sha256": "cdbddfb0bd84ac378dee5816418d74aeeac77742b22386de5ef6a559a5169f7c"
+        },
+        "attachments": [
+          {
+            "displayName": "factur-x.xml",
+            "mediaType": "text/xml",
+            "relationship": "Alternative",
+            "declaredSize": 8323,
+            "bytes": 8323,
+            "sha256": "05adb685ec43b1e4c57f97b8b4b73df72cf54e1d7ed77487818e28c97361b986"
+          }
+        ],
+        "text": {
+          "1": "Beispiel AG"
+        }
+      }
+    },
+    {
+      "id": "mustang-zugferd",
+      "file": "files/mustang-zugferd.pdf",
+      "source": "mustang",
+      "upstreamPath": "library/src/test/resources/MustangGnuaccountingBeispielRE-20170509_505.pdf",
+      "producer": "My Application (via mustangproject.org 1.6.1-SNAPSHOT)",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.4, classic xref table",
+      "bytes": 161316,
+      "sha256": "f6bb9d49def4ab4453b43812007b412ea88ae0709fac6502efa29147afc24584",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": "Test",
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": "My Application (via mustangproject.org 1.6.1-SNAPSHOT)"
+        },
+        "xmp": {
+          "bytes": 4102,
+          "sha256": "71fcbc28a2920f3b875b999112f0ae94d75cdec81c759bf1c9d72154e7f137d7"
+        },
+        "attachments": [
+          {
+            "displayName": "ZUGFeRD-invoice.xml",
+            "mediaType": "text/xml",
+            "relationship": "Alternative",
+            "declaredSize": 8515,
+            "bytes": 8515,
+            "sha256": "b65f6b610253c409d1bfa8a414fe309b585bf6ad3c281b8dd289268401df7bc9"
+          }
+        ],
+        "text": {
+          "1": "Kundennummer"
+        }
+      }
+    },
+    {
+      "id": "pdfa-incremental-2.0",
+      "file": "files/pdfa-incremental-2.0.pdf",
+      "source": "pdf-association",
+      "upstreamPath": "PDF 2.0 via incremental save.pdf",
+      "producer": "Hand-edited example",
+      "producerEvidence": "upstream README",
+      "structure": "PDF 1.7, classic xref table, 2 revisions",
+      "bytes": 5607,
+      "sha256": "9b25d59d07034634a990e79db6ef82b9f86769d9b94d8d8635f20d06aaec9d18",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 2449,
+          "sha256": "c2355d10909210ebfa0e6f1dc8098ddeecb4c016ad2019225aec6d5fb232eab5"
+        },
+        "attachments": [],
+        "text": {
+          "1": "PDF 2.0 Words Have Spacing"
+        }
+      }
+    },
+    {
+      "id": "pdfa-offset-start-2.0",
+      "file": "files/pdfa-offset-start-2.0.pdf",
+      "source": "pdf-association",
+      "upstreamPath": "PDF 2.0 with offset start.pdf",
+      "producer": "Hand-edited example",
+      "producerEvidence": "upstream README",
+      "structure": "PDF 2.0, header at offset 656, xref stream",
+      "bytes": 5264,
+      "sha256": "a5b92313770f16ba1db649ccdc97d42f7744659c691897538734eebdc1bc9e9a",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 2409,
+          "sha256": "d185149a7c451c720032082b65a123139f32b4ebc80b918edbd7edb7523c3eb0"
+        },
+        "attachments": [],
+        "text": {
+          "1": "This is a PDF 2.0 document"
+        }
+      },
+      "refusals": {
+        "open": {
+          "code": "MalformedPdf",
+          "documented": "Each input represents a complete PDF starting at offset zero. This file has 656 bytes of other data before its header. [Opening](../../docs/TECHNICAL-SPEC.md#3-public-api)"
+        }
+      }
+    },
+    {
+      "id": "pdfa-simple-2.0",
+      "file": "files/pdfa-simple-2.0.pdf",
+      "source": "pdf-association",
+      "upstreamPath": "Simple PDF 2.0 file.pdf",
+      "producer": "Datalogics example, hand-edited",
+      "producerEvidence": "XMP pdf:Producer and upstream README",
+      "structure": "PDF 2.0, classic xref table",
+      "bytes": 5211,
+      "sha256": "296d2a0b2ce19b606f29265694f194a754fbc61783982b5b8d730e8637482236",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 2351,
+          "sha256": "c30624af19dfa1edb66dc1e695544cd364acf5efe9b29a5b3b3a2f1e227b1cdc"
+        },
+        "attachments": [],
+        "text": {
+          "1": "Hello World"
+        }
+      }
+    },
+    {
+      "id": "pdfa-utf8-2.0",
+      "file": "files/pdfa-utf8-2.0.pdf",
+      "source": "pdf-association",
+      "upstreamPath": "pdf20-utf8-test.pdf",
+      "producer": "By hand",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 2.0, classic xref table",
+      "bytes": 13926,
+      "sha256": "a7ca717ef062df0a65e58487d26358c81424b76084a2000ca1c74b9e5776b7a1",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": "表ポあA鷗ŒéＢ逍Üßªąñ丂㐀𠀀",
+          "author": "Peter Wyatt",
+          "subject": "PDF 2.0 UTF-8 test file",
+          "keywords": null,
+          "creator": "By hand",
+          "producer": "By hand"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Some paragraph text."
+        }
+      }
+    },
+    {
+      "id": "pdftex-four-pages",
+      "file": "files/pdftex-four-pages.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "004-pdflatex-4-pages/pdflatex-4-pages.pdf",
+      "producer": "pdfTeX-1.40.23",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.5, xref stream, object streams",
+      "bytes": 24607,
+      "sha256": "f17a09190ad8a04964d78115d8ba7fc7a298557274fa14932ba58612342b7dec",
+      "expected": {
+        "open": "ok",
+        "pages": 4,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": "TeX",
+          "producer": "pdfTeX-1.40.23"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Hello, here is some text without a meaning.",
+          "2": "Is there no information?"
+        }
+      }
+    },
+    {
+      "id": "pdftex-minimal",
+      "file": "files/pdftex-minimal.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "001-trivial/minimal-document.pdf",
+      "producer": "pdfTeX-1.40.23",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.5, xref stream, object streams",
+      "bytes": 16978,
+      "sha256": "f723638db6e763cf4ccadad38a3d38a02d9ecab95dab1f0bbf00e801991b5f92",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": "TeX",
+          "producer": "pdfTeX-1.40.23"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Lorem ipsum dolor sit amet"
+        }
+      }
+    },
+    {
+      "id": "pymupdf-xmp",
+      "file": "files/pymupdf-xmp.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "020-xmp/output_with_metadata_pymupdf.pdf",
+      "producer": "PyMuPDF",
+      "producerEvidence": "upstream generator script 020-xmp/main.py",
+      "structure": "PDF 1.3, classic xref table",
+      "bytes": 2097,
+      "sha256": "8e52052b0d7242a6d3df844e0f24ed3c09ca36440761d1b00f85bbabc15f7369",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 1042,
+          "sha256": "7173add2ae91b436d07300a09b6e279ea401b484db1092a38ca507f6c7cf2855"
+        },
+        "attachments": [],
+        "text": {
+          "1": "Hello, World!"
+        }
+      }
+    },
+    {
+      "id": "pypdf-attachment",
+      "file": "files/pypdf-attachment.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "025-attachment/with-attachment.pdf",
+      "producer": "pypdf",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.5, classic xref table",
+      "bytes": 24296,
+      "sha256": "1c7e5f3bb3bbf9a2424cac84f46b17e5b62af0719d63b445c280c76634b316ba",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": "pypdf"
+        },
+        "xmp": null,
+        "attachments": [
+          {
+            "displayName": "image.png",
+            "mediaType": null,
+            "relationship": null,
+            "declaredSize": null,
+            "bytes": 6669,
+            "sha256": "cfe67fe8072bfca0d910ec29c7b477ac6e80f275448f8c165911c10e3754f51b"
+          }
+        ],
+        "text": {
+          "1": "Lorem ipsum dolor sit amet"
+        }
+      }
+    },
+    {
+      "id": "pypdf2-overlay",
+      "file": "files/pypdf2-overlay.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "013-reportlab-overlay/reportlab-overlay.pdf",
+      "producer": "PyPDF2",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.3, classic xref table",
+      "bytes": 13790,
+      "sha256": "fdbdd49a118053577240850826a7eff6ac4ce7288527bf4c483714f0113860ed",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": "PyPDF2"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Fingerprint"
+        }
+      }
+    },
+    {
+      "id": "qpdf-attach-example",
+      "file": "files/qpdf-attach-example.pdf",
+      "source": "qpdf",
+      "upstreamPath": "examples/qtest/attach-file/output.pdf",
+      "producer": "qpdf",
+      "producerEvidence": "upstream example program",
+      "structure": "PDF 1.3, classic xref table",
+      "bytes": 5285,
+      "sha256": "2458898baae81c250cee68b21f87d8878604df1091f3a803c55fff13a2b8c9e2",
+      "expected": {
+        "open": "ok",
+        "pages": 2,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [
+          {
+            "displayName": "potato.png",
+            "mediaType": "image/png",
+            "relationship": null,
+            "declaredSize": 2692,
+            "bytes": 2692,
+            "sha256": "9ff6c33cfda8f3b1e6aeccf5d7cc052dd87ae82e7551e249a6921a72c48bfc11"
+          }
+        ],
+        "text": {
+          "1": "Here is an attachment.",
+          "2": "Potato"
+        }
+      }
+    },
+    {
+      "id": "qpdf-duplicate-names",
+      "file": "files/qpdf-duplicate-names.pdf",
+      "source": "qpdf",
+      "upstreamPath": "qpdf/qtest/qpdf/copy-attachments-2.pdf",
+      "producer": "qpdf",
+      "producerEvidence": "upstream test suite",
+      "structure": "PDF 1.3, classic xref table",
+      "bytes": 4133,
+      "sha256": "cc580681c32c13ef8c7f710e8e5ea70a973dc1f22d99b04286bf08ebc906af87",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [
+          {
+            "displayName": "auto-1",
+            "mediaType": "text/plain",
+            "relationship": null,
+            "declaredSize": 12,
+            "bytes": 12,
+            "sha256": "339cb2f92ab869ced44c3fcea7be33de859f50e0c2e543201f5260b01b465165"
+          },
+          {
+            "displayName": "auto-Three.txt",
+            "mediaType": null,
+            "relationship": null,
+            "declaredSize": 12,
+            "bytes": 12,
+            "sha256": "3cdd752bdaad2acf7ce2fb43aa052d2851e361c80887a590d88a2a76bdea6c15"
+          },
+          {
+            "displayName": "auto-2",
+            "mediaType": null,
+            "relationship": null,
+            "declaredSize": 12,
+            "bytes": 12,
+            "sha256": "903b8be23f03f5e77163cc164511a5a3463677e090d6d8a31a371fe7123e2bf3"
+          },
+          {
+            "displayName": "auto-1",
+            "mediaType": "text/plain",
+            "relationship": null,
+            "declaredSize": 12,
+            "bytes": 12,
+            "sha256": "339cb2f92ab869ced44c3fcea7be33de859f50e0c2e543201f5260b01b465165"
+          },
+          {
+            "displayName": "auto-Three.txt",
+            "mediaType": null,
+            "relationship": null,
+            "declaredSize": 12,
+            "bytes": 12,
+            "sha256": "3cdd752bdaad2acf7ce2fb43aa052d2851e361c80887a590d88a2a76bdea6c15"
+          },
+          {
+            "displayName": "auto-2",
+            "mediaType": null,
+            "relationship": null,
+            "declaredSize": 12,
+            "bytes": 12,
+            "sha256": "903b8be23f03f5e77163cc164511a5a3463677e090d6d8a31a371fe7123e2bf3"
+          }
+        ],
+        "text": {
+          "1": "Potato"
+        }
+      }
+    },
+    {
+      "id": "qpdf-encrypted-attachments",
+      "file": "files/qpdf-encrypted-attachments.pdf",
+      "source": "qpdf",
+      "upstreamPath": "qpdf/qtest/qpdf/enc-XI-R6,V5,U=attachment,encrypted-attachments.pdf",
+      "producer": "Adobe Acrobat XI",
+      "producerEvidence": "qpdf/qtest/encryption.test identifies Acrobat XI as the tool used to encrypt the enc-XI fixtures.",
+      "structure": "PDF 1.7, xref stream, object streams, linearized, encrypted (Standard revision 6)",
+      "bytes": 17868,
+      "sha256": "814df59a61f34da60df347ab1a268b6375d2b0de9058d33200d00b4b34e59a66",
+      "userPassword": "attachment",
+      "expected": {
+        "open": "ok",
+        "pages": 30,
+        "encryption": {
+          "revision": 6,
+          "version": 5,
+          "streams": "none"
+        },
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 2988,
+          "sha256": "cd6da885c82a80191dfd306f9eb4a37ec63d99da9899f36d7504d13162c295b0"
+        },
+        "attachments": [
+          {
+            "displayName": "attachment1.txt",
+            "mediaType": "text/plain",
+            "relationship": null,
+            "declaredSize": 30,
+            "bytes": 30,
+            "sha256": "d93059baa979224cdecacfcacd6fb3cb9c4bb227af9cedd6f0a6d984d80261d8"
+          },
+          {
+            "displayName": "attachment2.png",
+            "mediaType": "image/x-png",
+            "relationship": null,
+            "declaredSize": 2620,
+            "bytes": 2620,
+            "sha256": "fb876dc0870d3e036f650ccf9e5df6877909c2b9dc5fd65192ff91096725a241"
+          }
+        ],
+        "text": {
+          "1": "Potato 0",
+          "30": "Potato 29"
+        }
+      },
+      "refusals": {
+        "open": {
+          "code": "ProtectedDocument",
+          "documented": "`Open` rejects encrypted input (`ProtectedDocument`). [Reader rule 2](../../docs/TECHNICAL-SPEC.md#reader-rules)"
+        },
+        "emptyPassword": {
+          "code": "ProtectedDocument",
+          "documented": "`OpenReadOnlyWithEmptyPassword` reads Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table, and refuses other encrypted input with `ProtectedDocument`. [Supported input](../../src/Blattkern/README.md#supported-input) This file is linearized, uses xref streams and has a user password."
+        }
+      }
+    },
+    {
+      "id": "qpdf-linearized-attachments",
+      "file": "files/qpdf-linearized-attachments.pdf",
+      "source": "qpdf",
+      "upstreamPath": "qpdf/qtest/qpdf/enc-XI-attachments-base.pdf",
+      "producer": "qpdf",
+      "producerEvidence": "upstream test suite",
+      "structure": "PDF 1.7, xref stream, object streams, linearized",
+      "bytes": 20751,
+      "sha256": "ed3695b5527855451f60f40caf6365a88f18860ae0cddc57a7de5b2e78c6d420",
+      "expected": {
+        "open": "ok",
+        "pages": 30,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 2988,
+          "sha256": "1c9b411ed494e161cecc8020c4b875e3e4a57bbaced7c32cfee64891d804a792"
+        },
+        "attachments": [
+          {
+            "displayName": "attachment1.txt",
+            "mediaType": "text/plain",
+            "relationship": null,
+            "declaredSize": 30,
+            "bytes": 30,
+            "sha256": "d93059baa979224cdecacfcacd6fb3cb9c4bb227af9cedd6f0a6d984d80261d8"
+          },
+          {
+            "displayName": "attachment2.png",
+            "mediaType": "image/x-png",
+            "relationship": null,
+            "declaredSize": 2620,
+            "bytes": 2620,
+            "sha256": "fb876dc0870d3e036f650ccf9e5df6877909c2b9dc5fd65192ff91096725a241"
+          }
+        ],
+        "text": {
+          "1": "Potato 0",
+          "30": "Potato 29"
+        }
+      }
+    },
+    {
+      "id": "qpdf-unicode-filename",
+      "file": "files/qpdf-unicode-filename.pdf",
+      "source": "qpdf",
+      "upstreamPath": "qpdf/qtest/qpdf/attachment-fields.pdf",
+      "producer": "qpdf",
+      "producerEvidence": "upstream test suite",
+      "structure": "PDF 1.3, classic xref table",
+      "bytes": 2242,
+      "sha256": "7dff78a9b17d4a9381c42090bca248a31054b15e12a993f3e2d58ad75426ee71",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [
+          {
+            "displayName": "a.txt",
+            "mediaType": null,
+            "relationship": null,
+            "declaredSize": 7,
+            "bytes": 7,
+            "sha256": "c7a37153dfd360070c9ce15a11376d6571e8f29777c8a84349dee7ca61b49882"
+          },
+          {
+            "displayName": "π.txt",
+            "mediaType": "text/plain",
+            "relationship": null,
+            "declaredSize": 7,
+            "bytes": 7,
+            "sha256": "c7a37153dfd360070c9ce15a11376d6571e8f29777c8a84349dee7ca61b49882"
+          }
+        ],
+        "text": {
+          "1": "Potato"
+        }
+      }
+    },
+    {
+      "id": "qt-wkhtmltopdf",
+      "file": "files/qt-wkhtmltopdf.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "022-pdfkit/pdfkit.pdf",
+      "producer": "Qt 5.12.8",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.4, classic xref table",
+      "bytes": 14404,
+      "sha256": "8820ba44cd62264fd561e921aacc214cee7ba76723f525d591cdb2104a87f0dd",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": "",
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": "wkhtmltopdf 0.12.5",
+          "producer": "Qt 5.12.8"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Header"
+        }
+      }
+    },
+    {
+      "id": "reportlab-inline-image",
+      "file": "files/reportlab-inline-image.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "008-reportlab-inline-image/inline-image.pdf",
+      "attribution": "Sebastian Krause",
+      "attributionUrl": "https://github.com/py-pdf/sample-files/blob/ef81aaf7595f8662f063375a9cd5cb6671ffb295/008-reportlab-inline-image/README.md",
+      "producer": "ReportLab PDF Library - www.reportlab.com",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.3, classic xref table",
+      "bytes": 1537,
+      "sha256": "db5c34fea270f38b152d8476e6f3bba855460958e957f69a0542002538cac1c2",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": "untitled",
+          "author": "anonymous",
+          "subject": "unspecified",
+          "keywords": "",
+          "creator": "ReportLab PDF Library - www.reportlab.com",
+          "producer": "ReportLab PDF Library - www.reportlab.com"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Test"
+        }
+      }
+    },
+    {
+      "id": "script-tagged-2.0",
+      "file": "files/script-tagged-2.0.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "030-tagged-pdf/tagged.pdf",
+      "producer": "Python script writing PDF syntax directly",
+      "producerEvidence": "upstream generator script 030-tagged-pdf/create_tagged_pdf.py",
+      "structure": "PDF 2.0, classic xref table",
+      "bytes": 6712,
+      "sha256": "20fed4503acd72cc1646b1214f24a6b56b579199eb30e2351e0578c3dc324c79",
+      "expected": {
+        "open": "ok",
+        "pages": 3,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Structure destinations",
+          "3": "This text is drawn by a form XObject."
+        }
+      }
+    },
+    {
+      "id": "skia-google-docs",
+      "file": "files/skia-google-docs.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "011-google-doc-document/google-doc-document.pdf",
+      "producer": "Skia/PDF m103 Google Docs Renderer",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.4, classic xref table",
+      "bytes": 80100,
+      "sha256": "69f6b7f493b1bc55d518942976cbeadc4ec0a36f6d8a6dc24feffc516d35b2c9",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": "PDF Example Document",
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": "Skia/PDF m103 Google Docs Renderer"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "Beautiful is better than ugly."
+        }
+      }
+    },
+    {
+      "id": "verapdf-a3b-alternative",
+      "file": "files/verapdf-a3b-alternative.pdf",
+      "source": "verapdf",
+      "upstreamPath": "PDF_A-3b/6.8 Embedded files/veraPDF test suite 6-8-t02-pass-e.pdf",
+      "producer": "veraPDF Test Builder 1.0",
+      "producerEvidence": "XMP pdf:Producer",
+      "structure": "PDF 1.7, classic xref table",
+      "bytes": 26052,
+      "sha256": "0d5ec648a2b3f9acd6fe8399aa9edf7bffb200dbfa1fd63ff85ae6c86c16a94c",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 3708,
+          "sha256": "f951ed20e70f44d72ffb7704e74bba943cbea0cfc7627807d11afb9b3958cb59"
+        },
+        "attachments": [
+          {
+            "displayName": "TextFile.txt",
+            "mediaType": "text/plain",
+            "relationship": "Alternative",
+            "declaredSize": 124,
+            "bytes": 124,
+            "sha256": "35b6370186338734d17818b8972b791546f5656ae3e674adfdf7710c81a95f51"
+          }
+        ]
+      }
+    },
+    {
+      "id": "verapdf-a3b-empty-file",
+      "file": "files/verapdf-a3b-empty-file.pdf",
+      "source": "verapdf",
+      "upstreamPath": "PDF_A-3b/6.8 Embedded files/veraPDF test suite 6-8-t02-pass-a.pdf",
+      "producer": "veraPDF Test Builder 1.0",
+      "producerEvidence": "XMP pdf:Producer",
+      "structure": "PDF 1.7, classic xref table",
+      "bytes": 4976,
+      "sha256": "5b8fdee7090f0a0fb7266d10dd0f6f1f8a37d286e3c06b1aa82e01d6d4f0a8a4",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 867,
+          "sha256": "fcc0c276d0f63a1a932c5262344ebf49973bc36ffce2d3f3ff7193cfcc900ea2"
+        },
+        "attachments": [
+          {
+            "displayName": "TextFile.txt",
+            "mediaType": "text/plain",
+            "relationship": "Source",
+            "declaredSize": 0,
+            "bytes": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      }
+    },
+    {
+      "id": "verapdf-a3b-supplement",
+      "file": "files/verapdf-a3b-supplement.pdf",
+      "source": "verapdf",
+      "upstreamPath": "PDF_A-3b/6.8 Embedded files/veraPDF test suite 6-8-t02-pass-d.pdf",
+      "producer": "veraPDF Test Builder 1.0",
+      "producerEvidence": "XMP pdf:Producer",
+      "structure": "PDF 1.7, classic xref table",
+      "bytes": 13978,
+      "sha256": "962de45519e5572f274ff12039dd3f33edd858494feb827e1b29247ce5fef5a8",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 3708,
+          "sha256": "91b796cfc83e80b79898873a629d7696667196e8b08593d1a5d3aa99859b8bee"
+        },
+        "attachments": [
+          {
+            "displayName": "MathML.xml",
+            "mediaType": "text/xml",
+            "relationship": "Supplement",
+            "declaredSize": 71,
+            "bytes": 71,
+            "sha256": "bd760947c998c74ba2db685a0efcf7bc10375c1ed8d8f0c1477f419b6f0811bd"
+          }
+        ]
+      }
+    },
+    {
+      "id": "verapdf-a4e-five-files",
+      "file": "files/verapdf-a4e-five-files.pdf",
+      "source": "verapdf",
+      "upstreamPath": "PDF_A-4e/6.9 Embedded files/veraPDF test suite 6-9-t01-pass-a.pdf",
+      "producer": "veraPDF Test Builder 1.0",
+      "producerEvidence": "XMP pdf:Producer",
+      "structure": "PDF 2.0, xref stream",
+      "bytes": 30162,
+      "sha256": "04cfc2da39404fab74de6c2adbe0447de2e2c67b9845e5cabc6e66b246220459",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 905,
+          "sha256": "2033e083a7482178cdf0e31dec5465015720e0389b938882bd149550df10cfe1"
+        },
+        "attachments": [
+          {
+            "displayName": "File1.odp",
+            "mediaType": "application/vnd.oasis.opendocument.presentation",
+            "relationship": "Unspecified",
+            "declaredSize": 11323,
+            "bytes": 11323,
+            "sha256": "14bc3ac877371ac7664ade3ed463fd5c658a05412a785b327aee9fc1c31af4e7"
+          },
+          {
+            "displayName": "File2.pdf",
+            "mediaType": "application/pdf",
+            "relationship": "Unspecified",
+            "declaredSize": 3316,
+            "bytes": 3316,
+            "sha256": "c76908aceb752154038cc7be8641fb9db9032fbfdac3453a0d61c18178f466ac"
+          },
+          {
+            "displayName": "File3",
+            "mediaType": "application/octet-stream",
+            "relationship": "Unspecified",
+            "declaredSize": 2589,
+            "bytes": 2589,
+            "sha256": "0fe69f246b5f1b3b7a0aa2288601d004b00f4c4abb3424b1325937383a374b92"
+          },
+          {
+            "displayName": "File4.png",
+            "mediaType": "image/png",
+            "relationship": "Unspecified",
+            "declaredSize": 5308,
+            "bytes": 5308,
+            "sha256": "495bea2d0b943f587049b1e9b5aa174ed11129f9fff90a220633d8343d62c6cf"
+          },
+          {
+            "displayName": "File5.xlsx",
+            "mediaType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "relationship": "Unspecified",
+            "declaredSize": 4542,
+            "bytes": 4542,
+            "sha256": "99fb4fa8abab98e67e5506107ccffd2298bc7102c8a19e42aab86d50a5612f82"
+          }
+        ]
+      }
+    },
+    {
+      "id": "verapdf-a4f-two-files",
+      "file": "files/verapdf-a4f-two-files.pdf",
+      "source": "verapdf",
+      "upstreamPath": "PDF_A-4f/6.9 Embedded files/veraPDF test suite 6-9-t01-pass-b.pdf",
+      "producer": "veraPDF Test Builder 1.0",
+      "producerEvidence": "XMP pdf:Producer",
+      "structure": "PDF 2.0, xref stream",
+      "bytes": 5774,
+      "sha256": "5097e4de143e69b751703fa301cb26a188b092fb0cf949237e5f5848b5a2190b",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": {
+          "bytes": 905,
+          "sha256": "c369ca601d0e925e47cca7d54f0d5a53a104e841741453207199cd24f817a44b"
+        },
+        "attachments": [
+          {
+            "displayName": "File.pdf",
+            "mediaType": "application/pdf",
+            "relationship": "Undefined",
+            "declaredSize": 3316,
+            "bytes": 3316,
+            "sha256": "fa62f563cb577d79c31302d1cd05fad5b44d158deda5bf695f42568393d502eb"
+          },
+          {
+            "displayName": "Test.txt",
+            "mediaType": "text/plain",
+            "relationship": "Undefined",
+            "declaredSize": 9,
+            "bytes": 9,
+            "sha256": "e2339cf74928e6d2c81d7852a79d23ef417789fb2c2e761d2a7a56998bdc64b3"
+          }
+        ]
+      }
+    },
+    {
+      "id": "weasyprint-arabic",
+      "file": "files/weasyprint-arabic.pdf",
+      "source": "py-pdf",
+      "upstreamPath": "015-arabic/habibi.pdf",
+      "producer": "WeasyPrint 54.1",
+      "producerEvidence": "Info /Producer",
+      "structure": "PDF 1.7, classic xref table",
+      "bytes": 14957,
+      "sha256": "1017c4559eb7d0ccf7d151a3f051c8c1da27a7c1dc8050b2b687e3d3228e1b6f",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": "habibi",
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": "WeasyPrint 54.1"
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "habibi"
+        }
+      }
+    }
+  ]
+}

@@ -179,6 +179,14 @@ internal static partial class PdfStreams
         return owned;
     }
 
+    // FlateDecode has no preset dictionary. The runtime reports a zlib header that asks for one through
+    // an exception type that is not public, so the input streams reject the flag before zlib sees it.
+    private static void RejectPresetDictionary(ReadOnlySpan<byte> delivered, long position)
+    {
+        if (position <= 1 && position + delivered.Length > 1 && (delivered[(int)(1 - position)] & 0x20) != 0)
+            throw Malformed("FlateDecode data requests a preset dictionary.");
+    }
+
     private static ReadOnlyMemory<byte> Inflate(PdfSyntax syntax, Encoding encoding, Stream? destination, int? expectedBytes)
     {
         using var source = new FlateInput(syntax, encoding.Offset, encoding.Length);
@@ -244,6 +252,7 @@ internal static partial class PdfStreams
             long remaining = length - consumed;
             int count = (int)Math.Min(buffer.Length, remaining > 1 ? remaining - 1 : 1);
             syntax.ReadBytes(start + consumed, buffer[..count]);
+            RejectPresetDictionary(buffer[..count], consumed);
             consumed += count;
             return count;
         }

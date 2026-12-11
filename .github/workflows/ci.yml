@@ -45,6 +45,22 @@ jobs:
         run: |
           dotnet run --project tests/ReaderChecks -c Release --no-build -- fixtures
           dotnet run --project tests/WriterChecks -c Release --no-build -- fixtures
+      - name: Check the reader corpus against the published results
+        run: dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
+      - name: Fuzz the reader with the fixed seed and case budget
+        run: |
+          log="$RUNNER_TEMP/reader-fuzz.log"
+          if dotnet run --project tests/ReaderFuzz -c Release --no-build -- fixtures >"$log" 2>&1; then
+            cat "$log"
+          else
+            echo "Reader fuzz check failed. Rerun locally and follow SECURITY.md for private reporting." >&2
+            exit 1
+          fi
+          seed_set=$(grep '^Seeds: ' "$log")
+          if ! grep -Fq "$seed_set" fixtures/fuzz/README.md; then
+            echo "The fuzz seed set differs from the published default run." >&2
+            exit 1
+          fi
       - name: Verify fresh pages with qpdf and Poppler
         if: runner.os == 'Linux'
         run: |

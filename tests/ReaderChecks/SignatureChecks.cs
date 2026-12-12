@@ -12,6 +12,7 @@ internal static class SignatureChecks
     {
         const string page = "<< /Type /Pages /Count 1 /Kids [3 0 R] >>";
         const string leaf = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>";
+        const string annotated = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Annots [4 0 R] >>";
         const string form = "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>";
 
         Signed(Pdf([
@@ -30,8 +31,22 @@ internal static class SignatureChecks
             "A form field contains a signature or document timestamp.");
         Signed(Pdf(["<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields 9 0 R >> >>", page, leaf]),
             "Cannot establish signature status from the form or permissions in a revision.");
+        Signed(Pdf(["<< /Type /Catalog /Pages 2 0 R >>", page, annotated,
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /V 5 0 R >>",
+            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]),
+            "A page widget is outside the interactive form field hierarchy.");
+        Signed(Pdf(["<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /SigFlags 3 >> >>", page, annotated,
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /V 5 0 R >>",
+            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]),
+            "Interactive form signature flags indicate a protected document.");
+        Signed(Pdf(["<< /Type /Catalog /Pages 2 0 R >>", page, annotated,
+            "<< /Type /Annot /Subtype /Widget /Parent 5 0 R >>", "<< /FT /Sig /V 6 0 R >>",
+            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]),
+            "A page widget is outside the interactive form field hierarchy.");
 
         Unsigned(Pdf([form, page, leaf, "<< /FT /Sig /T (unsigned) >>"]), "An empty signature field");
+        Unsigned(Pdf([form, page, annotated,
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (unsigned) >>"]), "A declared empty signature widget");
         Unsigned(Pdf(["<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP null >> >>", page, leaf]),
             "Null catalog permissions");
         Unsigned(File.ReadAllBytes(Path.Combine(fixtures, "reader", "forward-prev.pdf")), "A linearized carrier");

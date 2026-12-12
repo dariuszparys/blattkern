@@ -85,5 +85,72 @@ internal static class CarrierRepairChecks
         if (!allowedRepair.Pdf.Span.SequenceEqual(allowedSource) || allowedRepair.AppliedRepairs.Count != 0 ||
             allowedRepair.Inspection.Findings.Count != 0)
             throw new InvalidDataException("Allowed named action chains must remain unchanged.");
+
+        CheckSharedActions();
+        CheckCyclicActions();
+        CheckPreservedBranch();
+    }
+
+    private static void CheckSharedActions()
+    {
+        const int first = 4, length = 32, last = first + length - 1, links = 2_000;
+        var annotations = Enumerable.Range(last + 1, links).Select(number => $"{number} 0 R");
+        string[] objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            $"<< /Type /Page /Parent 2 0 R /Annots [{string.Join(' ', annotations)}] >>",
+            .. Enumerable.Range(first, length - 1).Select(number => $"<< /S /Named /N /NextPage /Next {number + 1} 0 R >>"),
+            "<< /S /Named /N /LastPage >>",
+            .. Enumerable.Repeat("<< /Subtype /Link /F 4 /A 4 0 R >>", links)
+        ];
+        var source = TestPdfFile.Build(objects);
+        using var allowed = PdfDocument.Open(source);
+        if (allowed.InspectPdfA3Carrier().Findings.Count != 0 ||
+            !allowed.RepairPdfA3Carrier(new() { Repairs = PdfCarrierRepairs.ImageInterpolation }).Pdf.Span.SequenceEqual(source) ||
+            !allowed.RepairPdfA3Carrier(All).Pdf.Span.SequenceEqual(source))
+            throw new InvalidDataException("Sharing an allowed action chain changed the carrier.");
+
+        // Distinct direct roots can also share the same indirect tail.
+        objects[last - 1] = "<< /S /Launch /Next 4 0 R >>";
+        Array.Fill(objects, "<< /Subtype /Link /F 4 /A << /S /Named /N /FirstPage /Next 4 0 R >> >>", last, links);
+        using var forbidden = PdfDocument.Open(TestPdfFile.Build(objects));
+        var result = forbidden.RepairPdfA3Carrier(new() { Repairs = PdfCarrierRepairs.Actions });
+        if (result.Inspection.Findings.Count != 0 || result.AppliedRepairs.Count != links + length)
+            throw new InvalidDataException("Repair must unlink every use and retire the shared cycle once.");
+    }
+
+    private static void CheckCyclicActions()
+    {
+        // The link enters the cycle through object 6, visited before the Launch sibling is known.
+        using var pdf = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R /OpenAction 5 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>",
+            "<< /Subtype /Link /F 4 /A 6 0 R >>",
+            "<< /S /Named /N /FirstPage /Next 7 0 R >>",
+            "<< /S /Named /N /LastPage /Next 5 0 R >>",
+            "[6 0 R << /S /Launch >>]"
+        ]));
+        if (pdf.InspectPdfA3Carrier().Findings is not [{ Message: "The object 7 0 R is a Launch action." }])
+            throw new InvalidDataException("The shared action array must be reported once.");
+        var result = pdf.RepairPdfA3Carrier(new() { Repairs = PdfCarrierRepairs.Actions });
+        if (result.Inspection.Findings.Count != 0 || !result.AppliedRepairs.Select(r => r.ObjectNumber).SequenceEqual([1, 4, 5, 6, 7]))
+            throw new InvalidDataException("Repair missed an entry into an action cycle.");
+    }
+
+    private static void CheckPreservedBranch()
+    {
+        // All actions are siblings in /Next. A surviving reference keeps the entire /Other ring alive.
+        const int count = 8_000;
+        var actions = Enumerable.Range(4, count);
+        using var pdf = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R /OpenAction 3 0 R /Keep 4 0 R >>",
+            "<< /Type /Pages /Count 0 /Kids [] >>",
+            $"<< /S /Launch /Next [{string.Join(' ', actions.Select(number => $"{number} 0 R"))}] >>",
+            .. actions.Select(number => $"<< /S /Named /N /LastPage /Other [[{(number == count + 3 ? 4 : number + 1)} 0 R]] >>")
+        ]));
+        var result = pdf.RepairPdfA3Carrier(new() { Repairs = PdfCarrierRepairs.Actions });
+        if (result.Inspection.Findings.Count != 0 || result.AppliedRepairs is not [{ ObjectNumber: 1 }, { ObjectNumber: 3 }])
+            throw new InvalidDataException("An action reachable through a preserved branch was retired.");
     }
 }

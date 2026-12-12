@@ -55,5 +55,19 @@ internal static class PreflightChecks
         ];
         if (!chainedActions.SequenceEqual(chained.InspectPdfA3Carrier().Findings))
             throw new InvalidDataException("Chained actions or a structure element were classified incorrectly.");
+
+        const string link = "<< /Subtype /Link /F 4 /A << /S /Launch >> >>";
+        using var direct = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 3 /Kids 5 0 R >>",
+            $"<< /Type /Page /Parent 2 0 R /Annots [{link}] >>",
+            $"[{link}]",
+            $"[3 0 R 6 0 R << /Type /Page /Annots [{link}] >>]",
+            "<< /Type /Page /Parent 2 0 R /Annots 4 0 R >>"
+        ]));
+        var owners = new[] { 3, 4, 5 }.Select(number =>
+            new PdfA3Finding(PdfA3FindingKind.ForbiddenAction, $"The object {number} 0 R is a Launch action."));
+        if (!owners.SequenceEqual(direct.InspectPdfA3Carrier().Findings))
+            throw new InvalidDataException("A direct annotation action must be reported once at its enclosing object.");
     }
 }

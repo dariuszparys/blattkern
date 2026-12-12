@@ -36,6 +36,7 @@ internal sealed partial class PdfA3ContentInspector
     ];
 
     private readonly PdfInspectionObjects _objects;
+    private readonly PdfActionChains _actions;
     private readonly List<PdfA3Finding> _problems = [];
     private readonly HashSet<string> _reported = [];
     private readonly HashSet<PdfRef> _activeStreams = [];
@@ -56,6 +57,7 @@ internal sealed partial class PdfA3ContentInspector
         this.locate = locate;
         this.fontUsage = fontUsage;
         _objects = objects;
+        _actions = new(objects, CheckActionDictionary);
         _intentComponents = OutputIntentComponents(objects);
     }
 
@@ -124,7 +126,7 @@ internal sealed partial class PdfA3ContentInspector
 
         if (catalog.Entries.TryGetValue("OpenAction", out var openAction))
         {
-            CheckAction(openAction, _objects.Root, [], 0, false);
+            _actions.Check(openAction, _objects.Root);
         }
 
         var form = _objects.Dictionary(catalog.Entries.GetValueOrDefault("AcroForm"));
@@ -153,11 +155,11 @@ internal sealed partial class PdfA3ContentInspector
 
         var number = 0;
         var visited = new HashSet<PdfRef>();
-        var pending = new Stack<(PdfValue Node, PdfDictionary? Resources, int Depth)>();
-        pending.Push((root, null, 0));
+        var pending = new Stack<(PdfValue Node, PdfRef Owner, PdfDictionary? Resources, int Depth)>();
+        pending.Push((root, _objects.Root, null, 0));
         while (pending.Count > 0)
         {
-            var (token, inherited, depth) = pending.Pop();
+            var (token, container, inherited, depth) = pending.Pop();
             CheckDepth(depth);
             if (token is PdfRef reference && !visited.Add(reference))
             {
@@ -170,12 +172,14 @@ internal sealed partial class PdfA3ContentInspector
                 continue;
             }
 
+            var owner = token as PdfRef ?? container;
             var resources = _objects.Dictionary(node.Entries.GetValueOrDefault("Resources")) ?? inherited;
-            if (_objects.Get<PdfArray>(node, "Kids") is { } kids)
+            var children = node.Entries.GetValueOrDefault("Kids");
+            if (_objects.Resolve(children) is PdfArray kids)
             {
                 for (var i = kids.Items.Count - 1; i >= 0; i--)
                 {
-                    pending.Push((kids.Items[i], resources, depth + 1));
+                    pending.Push((kids.Items[i], children as PdfRef ?? owner, resources, depth + 1));
                 }
 
                 continue;
@@ -183,7 +187,7 @@ internal sealed partial class PdfA3ContentInspector
 
             pageNumber = ++number;
             Locate(token, PdfPageObjectKind.Page);
-            CheckPage(node, resources, number);
+            CheckPage(node, resources, number, owner);
         }
     }
 
@@ -192,7 +196,7 @@ internal sealed partial class PdfA3ContentInspector
         if (token is PdfRef reference) locate?.Invoke(reference, pageNumber, kind);
     }
 
-    private void CheckPage(PdfDictionary page, PdfDictionary? resources, int number)
+    private void CheckPage(PdfDictionary page, PdfDictionary? resources, int number, PdfRef owner)
     {
         _location = $"Page {number}";
         selectedFont = default;
@@ -217,12 +221,13 @@ internal sealed partial class PdfA3ContentInspector
         // An annotation appearance starts with its own graphics state.
         selectedFont = default;
         savedFonts.Clear();
-        foreach (var annotation in _objects.Get<PdfArray>(page, "Annots")?.Items ?? [])
+        var annotations = page.Entries.GetValueOrDefault("Annots");
+        foreach (var annotation in (_objects.Resolve(annotations) as PdfArray)?.Items ?? [])
         {
             if (_objects.Dictionary(annotation) is { } dictionary)
             {
                 Locate(annotation, PdfPageObjectKind.Annotation);
-                CheckAnnotation(dictionary, resources, annotation as PdfRef ?? _objects.Root);
+                CheckAnnotation(dictionary, resources, annotation as PdfRef ?? annotations as PdfRef ?? owner);
             }
         }
     }
@@ -236,9 +241,10 @@ internal sealed partial class PdfA3ContentInspector
             return;
         }
 
-        if (annotation.Entries.TryGetValue("A", out var action))
+        // Repair uses this page pass only for locations and font usage. It checks actions in its own pass.
+        if (locate is null && annotation.Entries.TryGetValue("A", out var action))
         {
-            CheckAction(action, owner, [], 0, false);
+            _actions.Check(action, owner);
         }
 
         if (subtype != "Popup")
@@ -770,43 +776,6 @@ internal sealed partial class PdfA3ContentInspector
         }
 
         CheckActionDictionary(dictionary, owner);
-    }
-
-    private void CheckAction(PdfValue? token, PdfRef owner, HashSet<PdfRef> visited, int depth, bool allowArray)
-    {
-        CheckDepth(depth);
-        _objects.Syntax.Cancellation.ThrowIfCancellationRequested();
-        if (token is PdfRef reference)
-        {
-            if (!visited.Add(reference))
-            {
-                return;
-            }
-
-            owner = reference;
-            token = _objects.Resolve(token);
-        }
-
-        if (allowArray && token is PdfArray actions)
-        {
-            foreach (var action in actions.Items)
-            {
-                CheckAction(action, owner, visited, depth + 1, false);
-            }
-
-            return;
-        }
-
-        if (token is not PdfDictionary dictionary)
-        {
-            return;
-        }
-
-        CheckActionDictionary(dictionary, owner);
-        if (dictionary.Entries.TryGetValue("Next", out var next))
-        {
-            CheckAction(next, owner, visited, depth + 1, true);
-        }
     }
 
     private void CheckActionDictionary(PdfDictionary dictionary, PdfRef owner)

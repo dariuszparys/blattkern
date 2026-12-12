@@ -53,6 +53,18 @@ internal static class ParserLimitChecks
         ExpectLimit(() => PdfDocument.OpenReadOnlyWithEmptyPassword(carrier, options: singleValue).Dispose(), ValueLimit);
         using var deep = PdfDocument.Open(Path.Combine(fixtures, "reader", "tree-depth-65.pdf"), options: raised);
         ExpectLimit(() => deep.ListAttachments(), "exceeds 64 levels");
+
+        // The catalog reaches the tail first. Reusing it must still count its depth from the link.
+        using var shared = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R /OpenAction 37 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>",
+            "<< /Subtype /Link /F 4 /A 5 0 R >>",
+            .. Enumerable.Range(5, 65).Select(number => $"<< /S /Named /N /NextPage /Next {number + 1} 0 R >>"),
+            "<< /S /Named /N /LastPage >>"
+        ]));
+        ExpectLimit(() => shared.InspectPdfA3Carrier(), "nesting limit");
+        ExpectLimit(() => shared.RepairPdfA3Carrier(new() { Repairs = PdfCarrierRepairs.Actions }), "nesting limit");
     }
 
     private static byte[] Append(PdfDocument pdf, byte[] invoice)

@@ -39,5 +39,21 @@ internal static class PreflightChecks
             throw new InvalidDataException("Preflight ignored cancellation.");
         }
         catch (OperationCanceledException) { }
+
+        using var chained = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R /OpenAction 3 0 R >>",
+            "<< /Type /Pages /Count 0 /Kids [] >>",
+            "<< /S /Named /N /NextPage /Next [<< /S /JavaScript /P null /JS () >> 4 0 R] >>",
+            "<< /Type /Action /S /Launch /P null /F (example.txt) >>",
+            "<< /Type /StructElem /S /JavaScript /P 6 0 R >>",
+            "<< /Type /StructTreeRoot >>"
+        ]));
+        PdfA3Finding[] chainedActions =
+        [
+            new(PdfA3FindingKind.ForbiddenAction, "The object 3 0 R is a JavaScript action."),
+            new(PdfA3FindingKind.ForbiddenAction, "The object 4 0 R is a Launch action.")
+        ];
+        if (!chainedActions.SequenceEqual(chained.InspectPdfA3Carrier().Findings))
+            throw new InvalidDataException("Chained actions or a structure element were classified incorrectly.");
     }
 }

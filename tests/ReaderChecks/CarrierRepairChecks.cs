@@ -61,5 +61,29 @@ internal static class CarrierRepairChecks
         if (fieldRepair.AppliedRepairs is not [{ ObjectNumber: 8, Kind: PdfCarrierRepairs.Actions }] ||
             fieldRepair.Inspection.Findings.Count != 0 || preserved.ReadPageEvidence() is not [{ ImageCount: 1, Error: null }])
             throw new InvalidDataException("Removing a field action changed the page resources.");
+
+        byte[] chainedSource = TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R /OpenAction 3 0 R >>",
+            "<< /Type /Pages /Count 0 /Kids [] >>",
+            "<< /S /Named /N /NextPage /Next [<< /S /JavaScript /P null /JS () >> 4 0 R] >>",
+            "<< /S /Launch /P null /F (example.txt) >>"
+        ]);
+        using var chained = PdfDocument.Open(chainedSource);
+        var chainedRepair = chained.RepairPdfA3Carrier(new() { Repairs = PdfCarrierRepairs.Actions });
+        if (!chainedRepair.Pdf.Span.StartsWith(chainedSource) || chainedRepair.Inspection.Findings.Count != 0 ||
+            !chainedRepair.AppliedRepairs.Contains(new(PdfCarrierRepairs.Actions, 1, 0, null)) ||
+            !chainedRepair.AppliedRepairs.Contains(new(PdfCarrierRepairs.Actions, 3, 0, null)) ||
+            !chainedRepair.AppliedRepairs.Contains(new(PdfCarrierRepairs.Actions, 4, 0, null)))
+            throw new InvalidDataException("A chained catalog action survived repair.");
+
+        byte[] allowedSource = TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /Named /N /NextPage /Next << /S /Named /N /LastPage >> >> >>",
+            "<< /Type /Pages /Count 0 /Kids [] >>"
+        ]);
+        using var allowed = PdfDocument.Open(allowedSource);
+        var allowedRepair = allowed.RepairPdfA3Carrier(new() { Repairs = PdfCarrierRepairs.Actions });
+        if (!allowedRepair.Pdf.Span.SequenceEqual(allowedSource) || allowedRepair.AppliedRepairs.Count != 0 ||
+            allowedRepair.Inspection.Findings.Count != 0)
+            throw new InvalidDataException("Allowed named action chains must remain unchanged.");
     }
 }

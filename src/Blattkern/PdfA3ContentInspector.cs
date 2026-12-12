@@ -122,6 +122,11 @@ internal sealed partial class PdfA3ContentInspector
             Report(PdfA3FindingKind.ForbiddenAction, "The document catalog has additional actions (/AA).");
         }
 
+        if (catalog.Entries.TryGetValue("OpenAction", out var openAction))
+        {
+            CheckAction(openAction, _objects.Root, [], 0, false);
+        }
+
         var form = _objects.Dictionary(catalog.Entries.GetValueOrDefault("AcroForm"));
         if (form is not null)
         {
@@ -217,18 +222,23 @@ internal sealed partial class PdfA3ContentInspector
             if (_objects.Dictionary(annotation) is { } dictionary)
             {
                 Locate(annotation, PdfPageObjectKind.Annotation);
-                CheckAnnotation(dictionary, resources);
+                CheckAnnotation(dictionary, resources, annotation as PdfRef ?? _objects.Root);
             }
         }
     }
 
-    private void CheckAnnotation(PdfDictionary annotation, PdfDictionary? resources)
+    private void CheckAnnotation(PdfDictionary annotation, PdfDictionary? resources, PdfRef owner)
     {
         var subtype = _objects.Name(annotation, "Subtype") ?? "(none)";
         if (!s_allowedAnnotations.Contains(subtype))
         {
             Report(PdfA3FindingKind.ForbiddenAnnotation, $"{_location} has a {subtype} annotation, which PDF/A forbids.");
             return;
+        }
+
+        if (annotation.Entries.TryGetValue("A", out var action))
+        {
+            CheckAction(action, owner, [], 0, false);
         }
 
         if (subtype != "Popup")
@@ -752,16 +762,63 @@ internal sealed partial class PdfA3ContentInspector
 
     private void CheckDictionary(PdfDictionary dictionary, PdfRef owner)
     {
+        // /P is not an action discriminator: action dictionaries may contain arbitrary keys.
+        // A structure element is identified by its declared dictionary type instead.
+        if (_objects.Name(dictionary, "Type") == "StructElem")
+        {
+            return;
+        }
+
+        CheckActionDictionary(dictionary, owner);
+    }
+
+    private void CheckAction(PdfValue? token, PdfRef owner, HashSet<PdfRef> visited, int depth, bool allowArray)
+    {
+        CheckDepth(depth);
+        _objects.Syntax.Cancellation.ThrowIfCancellationRequested();
+        if (token is PdfRef reference)
+        {
+            if (!visited.Add(reference))
+            {
+                return;
+            }
+
+            owner = reference;
+            token = _objects.Resolve(token);
+        }
+
+        if (allowArray && token is PdfArray actions)
+        {
+            foreach (var action in actions.Items)
+            {
+                CheckAction(action, owner, visited, depth + 1, false);
+            }
+
+            return;
+        }
+
+        if (token is not PdfDictionary dictionary)
+        {
+            return;
+        }
+
+        CheckActionDictionary(dictionary, owner);
+        if (dictionary.Entries.TryGetValue("Next", out var next))
+        {
+            CheckAction(next, owner, visited, depth + 1, true);
+        }
+    }
+
+    private void CheckActionDictionary(PdfDictionary dictionary, PdfRef owner)
+    {
         var action = _objects.Name(dictionary, "S");
         if (action is not null)
         {
-            // Structure elements also have /S, but always a parent (/P); actions never do.
-            var isAction = _objects.Name(dictionary, "Type") == "Action" || !dictionary.Entries.ContainsKey("P");
-            if (isAction && s_forbiddenActions.Contains(action))
+            if (s_forbiddenActions.Contains(action))
             {
                 Report(PdfA3FindingKind.ForbiddenAction, $"The object {Describe(owner)} is a {action} action.");
             }
-            else if (isAction && action == "Named" && _objects.Name(dictionary, "N") is { } named && !s_allowedNamedActions.Contains(named))
+            else if (action == "Named" && _objects.Name(dictionary, "N") is { } named && !s_allowedNamedActions.Contains(named))
             {
                 Report(PdfA3FindingKind.ForbiddenAction, $"The object {Describe(owner)} is the named action {named}.");
             }

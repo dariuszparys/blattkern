@@ -91,10 +91,10 @@ public sealed partial class PdfDocument
                     changes |= PdfCarrierRepairs.Actions;
                 }
                 string? key = catalog ? "OpenAction" : annotation ? "A" : null;
-                if (key is not null && fields.TryGetValue(key, out var action) && IsRemovable(action))
+                if (key is not null && fields.TryGetValue(key, out var action) && IsRemovable(action, out var actionReferences))
                 {
                     (edits ??= new(fields)).Remove(key);
-                    TrackAction(action);
+                    removedActions.UnionWith(actionReferences);
                     changes |= PdfCarrierRepairs.Actions;
                 }
             }
@@ -116,24 +116,55 @@ public sealed partial class PdfDocument
                 if ((changes & kind) != 0) Record(obj.Reference, kind);
         }
 
-        private bool IsRemovable(PdfValue value) => reader.Dictionary(value) is { } action &&
-            reader.Name(action, "S") is "JavaScript" or "Launch";
+        private bool IsRemovable(PdfValue value, out HashSet<PdfRef> references)
+        {
+            references = [];
+            return InspectAction(value, false, [], references, 0);
+        }
 
         private void TrackAction(PdfValue target)
         {
-            if (target is PdfRef reference && IsRemovable(target)) removedActions.Add(reference);
+            if (IsRemovable(target, out var references)) removedActions.UnionWith(references);
+        }
+
+        private bool InspectAction(PdfValue token, bool allowArray, HashSet<PdfRef> visited,
+            HashSet<PdfRef> references, int depth)
+        {
+            syntax.Cancellation.ThrowIfCancellationRequested();
+            if (depth > PdfSyntax.MaxDepth)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "Action chain exceeds the nesting limit.");
+
+            PdfRef? reference = token as PdfRef;
+            if (reference is not null && !visited.Add(reference)) return false;
+            var resolved = reader.Resolve(token);
+            if (allowArray && resolved is PdfArray actions)
+            {
+                if (reference is not null) references.Add(reference);
+                var removable = false;
+                foreach (var action in actions.Items)
+                    removable |= InspectAction(action, false, visited, references, depth + 1);
+                return removable;
+            }
+            if (resolved is not PdfDictionary dictionary) return false;
+            if (reference is not null) references.Add(reference);
+
+            var result = reader.Name(dictionary, "S") is "JavaScript" or "Launch";
+            if (dictionary.Entries.TryGetValue("Next", out var next))
+                result |= InspectAction(next, true, visited, references, depth + 1);
+            return result;
         }
 
         private void RetireUnused(HashSet<PdfRef> candidates)
         {
             if (candidates.Count == 0) return;
+            var preserved = new HashSet<PdfRef>();
             Preserve(document.index.Trailer);
             foreach (var reference in reader.LiveReferences())
             {
-                if (candidates.Count == 0) return;
+                if (candidates.Contains(reference)) continue;
                 Preserve(Objects.TryGetValue(reference, out var updated) ? updated.Value : reader.Indirect(reference).Value);
             }
-            foreach (var reference in candidates.OrderBy(r => r.Number))
+            foreach (var reference in candidates.Except(preserved).OrderBy(r => r.Number))
             {
                 Objects[reference] = new(reference, new PdfNull());
                 Record(reference, PdfCarrierRepairs.Actions);
@@ -143,7 +174,10 @@ public sealed partial class PdfDocument
             {
                 switch (value)
                 {
-                    case PdfRef reference: candidates.Remove(reference); break;
+                    case PdfRef reference when candidates.Contains(reference):
+                        if (preserved.Add(reference))
+                            Preserve(Objects.TryGetValue(reference, out var updated) ? updated.Value : reader.Indirect(reference).Value);
+                        break;
                     case PdfDictionary dictionary:
                         foreach (var item in dictionary.Entries.Values) Preserve(item);
                         break;

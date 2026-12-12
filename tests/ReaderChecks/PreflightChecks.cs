@@ -39,5 +39,40 @@ internal static class PreflightChecks
             throw new InvalidDataException("Preflight ignored cancellation.");
         }
         catch (OperationCanceledException) { }
+
+        using var chained = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R /OpenAction 3 0 R >>",
+            "<< /Type /Pages /Count 0 /Kids [] >>",
+            "<< /S /Named /N /NextPage /Next [<< /S /JavaScript /P null /JS () >> 4 0 R] >>",
+            "<< /Type /Action /S /Launch /P null /F (example.txt) >>",
+            "<< /Type /StructElem /S /JavaScript /P 6 0 R >>",
+            "<< /Type /StructTreeRoot >>"
+        ]));
+        PdfA3Finding[] chainedActions =
+        [
+            new(PdfA3FindingKind.ForbiddenAction, "The object 3 0 R is a JavaScript action."),
+            new(PdfA3FindingKind.ForbiddenAction, "The object 4 0 R is a Launch action.")
+        ];
+        if (!chainedActions.SequenceEqual(chained.InspectPdfA3Carrier().Findings))
+            throw new InvalidDataException("Chained actions or a structure element were classified incorrectly.");
+
+        const string link = "<< /Subtype /Link /F 4 /A << /S /Launch >> >>";
+        using var direct = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 3 /Kids 5 0 R >>",
+            $"<< /Type /Page /Parent 2 0 R /Annots [{link}] >>",
+            $"[{link}]",
+            $"[3 0 R 6 0 R << /Type /Page /Annots [{link}] >>]",
+            "<< /Type /Page /Parent 2 0 R /Annots 4 0 R >>"
+        ]));
+        // The inline third page makes signature status uncertain. Its action still belongs to the /Kids array.
+        var findings = direct.InspectPdfA3Carrier().Findings;
+        if (findings is not [{ Kind: PdfA3FindingKind.DigitallySigned }, ..] ||
+            !findings[0].Message.EndsWith("Cannot establish signature status from the page tree.", StringComparison.Ordinal))
+            throw new InvalidDataException("A direct page must leave the signature status uncertain.");
+        var owners = new[] { 3, 4, 5 }.Select(number =>
+            new PdfA3Finding(PdfA3FindingKind.ForbiddenAction, $"The object {number} 0 R is a Launch action."));
+        if (!owners.SequenceEqual(findings.Skip(1)))
+            throw new InvalidDataException("A direct annotation action must be reported once at its enclosing object.");
     }
 }

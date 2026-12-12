@@ -36,6 +36,7 @@ public sealed partial class PdfDocument
         private readonly Dictionary<PdfRef, (int Page, PdfPageObjectKind Kind)> locations = [];
         private readonly HashSet<PdfRef> removedAdditional = [];
         private readonly HashSet<PdfRef> removedActions = [];
+        private PdfActionChains? actions;
         private long remainingCopyBytes = PdfIndex.MaxPdfBytes - syntax.Length;
 
         internal void Build()
@@ -91,10 +92,9 @@ public sealed partial class PdfDocument
                     changes |= PdfCarrierRepairs.Actions;
                 }
                 string? key = catalog ? "OpenAction" : annotation ? "A" : null;
-                if (key is not null && fields.TryGetValue(key, out var action) && IsRemovable(action))
+                if (key is not null && fields.TryGetValue(key, out var action) && TrackAction(action))
                 {
                     (edits ??= new(fields)).Remove(key);
-                    TrackAction(action);
                     changes |= PdfCarrierRepairs.Actions;
                 }
             }
@@ -116,40 +116,50 @@ public sealed partial class PdfDocument
                 if ((changes & kind) != 0) Record(obj.Reference, kind);
         }
 
-        private bool IsRemovable(PdfValue value) => reader.Dictionary(value) is { } action &&
-            reader.Name(action, "S") is "JavaScript" or "Launch";
-
-        private void TrackAction(PdfValue target)
-        {
-            if (target is PdfRef reference && IsRemovable(target)) removedActions.Add(reference);
-        }
+        private bool TrackAction(PdfValue target) =>
+            (actions ??= new(reader)).TrackRemoval(target, removedActions);
 
         private void RetireUnused(HashSet<PdfRef> candidates)
         {
             if (candidates.Count == 0) return;
+            var preserved = new HashSet<PdfRef>();
+            var pending = new Stack<PdfValue>();
             Preserve(document.index.Trailer);
             foreach (var reference in reader.LiveReferences())
             {
-                if (candidates.Count == 0) return;
-                Preserve(Objects.TryGetValue(reference, out var updated) ? updated.Value : reader.Indirect(reference).Value);
+                if (preserved.Count == candidates.Count) return;
+                if (candidates.Contains(reference)) continue;
+                Preserve(CurrentValue(reference));
             }
-            foreach (var reference in candidates.OrderBy(r => r.Number))
+            foreach (var reference in candidates.Except(preserved).OrderBy(r => r.Number))
             {
+                syntax.Cancellation.ThrowIfCancellationRequested();
                 Objects[reference] = new(reference, new PdfNull());
                 Record(reference, PdfCarrierRepairs.Actions);
             }
 
-            void Preserve(PdfValue value)
+            PdfValue CurrentValue(PdfRef reference) =>
+                Objects.TryGetValue(reference, out var updated) ? updated.Value : reader.Indirect(reference).Value;
+
+            // Surviving references can follow arbitrary keys, well beyond the /Next depth limit.
+            void Preserve(PdfValue root)
             {
-                switch (value)
+                pending.Push(root);
+                while (pending.TryPop(out var value))
                 {
-                    case PdfRef reference: candidates.Remove(reference); break;
-                    case PdfDictionary dictionary:
-                        foreach (var item in dictionary.Entries.Values) Preserve(item);
-                        break;
-                    case PdfArray array:
-                        foreach (var item in array.Items) Preserve(item);
-                        break;
+                    syntax.Cancellation.ThrowIfCancellationRequested();
+                    switch (value)
+                    {
+                        case PdfRef reference when candidates.Contains(reference) && preserved.Add(reference):
+                            pending.Push(CurrentValue(reference));
+                            break;
+                        case PdfDictionary dictionary:
+                            foreach (var item in dictionary.Entries.Values) pending.Push(item);
+                            break;
+                        case PdfArray array:
+                            foreach (var item in array.Items) pending.Push(item);
+                            break;
+                    }
                 }
             }
         }

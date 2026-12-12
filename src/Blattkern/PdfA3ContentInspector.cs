@@ -36,6 +36,7 @@ internal sealed partial class PdfA3ContentInspector
     ];
 
     private readonly PdfInspectionObjects _objects;
+    private readonly PdfActionChains _actions;
     private readonly List<PdfA3Finding> _problems = [];
     private readonly HashSet<string> _reported = [];
     private readonly HashSet<PdfRef> _activeStreams = [];
@@ -56,6 +57,7 @@ internal sealed partial class PdfA3ContentInspector
         this.locate = locate;
         this.fontUsage = fontUsage;
         _objects = objects;
+        _actions = new(objects, CheckActionDictionary);
         _intentComponents = OutputIntentComponents(objects);
     }
 
@@ -122,6 +124,11 @@ internal sealed partial class PdfA3ContentInspector
             Report(PdfA3FindingKind.ForbiddenAction, "The document catalog has additional actions (/AA).");
         }
 
+        if (catalog.Entries.TryGetValue("OpenAction", out var openAction))
+        {
+            _actions.Check(openAction, _objects.Root);
+        }
+
         var form = _objects.Dictionary(catalog.Entries.GetValueOrDefault("AcroForm"));
         if (form is not null)
         {
@@ -148,11 +155,11 @@ internal sealed partial class PdfA3ContentInspector
 
         var number = 0;
         var visited = new HashSet<PdfRef>();
-        var pending = new Stack<(PdfValue Node, PdfDictionary? Resources, int Depth)>();
-        pending.Push((root, null, 0));
+        var pending = new Stack<(PdfValue Node, PdfRef Owner, PdfDictionary? Resources, int Depth)>();
+        pending.Push((root, _objects.Root, null, 0));
         while (pending.Count > 0)
         {
-            var (token, inherited, depth) = pending.Pop();
+            var (token, container, inherited, depth) = pending.Pop();
             CheckDepth(depth);
             if (token is PdfRef reference && !visited.Add(reference))
             {
@@ -165,12 +172,14 @@ internal sealed partial class PdfA3ContentInspector
                 continue;
             }
 
+            var owner = token as PdfRef ?? container;
             var resources = _objects.Dictionary(node.Entries.GetValueOrDefault("Resources")) ?? inherited;
-            if (_objects.Get<PdfArray>(node, "Kids") is { } kids)
+            var children = node.Entries.GetValueOrDefault("Kids");
+            if (_objects.Resolve(children) is PdfArray kids)
             {
                 for (var i = kids.Items.Count - 1; i >= 0; i--)
                 {
-                    pending.Push((kids.Items[i], resources, depth + 1));
+                    pending.Push((kids.Items[i], children as PdfRef ?? owner, resources, depth + 1));
                 }
 
                 continue;
@@ -178,7 +187,7 @@ internal sealed partial class PdfA3ContentInspector
 
             pageNumber = ++number;
             Locate(token, PdfPageObjectKind.Page);
-            CheckPage(node, resources, number);
+            CheckPage(node, resources, number, owner);
         }
     }
 
@@ -187,7 +196,7 @@ internal sealed partial class PdfA3ContentInspector
         if (token is PdfRef reference) locate?.Invoke(reference, pageNumber, kind);
     }
 
-    private void CheckPage(PdfDictionary page, PdfDictionary? resources, int number)
+    private void CheckPage(PdfDictionary page, PdfDictionary? resources, int number, PdfRef owner)
     {
         _location = $"Page {number}";
         selectedFont = default;
@@ -212,23 +221,30 @@ internal sealed partial class PdfA3ContentInspector
         // An annotation appearance starts with its own graphics state.
         selectedFont = default;
         savedFonts.Clear();
-        foreach (var annotation in _objects.Get<PdfArray>(page, "Annots")?.Items ?? [])
+        var annotations = page.Entries.GetValueOrDefault("Annots");
+        foreach (var annotation in (_objects.Resolve(annotations) as PdfArray)?.Items ?? [])
         {
             if (_objects.Dictionary(annotation) is { } dictionary)
             {
                 Locate(annotation, PdfPageObjectKind.Annotation);
-                CheckAnnotation(dictionary, resources);
+                CheckAnnotation(dictionary, resources, annotation as PdfRef ?? annotations as PdfRef ?? owner);
             }
         }
     }
 
-    private void CheckAnnotation(PdfDictionary annotation, PdfDictionary? resources)
+    private void CheckAnnotation(PdfDictionary annotation, PdfDictionary? resources, PdfRef owner)
     {
         var subtype = _objects.Name(annotation, "Subtype") ?? "(none)";
         if (!s_allowedAnnotations.Contains(subtype))
         {
             Report(PdfA3FindingKind.ForbiddenAnnotation, $"{_location} has a {subtype} annotation, which PDF/A forbids.");
             return;
+        }
+
+        // Repair uses this page pass only for locations and font usage. It checks actions in its own pass.
+        if (locate is null && annotation.Entries.TryGetValue("A", out var action))
+        {
+            _actions.Check(action, owner);
         }
 
         if (subtype != "Popup")
@@ -752,16 +768,26 @@ internal sealed partial class PdfA3ContentInspector
 
     private void CheckDictionary(PdfDictionary dictionary, PdfRef owner)
     {
+        // /P is not an action discriminator: action dictionaries may contain arbitrary keys.
+        // A structure element is identified by its declared dictionary type instead.
+        if (_objects.Name(dictionary, "Type") == "StructElem")
+        {
+            return;
+        }
+
+        CheckActionDictionary(dictionary, owner);
+    }
+
+    private void CheckActionDictionary(PdfDictionary dictionary, PdfRef owner)
+    {
         var action = _objects.Name(dictionary, "S");
         if (action is not null)
         {
-            // Structure elements also have /S, but always a parent (/P); actions never do.
-            var isAction = _objects.Name(dictionary, "Type") == "Action" || !dictionary.Entries.ContainsKey("P");
-            if (isAction && s_forbiddenActions.Contains(action))
+            if (s_forbiddenActions.Contains(action))
             {
                 Report(PdfA3FindingKind.ForbiddenAction, $"The object {Describe(owner)} is a {action} action.");
             }
-            else if (isAction && action == "Named" && _objects.Name(dictionary, "N") is { } named && !s_allowedNamedActions.Contains(named))
+            else if (action == "Named" && _objects.Name(dictionary, "N") is { } named && !s_allowedNamedActions.Contains(named))
             {
                 Report(PdfA3FindingKind.ForbiddenAction, $"The object {Describe(owner)} is the named action {named}.");
             }

@@ -44,10 +44,12 @@ internal static class EmptyPasswordChecks
         const string filename = "ba888bb1c35fcbff515d1dd6ffba328f05df448fb9ae3b689bcd69c54865cc44";
         string stream = Encoding.Latin1.GetString(Convert.FromHexString("1c9535be2674ff55d39a6845a9ee3c027ba9538890380447d2b72921bff64e5f"));
         return TestPdfFile.Build([
-            "<< /Type /Catalog /AF [2 0 R] >>",
+            "<< /Type /Catalog /Pages 5 0 R /AF [2 0 R] >>",
             $"<< /Type /Filespec /UF <{filename}> /EF << /UF 3 0 R >> >>",
             $"<< /Type /EmbeddedFile /Length 32 >>\nstream\n{stream}\nendstream",
-            encryption
+            encryption,
+            "<< /Type /Pages /Count 1 /Kids [6 0 R] >>",
+            "<< /Type /Page /Parent 5 0 R /MediaBox [0 0 100 100] /Resources << >> >>"
         ], "/Encrypt 4 0 R /ID [<11223344><11223344>]", "1.7");
     }
 

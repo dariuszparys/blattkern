@@ -54,6 +54,18 @@ internal static class ParserLimitChecks
         using var deep = PdfDocument.Open(Path.Combine(fixtures, "reader", "tree-depth-65.pdf"), options: raised);
         ExpectLimit(() => deep.ListAttachments(), "exceeds 64 levels");
 
+        // A traversal limit must remain distinguishable from a signature refusal.
+        using var deepForm = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>",
+            "<< /FT /Sig /Kids [5 0 R] >>",
+            .. Enumerable.Range(5, 63).Select(i => $"<< /Parent {i - 1} 0 R /Kids [{i + 1} 0 R] >>"),
+            "<< /Parent 67 0 R >>"
+        ], version: "1.7"));
+        ExpectLimit(() => deepForm.InspectPdfA3Carrier(), "Form field depth");
+        ExpectLimit(() => Append(deepForm, invoice), "Form field depth");
+
         // The catalog reaches the tail first. Reusing it must still count its depth from the link.
         using var shared = PdfDocument.Open(TestPdfFile.Build([
             "<< /Type /Catalog /Pages 2 0 R /OpenAction 37 0 R >>",

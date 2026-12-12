@@ -65,9 +65,14 @@ internal static class PreflightChecks
             $"[3 0 R 6 0 R << /Type /Page /Annots [{link}] >>]",
             "<< /Type /Page /Parent 2 0 R /Annots 4 0 R >>"
         ]));
+        // The inline third page makes signature status uncertain. Its action still belongs to the /Kids array.
+        var findings = direct.InspectPdfA3Carrier().Findings;
+        if (findings is not [{ Kind: PdfA3FindingKind.DigitallySigned }, ..] ||
+            !findings[0].Message.EndsWith("Cannot establish signature status from the page tree.", StringComparison.Ordinal))
+            throw new InvalidDataException("A direct page must leave the signature status uncertain.");
         var owners = new[] { 3, 4, 5 }.Select(number =>
             new PdfA3Finding(PdfA3FindingKind.ForbiddenAction, $"The object {number} 0 R is a Launch action."));
-        if (!owners.SequenceEqual(direct.InspectPdfA3Carrier().Findings))
+        if (!owners.SequenceEqual(findings.Skip(1)))
             throw new InvalidDataException("A direct annotation action must be reported once at its enclosing object.");
     }
 }

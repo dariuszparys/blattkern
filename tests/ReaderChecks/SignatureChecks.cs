@@ -13,7 +13,10 @@ internal static class SignatureChecks
         const string page = "<< /Type /Pages /Count 1 /Kids [3 0 R] >>";
         const string leaf = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>";
         const string annotated = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Annots [4 0 R] >>";
+        const string catalog = "<< /Type /Catalog /Pages 2 0 R >>";
         const string form = "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>";
+        const string flagged = "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /SigFlags 1 >> >>";
+        const string emptyWidget = "<< /Type /Annot /Subtype /Widget /FT /Sig /T (unsigned) /Rect [0 0 0 0] >>";
 
         Signed(Pdf([
             "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> >>", page, leaf,
@@ -31,22 +34,36 @@ internal static class SignatureChecks
             "A form field contains a signature or document timestamp.");
         Signed(Pdf(["<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields 9 0 R >> >>", page, leaf]),
             "Cannot establish signature status from the form or permissions in a revision.");
-        Signed(Pdf(["<< /Type /Catalog /Pages 2 0 R >>", page, annotated,
+        Signed(Pdf(["<< /Type /Catalog >>"]), "Cannot establish signature status from the page tree.");
+        Signed(Pdf([catalog, page, "<< /Type /Page /Parent 2 0 R /Kids [4 0 R] >>", leaf]),
+            "Cannot establish signature status from the page tree.");
+        byte[] orphan = Pdf([catalog, page, annotated,
             "<< /Type /Annot /Subtype /Widget /FT /Sig /V 5 0 R >>",
-            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]),
-            "A page widget is outside the interactive form field hierarchy.");
-        Signed(Pdf(["<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /SigFlags 3 >> >>", page, annotated,
-            "<< /Type /Annot /Subtype /Widget /FT /Sig /V 5 0 R >>",
-            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]),
-            "Interactive form signature flags indicate a protected document.");
-        Signed(Pdf(["<< /Type /Catalog /Pages 2 0 R >>", page, annotated,
+            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]);
+        Signed(orphan, "A page widget is outside the interactive form field hierarchy.");
+        Signed(Revise(orphan, 3, leaf), "A page widget is outside the interactive form field hierarchy.");
+        Signed(Pdf([catalog, page, annotated,
             "<< /Type /Annot /Subtype /Widget /Parent 5 0 R >>", "<< /FT /Sig /V 6 0 R >>",
             "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]),
             "A page widget is outside the interactive form field hierarchy.");
+        Signed(Pdf([catalog, page, annotated, "<< /Type /Annot /V << /Type /DocTimeStamp >> >>"]),
+            "A page annotation contains a signature or document timestamp.");
+        Signed(Pdf([flagged, page, annotated,
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /V 5 0 R >>",
+            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]),
+            "A form field contains a signature or document timestamp.");
+        Signed(Pdf([flagged, page, leaf, "<< /FT /Tx >>"]),
+            "The interactive form declares a signature field but none was found.");
+        foreach (string flags in new[] { "2", "3", "4", "/Invalid" })
+            Signed(Pdf([$"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /SigFlags {flags} >> >>", page, leaf]),
+                "Interactive form signature flags indicate a protected document.");
 
         Unsigned(Pdf([form, page, leaf, "<< /FT /Sig /T (unsigned) >>"]), "An empty signature field");
-        Unsigned(Pdf([form, page, annotated,
-            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (unsigned) >>"]), "A declared empty signature widget");
+        Unsigned(Pdf([form, page, annotated, emptyWidget]), "A declared empty signature widget");
+        Unsigned(Pdf([flagged, page, annotated, emptyWidget]), "An empty signature widget with SigFlags 1");
+        Unsigned(Pdf(["<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /SigFlags 1 >> >>", page, annotated,
+            "<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [0 0 0 0] >>", "<< /FT /Sig /Kids [4 0 R] >>"]),
+            "An empty signature widget with an inherited field type");
         Unsigned(Pdf(["<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP null >> >>", page, leaf]),
             "Null catalog permissions");
         Unsigned(File.ReadAllBytes(Path.Combine(fixtures, "reader", "forward-prev.pdf")), "A linearized carrier");
@@ -74,6 +91,7 @@ internal static class SignatureChecks
         }
         catch (PdfException error) when (error.Code == PdfErrorCode.ProtectedDocument && error.Message == reason)
         {
+            if (content.Position != 0) throw new InvalidDataException("Refused write read the attachment.");
             if (output.Length != 0) throw new InvalidDataException("Refused write modified its destination.");
             return;
         }
@@ -85,6 +103,7 @@ internal static class SignatureChecks
         using var document = PdfDocument.Open(pdf);
         if (document.InspectPdfA3Carrier().Findings.Any(finding => finding.Kind == PdfA3FindingKind.DigitallySigned))
             throw new InvalidDataException($"{description} was reported as signed.");
+        document.RepairPdfA3Carrier(CarrierRepairChecks.All);
         using var content = new MemoryStream("x"u8.ToArray());
         using var output = new MemoryStream();
         document.WriteWithAttachment(new PdfAttachmentRequest("new.txt", "text/plain", content, 1), output);

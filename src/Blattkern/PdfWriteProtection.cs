@@ -48,29 +48,33 @@ internal static class PdfWriteProtection
                 permissions.Entries.Values.Any(value => value is not PdfNull))
                 throw Protected("Catalog permissions indicate a protected document.");
         }
-        PdfArray? fieldTree = null;
+        var fieldsVisited = new HashSet<PdfRef>();
+        int remainingFields = PdfSyntax.MaxValueCount;
+        bool hasSignatureField = false;
         if (Read(catalog.Entries.GetValueOrDefault("AcroForm"), resolve) is { } acroForm)
         {
             if (acroForm is not PdfDictionary form ||
                 form.Entries.GetValueOrDefault("XFA") is not (null or PdfNull) ||
                 Read(form.Entries.GetValueOrDefault("Fields"), resolve) is not PdfArray fields)
                 throw Protected("Cannot establish signature status of the interactive form.");
-            if (Read(form.Entries.GetValueOrDefault("SigFlags"), resolve) is { } signatureFlags &&
-                signatureFlags is not PdfInteger { Value: 0 })
+            // ISO 32000-1, Table 219. SignaturesExist can describe an empty field.
+            // AppendOnly and unknown flags both preclude an update.
+            var flags = Read(form.Entries.GetValueOrDefault("SigFlags"), resolve);
+            if (flags is not (null or PdfInteger { Value: 0 or 1 }))
                 throw Protected("Interactive form signature flags indicate a protected document.");
-            fieldTree = fields;
+            foreach (var field in fields.Items) CheckField(field, null, null, null, 1);
+            if (flags is PdfInteger { Value: 1 } && !hasSignatureField)
+                throw Protected("The interactive form declares a signature field but none was found.");
         }
-
-        var fieldsVisited = new HashSet<PdfRef>();
-        int remainingFields = PdfSyntax.MaxValueCount;
-        foreach (var field in fieldTree?.Items ?? []) CheckField(field, null, null, null, 1);
         CheckPages(catalog, fieldsVisited, resolve, token);
 
         void CheckField(PdfValue field, PdfRef? parent, string? inheritedType, PdfValue? inheritedValue, int depth)
         {
             token.ThrowIfCancellationRequested();
-            if (depth > PdfSyntax.MaxDepth || --remainingFields < 0)
-                throw Protected("Cannot establish signature status from the form field hierarchy limits.");
+            if (depth > PdfSyntax.MaxDepth)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "Form field depth exceeds the limit.");
+            if (--remainingFields < 0)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "Form field count exceeds the limit.");
             if ((field is PdfRef reference && !fieldsVisited.Add(reference)) || Read(field, resolve) is not PdfDictionary node)
                 throw Protected("Ambiguous field hierarchy.");
             if (node.Entries.ContainsKey("AA")) fieldsWithAdditionalActions?.Add(field as PdfRef);
@@ -83,6 +87,7 @@ internal static class PdfWriteProtection
                 PdfName { Value: "Btn" or "Ch" or "Sig" or "Tx" } name => name.Value,
                 _ => throw Protected("Invalid field type.")
             };
+            if (type == "Sig") hasSignatureField = true;
             PdfValue? value = Read(node.Entries.GetValueOrDefault("V"), resolve) ?? inheritedValue;
             if (value != null && (type == "Sig" || IsSignatureDictionary(value)))
                 throw Protected("A form field contains a signature or document timestamp.");
@@ -101,14 +106,13 @@ internal static class PdfWriteProtection
         Func<PdfRef, PdfIndirect> resolve, CancellationToken token)
     {
         var visited = new HashSet<PdfRef>();
-        CheckNode(catalog.Entries.GetValueOrDefault("Pages") ??
-            throw Protected("Cannot establish signature status from the page tree."), 0);
+        CheckNode(catalog.Entries.GetValueOrDefault("Pages"), 0);
 
-        void CheckNode(PdfValue value, int depth)
+        void CheckNode(PdfValue? value, int depth)
         {
             token.ThrowIfCancellationRequested();
             if (depth > PdfSyntax.MaxDepth || visited.Count >= PdfSyntax.MaxValueCount)
-                throw Protected("Cannot establish signature status from the page tree limits.");
+                throw new PdfException(PdfErrorCode.LimitExceeded, "Page tree exceeds the operation limit.");
             if (value is not PdfRef reference || !visited.Add(reference) ||
                 Read(value, resolve) is not PdfDictionary node)
                 throw Protected("Cannot establish signature status from the page tree.");
@@ -120,7 +124,8 @@ internal static class PdfWriteProtection
                         throw Protected("Cannot establish signature status from the page tree.");
                     foreach (var kid in kids.Items) CheckNode(kid, depth + 1);
                     break;
-                case PdfName { Value: "Page" }:
+                // The repair planner follows /Kids. A leaf with children is ambiguous.
+                case PdfName { Value: "Page" } when depth > 0 && Read(node.Entries.GetValueOrDefault("Kids"), resolve) == null:
                     CheckAnnotations(node);
                     break;
                 default:

@@ -65,7 +65,7 @@ pdf.WriteWithAttachment(
 
 The writer copies the input as the exact prefix of the output and appends one revision. Write to a new file path or to a separate, empty stream. Set `PdfWriteOptions.ReplacementXmp` to replace the catalog metadata, and `IsPdfA3` with a relationship and modification time on the request to register a PDF/A-3 associated file. `TryCopyCatalogXmpTo` reads the existing packet. `ReadInformation` returns the text fields and dates of the document information dictionary, so you can keep them in step with the XMP.
 
-`InspectPdfA3Carrier` reports content that prevents a PDF/A-3b attachment update, such as unembedded fonts, forbidden actions or device colour without an output intent. A `DigitallySigned` finding marks a carrier with a certification signature, a document timestamp or a signed field in any revision, which the writer refuses. `PdfWriteOptions.Conversion` adds an output intent and archival registrations to a carrier you have checked. Validate the result with an external PDF/A validator such as veraPDF.
+`InspectPdfA3Carrier` reports content that prevents a PDF/A-3b attachment update, such as unembedded fonts, forbidden actions or device colour without an output intent. A `DigitallySigned` finding means a revision contains a certification signature, document timestamp or signed field, or its signature status is unclear. For example, the writer refuses a page widget missing from the form’s field tree. A declared empty signature field alone is allowed. `PdfWriteOptions.Conversion` adds an output intent and archival registrations to a carrier you have checked. Validate the result with an external PDF/A validator such as veraPDF.
 
 ## Repair a carrier before attaching a file
 

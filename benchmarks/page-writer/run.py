@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "benchmarks/page-writer"
-# The harness and every input it reads. The measured libraries come from the locked NuGet packages.
+# The harness and every input it reads. The optional writer comes from the same commit.
 SOURCES = (PROJECT, "fixtures/fonts", "pilot/fixtures/factur-x.xml", "tests/HandoffCarrier/HandoffInvoice.cs",
            "tests/RaitungHandoff/HandoffChecks.cs", "tests/handoff_conformance.py")
 # Disable tiering as in the attachment benchmarks. Both steps share these GC and JIT settings.
@@ -47,9 +47,10 @@ def load_average():
         return None  # The host may not expose load averages.
 
 
-def export(revision, destination):
+def export(revision, destination, subset):
     """Extract the committed harness and inputs, so that the recorded revision identifies what ran."""
-    archive = subprocess.Popen(["git", "-C", ROOT, "archive", revision, *SOURCES], stdout=subprocess.PIPE)
+    paths = (*SOURCES, "src/Blattkern") if subset else SOURCES
+    archive = subprocess.Popen(["git", "-C", ROOT, "archive", revision, *paths], stdout=subprocess.PIPE)
     subprocess.run(["tar", "-xf", "-", "-C", destination], stdin=archive.stdout, check=True)
     if archive.wait():
         raise RuntimeError(f"Could not export {revision}. Commit the benchmark sources first.")
@@ -59,6 +60,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, nargs="?", help="new or empty results directory (default: under artifacts/benchmarks)")
     parser.add_argument("--samples", type=int, default=31, help="odd number of measured batches per step, at least 15")
+    parser.add_argument("--subset", action="store_true", help="use the committed subset writer with the same released consumer")
     args = parser.parse_args()
     if not os.environ.get("MUSTANG_JAR"):
         parser.error("Set MUSTANG_JAR to the Mustang CLI 2.26.0 release jar")
@@ -78,9 +80,16 @@ def main():
         work = Path(temporary).resolve()
         source = work / "source"
         source.mkdir()
-        export(revision, source)
+        export(revision, source, args.subset)
+        writer_options = []
+        if args.subset:
+            writer = work / "writer"
+            subprocess.run(["dotnet", "build", source / "src/Blattkern", "-c", "Release", "-o", writer,
+                            "--disable-build-servers", "-m:1", "-p:AssemblyName=Blattkern.Writer",
+                            f"-p:SourceRevisionId={revision}"], check=True, stdout=sys.stderr)
+            writer_options = [f"-p:WriterPath={writer / 'Blattkern.Writer.dll'}"]
         subprocess.run(["dotnet", "build", source / PROJECT, "-c", "Release", "--artifacts-path", work / "build",
-                        "--disable-build-servers", "-m:1", "-p:RestoreLockedMode=true",
+                        "--disable-build-servers", "-m:1", "-p:RestoreLockedMode=true", *writer_options,
                         "--source", "https://api.nuget.org/v3/index.json"],
                        check=True, stdout=sys.stderr, env=os.environ | {"DOTNET_CLI_UI_LANGUAGE": "en-US"})
         harness = work / "build/bin/PageWriterBenchmark/release/PageWriterBenchmark.dll"
@@ -108,6 +117,8 @@ def main():
         sys.path.insert(0, str(source / "tests"))
         import handoff_conformance
         outputs = json.loads((out / "outputs.json").read_bytes())
+        if outputs["subset"] != args.subset:
+            raise ValueError("The loaded page writer does not match the requested embedding mode.")
         validated = []
         for workload in outputs["workloads"]:
             name = workload["id"]

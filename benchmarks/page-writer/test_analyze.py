@@ -42,6 +42,43 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("environment.json", result.stderr)
 
+    def test_subset_requires_matching_revision_and_smaller_font(self):
+        path = self.results / "outputs.json"
+        data = json.loads(path.read_bytes())
+        data.update(subset=True, pageWriter="0.5.2+wrong")
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertIn("revision", self.analyze().stderr)
+        commit = json.loads((self.results / "environment.json").read_bytes())["harnessCommit"]
+        data["pageWriter"] = "0.5.2+" + commit
+        path.write_text(json.dumps(data), encoding="utf-8")
+        result = self.analyze()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("expected one subset", result.stderr)
+
+    def test_rejects_inconsistent_writer_metadata(self):
+        path = self.results / "outputs.json"
+        original = json.loads(path.read_bytes())
+        for update in (dict(subset=False, pageWriter="0.5.2+wrong"), dict(subset=True, pageWriter=None),
+                       dict(subset=0, pageWriter=original["blattkern"]), dict(subset=False),
+                       dict(pageWriter=original["blattkern"])):
+            with self.subTest(update=update):
+                path.write_text(json.dumps(original | update), encoding="utf-8")
+                result = self.analyze()
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_subset_metadata_requires_boolean_mode_and_integer_sizes(self):
+        subset = RESULTS.parent / "2026-12-13-font-subsetting/subset"
+        shutil.copytree(subset, self.results, dirs_exist_ok=True)
+        path = self.results / "outputs.json"
+        data = json.loads(path.read_bytes())
+        self.assertEqual(self.analyze().returncode, 0)
+        path.write_text(json.dumps(data | {"subset": "false"}), encoding="utf-8")
+        self.assertEqual(self.analyze().returncode, 2)
+        data["workloads"][0]["fontStreamBytes"] = True
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.analyze().returncode, 2)
+
     def test_accepts_a_host_without_load_average(self):
         path = self.results / "environment.json"
         environment = json.loads(path.read_bytes())

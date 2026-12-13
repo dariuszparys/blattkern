@@ -35,13 +35,16 @@ internal static class Program
             return 2;
         }
         string raitung = RequireRelease(typeof(HybridPdf).Assembly, "1.5.0+02731414de5735b68b3918621029233ea22fd9c0");
-        string blattkern = RequireRelease(typeof(PdfDocumentBuilder).Assembly, "0.5.1+8434af4c18646560e6278f08cb36f3e129f5b60d");
+        string blattkern = RequireRelease(typeof(PdfDocument).Assembly, "0.5.1+8434af4c18646560e6278f08cb36f3e129f5b60d");
+        var writer = typeof(PdfDocumentBuilder).Assembly;
+        bool subset = writer != typeof(PdfDocument).Assembly;
+        string pageWriter = writer.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         byte[] font = ReadPinned(args[0], FontSha256);
         byte[] xml = ReadPinned(args[1], XmlSha256);
         string output = Directory.CreateDirectory(args[2]).FullName;
         Console.Error.WriteLine($"runtime={RuntimeInformation.FrameworkDescription} arch={RuntimeInformation.ProcessArchitecture} " +
             $"server_gc={GCSettings.IsServerGC} stopwatch_frequency_hz={Stopwatch.Frequency} " +
-            $"samples={samples} warmup_batches={WarmupBatches} raitung_pdf={raitung} blattkern={blattkern}");
+            $"samples={samples} warmup_batches={WarmupBatches} raitung_pdf={raitung} blattkern={blattkern} writer={pageWriter}");
 
         using var csv = new StreamWriter(Path.Combine(output, "raw.csv"), append: false, new UTF8Encoding(false));
         csv.WriteLine("workload,step,sample,operations,stopwatch_frequency_hz,elapsed_ticks,managed_bytes,status,error");
@@ -51,7 +54,7 @@ internal static class Program
         {
             Console.Error.WriteLine($"workload={workload.Id} operations_per_sample={workload.OperationsPerSample}");
             var run = new WorkloadRun(workload, font, xml, Options);
-            facts.Add(run.CheckAndDescribe(Directory.CreateDirectory(Path.Combine(output, workload.Id)).FullName));
+            facts.Add(run.CheckAndDescribe(Directory.CreateDirectory(Path.Combine(output, workload.Id)).FullName, subset));
             runs.Add(run);
         }
         // Every sample visits all workloads and steps, so drift during the run affects each of them alike.
@@ -67,6 +70,8 @@ internal static class Program
         {
             raitungPdf = raitung,
             blattkern,
+            pageWriter,
+            subset,
             timestamp = Options.Timestamp,
             font = new { bytes = font.Length, sha256 = FontSha256, glyphs = fontGlyphs, tables = fontTables },
             invoiceXml = new { bytes = xml.Length, sha256 = XmlSha256 },
@@ -126,7 +131,7 @@ internal sealed partial class WorkloadRun(Workload workload, byte[] font, byte[]
     private byte[] hybrid = [];
 
     /// <summary>Creates the reference carrier and invoice, runs the handoff checks on them and saves both files.</summary>
-    public object CheckAndDescribe(string directory)
+    public object CheckAndDescribe(string directory, bool subset)
     {
         carrier = workload.CreatePages(font);
         HandoffChecks.RequireCarrier(carrier, workload.Pages);
@@ -143,8 +148,8 @@ internal sealed partial class WorkloadRun(Workload workload, byte[] font, byte[]
             distinctCharacters = drawn.Distinct(StringComparer.Ordinal).Count();
         }
         var (fontStreams, fontStreamBytes) = MeasureFontStreams(carrier);
-        if (fontStreams != 1 || fontStreamBytes != font.Length)
-            throw new InvalidDataException($"Expected one embedded {font.Length}-byte font program, found {fontStreams} with {fontStreamBytes} bytes.");
+        if (fontStreams != 1 || fontStreamBytes <= 0 || (subset ? fontStreamBytes >= font.Length : fontStreamBytes != font.Length))
+            throw new InvalidDataException($"Unexpected embedded font count or size: {fontStreams} streams, {fontStreamBytes} bytes.");
         File.WriteAllBytes(Path.Combine(directory, "carrier.pdf"), carrier);
         File.WriteAllBytes(Path.Combine(directory, "invoice.pdf"), hybrid);
         return new
@@ -252,7 +257,8 @@ internal sealed partial class WorkloadRun(Workload workload, byte[] font, byte[]
             if (!programs.Add(number)) continue;
             // Each row of the table is 20 bytes and begins with the object's ten-digit offset.
             int offset = int.Parse(text.AsSpan(firstRow + 20 * number, 10), CultureInfo.InvariantCulture);
-            var header = new Regex($@"\G{number} 0 obj\n<< /Length (\d+)[^>]*>>\nstream\n").Match(text, offset);
+            // Require uncompressed font data in both runs to isolate the effect of subsetting.
+            var header = new Regex($@"\G{number} 0 obj\n<< /Length (\d+) /Length1 \1 >>\nstream\n").Match(text, offset);
             if (!header.Success)
                 throw new InvalidDataException($"Object {number} is not a font program stream.");
             bytes += long.Parse(header.Groups[1].ValueSpan, CultureInfo.InvariantCulture);

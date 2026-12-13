@@ -49,6 +49,10 @@ internal static partial class FontMeasurementChecks
             Put16(bytes, outer + 22, lastWordPoint);
         });
         document.RegisterFont(wordAttachment);
+        var nested = TrueTypeFont.Parse(WithCmap(wordAttachment, (3, 1, Map4('A', 23))));
+        byte[] subset = nested.PageProgram(['A']).Program.ToArray();
+        Check(U16(subset, Table(subset, "maxp") + 4) == 4 && TrueTypeFont.Parse(subset).GlyphId('A') != 0,
+            "Expected .notdef, the nested composite, and exactly one copy of each shared component.");
         InvalidAttachment(Edit(wordAttachment, bytes => Put16(bytes, outer + 20, lastWordPoint + 1)));
         InvalidAttachment(Edit(wordAttachment, bytes => Put16(bytes, outer + 22, lastWordPoint + 1)));
     }

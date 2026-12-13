@@ -1,3 +1,9 @@
+#if SUBSET_WRITER
+extern alias candidate;
+global using PdfDocumentBuilder = candidate::Blattkern.PdfDocumentBuilder;
+global using PdfPageBuilder = candidate::Blattkern.PdfPageBuilder;
+global using PdfFontHandle = candidate::Blattkern.PdfFontHandle;
+#endif
 using System.Globalization;
 using Blattkern;
 

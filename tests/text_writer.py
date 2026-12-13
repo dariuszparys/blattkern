@@ -60,6 +60,49 @@ def cid_widths(entries):
     return widths
 
 
+def check_subset(original, subset, unicode_map, glyphs):
+    """Compare every retained outline and metric with Lato, following remapped component IDs."""
+    def tables(data):
+        count = struct.unpack_from(">H", data, 4)[0]
+        return {tag: data[start:start + size] for tag, _, start, size
+                in struct.iter_unpack(">4sIII", data[12:12 + 16 * count])}
+
+    def outline(font, gid):
+        assert struct.unpack_from(">H", font[b"head"], 50)[0] == 1
+        start, end = struct.unpack_from(">II", font[b"loca"], 4 * gid)
+        return font[b"glyf"][start:end]
+
+    source, embedded = tables(original), tables(subset)
+    assert 0 < len(subset) < len(original) // 10
+    assert set(unicode_map.values()) == set(LATO)
+    assert len(glyphs) == 2 * (1 + len(unicode_map)) and glyphs[:2] == bytes(2)
+    pending = [(0, 0)] + [(LATO[char][0], struct.unpack_from(">H", glyphs, 2 * code)[0])
+                          for code, char in unicode_map.items()]
+    mapped = {}
+    while pending:
+        old, new = pending.pop()
+        if old in mapped:
+            assert mapped[old] == new, (old, new)
+            continue
+        mapped[old] = new
+        assert source[b"hmtx"][4 * old:4 * old + 4] == embedded[b"hmtx"][4 * new:4 * new + 4]
+        expected = bytearray(outline(source, old))
+        actual = outline(embedded, new)
+        if expected and struct.unpack_from(">h", expected)[0] < 0:
+            pos = 10
+            while True:
+                flags, child = struct.unpack_from(">HH", expected, pos)
+                replacement = struct.unpack_from(">H", actual, pos + 2)[0]
+                pending.append((child, replacement))
+                struct.pack_into(">H", expected, pos + 2, replacement)
+                if not flags & 0x20:
+                    break
+                pos += (8 if flags & 1 else 6) + {0: 0, 8: 2, 64: 4, 128: 8}[flags & 0xc8]
+        assert actual == expected, (old, new)
+    count = struct.unpack_from(">H", embedded[b"maxp"], 4)[0]
+    assert sorted(mapped.values()) == list(range(count))
+
+
 def font_maps(pdf, objects, ref):
     font = obj_value(objects, ref)
     assert font["/Subtype"] == "/Type0" and font["/Encoding"] == "/Identity-H", font
@@ -69,13 +112,15 @@ def font_maps(pdf, objects, ref):
     descriptor = obj_value(objects, cid["/FontDescriptor"])
     original = (FIXTURES / "fonts/Lato-Regular.ttf").read_bytes()
     assert sha256(original).hexdigest() == "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251"
-    assert file_bytes(pdf, descriptor["/FontFile2"]) == original
-    # Include any unreferenced font, descriptor or full-length font-program stream.
+    subset = file_bytes(pdf, descriptor["/FontFile2"])
+    assert re.fullmatch(r"/[A-Z]{6}\+Lato-Regular", descriptor["/FontName"])
+    assert descriptor["/FontName"] == font["/BaseFont"] == cid["/BaseFont"]
+    # Include any unreferenced font, descriptor or font-program stream.
     dictionaries = [o["value"] for o in objects.values() if isinstance(o.get("value"), dict)]
     assert sum(o.get("/Subtype") == "/Type0" for o in dictionaries) == 1
     assert sum("/FontFile2" in o for o in dictionaries) == 1
-    assert sum(o["stream"]["dict"].get("/Length1") == len(original)
-               for o in objects.values() if "stream" in o) == 1
+    assert [o["stream"]["dict"]["/Length1"] for o in objects.values()
+            if "/Length1" in o.get("stream", {}).get("dict", {})] == [len(subset)]
 
     unicode_map = {}
     cmap = file_bytes(pdf, font["/ToUnicode"])
@@ -83,7 +128,8 @@ def font_maps(pdf, objects, ref):
         for code, destination in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", block):
             unicode_map[int(code, 16)] = bytes.fromhex(destination.decode()).decode("utf-16-be")
     glyphs = file_bytes(pdf, cid["/CIDToGIDMap"])
-    return unicode_map, glyphs, cid_widths(obj_value(objects, cid["/W"]))
+    check_subset(original, subset, unicode_map, glyphs)
+    return unicode_map, cid_widths(obj_value(objects, cid["/W"]))
 
 
 def verify_structure(pdf):
@@ -100,7 +146,7 @@ def verify_structure(pdf):
         if shared_font is None:
             assert isinstance(ref, str) and ref.endswith(" R"), ref
             shared_font = ref
-            unicode_map, glyphs, widths = font_maps(pdf, objects, ref)
+            unicode_map, widths = font_maps(pdf, objects, ref)
         assert ref == shared_font, "Pages reference different fonts"
 
         content = b"\n".join(file_bytes(pdf, stream) for stream in page["contents"])
@@ -115,11 +161,10 @@ def verify_structure(pdf):
             codes = [code for (code,) in struct.iter_unpack(">H", bytes.fromhex(encoded.decode()))]
             assert [unicode_map[code] for code in codes] == list(text), f"ToUnicode for {text[:50]!r}"
             if text == SPACING:
-                # Positions 2 and 4 both draw glyph 2, but encode different scalars.
+                # Positions 2 and 4 share an outline but encode different scalars.
                 assert codes[2] != codes[4], "Space and NBSP must have distinct PDF codes"
             for char, code in zip(text, codes):
-                gid, font_units = LATO[char]
-                assert struct.unpack_from(">H", glyphs, code * 2)[0] == gid, (char, gid)
+                _, font_units = LATO[char]
                 assert widths[code] == font_units / 2, (char, widths[code])
             start = left if left is not None else RIGHT_EDGE - advance(text, point_size)
             check_points(float(x), start, "Text matrix X")

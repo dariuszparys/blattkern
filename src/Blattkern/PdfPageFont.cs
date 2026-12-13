@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Blattkern;
@@ -35,7 +36,9 @@ internal sealed class PdfPageFont(PdfFontHandle handle, int index, int firstFont
     {
         var font = Handle.Font;
         var descriptor = font.Descriptor;
+        var (program, remap) = font.PageProgram(characters);
         var name = descriptor.PostScriptName;
+        if (remap is not null) name = SubsetPrefix(program.Span, index) + name;
         int descendantNumber = ObjectNumber + 1;
         int descriptorNumber = ObjectNumber + 2;
         int programNumber = ObjectNumber + 3;
@@ -49,7 +52,7 @@ internal sealed class PdfPageFont(PdfFontHandle handle, int index, int firstFont
         for (int i = 0; i < characters.Count; i++)
         {
             ushort glyph = font.GlyphId(characters[i]);
-            BinaryPrimitives.WriteUInt16BigEndian(glyphMap.AsSpan(2 * (i + 1)), glyph);
+            BinaryPrimitives.WriteUInt16BigEndian(glyphMap.AsSpan(2 * (i + 1)), remap is null ? glyph : remap[glyph]);
             widths.Append(CultureInfo.InvariantCulture, $" {Handle.Width(glyph):0.######}");
         }
         writer.WriteObject(FormattableString.Invariant(
@@ -61,9 +64,21 @@ internal sealed class PdfPageFont(PdfFontHandle handle, int index, int firstFont
         description.Append(CultureInfo.InvariantCulture,
             $" /ItalicAngle {descriptor.ItalicAngle:0.######} /Ascent {descriptor.Ascent:0.######} /Descent {descriptor.Descent:0.######} /CapHeight {descriptor.CapHeight:0.######} /StemV {descriptor.StemV:0.######} /FontFile2 {programNumber} 0 R >>");
         writer.WriteObject(description.ToString());
-        writer.WriteStream(font.Program.Span, FormattableString.Invariant($" /Length1 {font.Program.Length}"));
+        writer.WriteStream(program.Span, FormattableString.Invariant($" /Length1 {program.Length}"));
         writer.WriteStream(glyphMap);
         writer.WriteStream(EncodeToUnicode());
+    }
+
+    private static string SubsetPrefix(ReadOnlySpan<byte> program, int index)
+    {
+        // The first letter guarantees distinct tags for all eight possible handles.
+        // The other five depend on the subset, independent of host and process.
+        Span<char> prefix = stackalloc char[7];
+        prefix[0] = (char)('A' + index);
+        var hash = SHA256.HashData(program);
+        for (int i = 0; i < 5; i++) prefix[i + 1] = (char)('A' + hash[i] % 26);
+        prefix[6] = '+';
+        return new string(prefix);
     }
 
     private byte[] EncodeToUnicode()

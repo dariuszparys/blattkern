@@ -24,7 +24,11 @@ To test the package of a particular commit, open a successful **Package verifica
 
 ## Publish a release
 
-Set the new `Version` in `src/Blattkern/Blattkern.csproj`, merge it, then push a matching `v<version>` tag. The release workflow checks the tag against the version, runs the package verification workflow for the tag and pushes the verified Windows-built package to nuget.org through Trusted Publishing. A version that is already on nuget.org is skipped. [Release workflow](.github/workflows/release.yml)
+Update `Version` and `PackageReleaseNotes` in `src/Blattkern/Blattkern.csproj`, merge the change, then push a matching `v<version>` tag. The [release workflow](.github/workflows/release.yml) checks the version, runs package verification for that tag and pushes the verified Windows-built package to nuget.org through Trusted Publishing.
+
+After the NuGet push succeeds, the workflow publishes a [GitHub release](https://github.com/dariuszparys/blattkern/releases) for the same tag with the package notes, install command, links and GitHub-generated changelog. Prerelease versions such as `v0.6.0-beta.1` leave the latest stable release in place. NuGet indexing can take a few minutes.
+
+If GitHub publication fails, rerun the failed job. A full rerun skips an existing NuGet version and preserves a published GitHub release. If a draft already exists for the tag, the job stops so you can review it.
 
 ## List and extract attachments
 

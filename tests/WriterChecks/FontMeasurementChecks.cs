@@ -247,7 +247,18 @@ internal static partial class FontMeasurementChecks
         PdfError(() => byteLimited.RegisterFont(padded.AsSpan(0, lato.Length + 1)), PdfErrorCode.LimitExceeded);
         page.DrawText(byteLimited.RegisterFont(fullOnly), 10, "A", 0, 4); // 32 MiB of font programs exactly.
         PdfError(() => byteLimited.RegisterFont(lato), PdfErrorCode.LimitExceeded);
-        PdfError(() => byteLimited.Finish(), PdfErrorCode.LimitExceeded); // The PDF overhead exceeds the output budget.
+        Check(byteLimited.Finish().Length < 32 << 20, "Compressible fonts must fit the serialized byte budget.");
+
+        // Use high-entropy padding on a small face to force raw streams. The programs alone
+        // now fill the entire output budget and the PDF overhead must still cause a refusal.
+        byte[] small = font.Font.PageProgram(['A']).Program.ToArray();
+        Edit(small, data => Put16(data, Table(data, "OS/2") + 8, 0x0100)).CopyTo(padded, 0);
+        new Random(43).NextBytes(padded.AsSpan(small.Length));
+        var oversized = new PdfDocumentBuilder();
+        var drawing = oversized.AddPage(100, 100);
+        for (int i = 0; i < 4; i++)
+            drawing.DrawText(oversized.RegisterFont(padded.AsSpan(0, maxFontBytes)), 10, "A", 0, i);
+        PdfError(() => oversized.Finish(), PdfErrorCode.LimitExceeded);
     }
 
     private static void Metrics(PdfTextMetrics actual, double advance, double ascent, double descent) =>

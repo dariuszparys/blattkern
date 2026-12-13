@@ -4,11 +4,14 @@ import argparse
 import csv
 import hashlib
 import json
+import re
 import sys
 import xml.etree.ElementTree as ET
 from fractions import Fraction
 from pathlib import Path
 from statistics import median
+
+from run import control_source
 
 
 STEPS = ("pages", "attach", "end-to-end")
@@ -75,23 +78,30 @@ def read_samples(path, batch_sizes, count):
 
 def check_writer(outputs, environment):
     """Validate the writer identity before using its mode to interpret stream sizes."""
-    if "subset" not in outputs and "pageWriter" not in outputs:
-        return False  # The original full-embedding results predate both fields.
+    if not {"subset", "compression", "pageWriter"}.intersection(outputs):
+        return  # The original full-embedding results predate these fields.
     subset, writer = outputs["subset"], outputs["pageWriter"]
     if not isinstance(subset, bool) or not isinstance(writer, str) or not writer:
         raise ValueError("Expected a boolean subset flag and a pageWriter version in outputs.json.")
-    if subset:
+    compression = outputs.get("compression", False)
+    if type(compression) is not bool:
+        raise ValueError("Expected a boolean compression flag.")
+    if "compression" in outputs or "controlSource" in environment:
+        if environment["controlSource"] != control_source(subset, compression) or "compression" not in outputs:
+            raise ValueError("Control source does not match the embedding and compression modes.")
+    if subset or compression:
         if not writer.endswith("+" + environment["harnessCommit"]):
-            raise ValueError("The subset writer revision differs from the committed harness.")
+            raise ValueError("The candidate writer revision differs from the committed harness.")
     elif writer != outputs["blattkern"]:
         raise ValueError("The full-embedding page writer differs from the released backend.")
-    return subset
 
 
-def check_outputs(workload, font_bytes, xml, subset=False):
+def check_outputs(workload, outputs):
     """Yield the problems in the harness's record of one checked carrier and invoice."""
     name = workload["id"]
     fields = workload["fields"]
+    font_bytes, xml = outputs["font"]["bytes"], outputs["invoiceXml"]
+    subset = outputs.get("subset", False)
     if workload["preflightProblems"] != 0:
         yield f"{name}: Raitung's preflight reported problems for the carrier"
     if workload["extractedBytes"] != xml["bytes"] or workload["extractedSha256"] != xml["sha256"]:
@@ -102,7 +112,16 @@ def check_outputs(workload, font_bytes, xml, subset=False):
     size = workload["fontStreamBytes"]
     if type(size) is not int or type(workload["fontStreams"]) is not int or type(font_bytes) is not int:
         raise ValueError(f"{name}: expected integer font counts and sizes")
-    if workload["fontStreams"] != 1 or not (0 < size < font_bytes if subset else size == font_bytes):
+    program = size
+    if "compression" in outputs:
+        program, digest = workload["fontProgramBytes"], workload["fontProgramSha256"]
+        if type(program) is not int or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError(f"{name}: invalid decoded font length or digest")
+        if not subset and digest != outputs["font"]["sha256"]:
+            yield f"{name}: the full font program differs from the pinned input"
+        if not (0 < size < program if outputs["compression"] else size == program):
+            yield f"{name}: stored font size does not match the compression mode"
+    if workload["fontStreams"] != 1 or not (0 < program < font_bytes if subset else program == font_bytes):
         yield f"{name}: expected one {'subset' if subset else 'full'} embedded font program"
     if not workload["fontStreamBytes"] < workload["carrierBytes"] < workload["hybridBytes"]:
         yield f"{name}: implausible font, carrier and hybrid sizes"
@@ -164,6 +183,12 @@ def render(directory, outputs, groups, rows, count, issues):
             f"per workload, {expected} rows in total. Observed {rows} CSV rows. "
             "[raw.csv](<raw.csv>) · [outputs.json](<outputs.json>) · [environment.json](<environment.json>)", "",
             f"Raw CSV SHA-256 `{hashlib.sha256((directory / 'raw.csv').read_bytes()).hexdigest()}`.", ""]
+
+    if "compression" in outputs:
+        embedding = "subset" if outputs["subset"] else "full"
+        encoding = "with" if outputs["compression"] else "without"
+        out += [f"The writer used {embedding} font embedding {encoding} stream compression. "
+                "Font shares use stored bytes. See [outputs.json](<outputs.json>) for decoded program sizes and hashes.", ""]
 
     out += ["## Workloads", "",
             "Every workload registers the pinned Lato Regular font once and draws on A4 pages. "
@@ -263,7 +288,7 @@ def main():
     try:
         environment = check_environment(args.results / "environment.json", args.samples)
         outputs = json.loads((args.results / "outputs.json").read_bytes())
-        subset = check_writer(outputs, environment)
+        check_writer(outputs, environment)
         validation = json.loads((args.results / "validation.json").read_bytes())
         batch_sizes = {w["id"]: w["operationsPerSample"] for w in outputs["workloads"]}
         if len(batch_sizes) != len(outputs["workloads"]):
@@ -274,7 +299,7 @@ def main():
         groups, issues, rows = read_samples(args.results / "raw.csv", batch_sizes, args.samples)
         validated = {entry["id"]: entry for entry in validation["workloads"]}
         for workload in outputs["workloads"]:
-            issues += check_outputs(workload, outputs["font"]["bytes"], outputs["invoiceXml"], subset)
+            issues += check_outputs(workload, outputs)
             issues += check_validation(args.results, workload, validated.get(workload["id"]))
         summary = render(args.results, outputs, groups, rows, args.samples, issues)
     except (OSError, ValueError, KeyError, TypeError, csv.Error) as error:

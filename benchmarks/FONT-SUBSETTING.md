@@ -12,7 +12,7 @@ Each pair shows full embedding → subsetting, in bytes. The carrier is the PDF 
 | 2 | 55 | 656,568 → 19,540 | 661,092 → 24,082 | 670,967 → 33,955 | 94.94% |
 | 16 | 66 | 656,568 → 21,144 | 903,810 → 268,405 | 913,685 → 278,280 | 69.54% |
 
-The sixteen-page workload draws 41,990 characters. Its subset occupies 7.88% of the carrier, leaving 247,261 bytes of page content, mappings and other structures. [Stream compression](https://github.com/dariuszparys/blattkern/issues/43) is a separate change.
+The sixteen-page workload draws 41,990 characters. Its subset occupies 7.88% of the carrier, leaving 247,261 bytes of page content, mappings and other structures. The [stream compression benchmark](STREAM-COMPRESSION.md) measures how much of that space the development writer saves with FlateDecode.
 
 ## Time and allocations
 

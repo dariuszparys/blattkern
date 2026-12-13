@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Reflection;
 using System.Runtime;
 using System.Runtime.CompilerServices;
@@ -37,7 +38,7 @@ internal static class Program
         string raitung = RequireRelease(typeof(HybridPdf).Assembly, "1.5.0+02731414de5735b68b3918621029233ea22fd9c0");
         string blattkern = RequireRelease(typeof(PdfDocument).Assembly, "0.5.1+8434af4c18646560e6278f08cb36f3e129f5b60d");
         var writer = typeof(PdfDocumentBuilder).Assembly;
-        bool subset = writer != typeof(PdfDocument).Assembly;
+        bool candidate = writer != typeof(PdfDocument).Assembly;
         string pageWriter = writer.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
         byte[] font = ReadPinned(args[0], FontSha256);
         byte[] xml = ReadPinned(args[1], XmlSha256);
@@ -50,13 +51,19 @@ internal static class Program
         csv.WriteLine("workload,step,sample,operations,stopwatch_frequency_hz,elapsed_ticks,managed_bytes,status,error");
         var facts = new List<object>();
         var runs = new List<WorkloadRun>();
+        var modes = new HashSet<(bool Subset, bool Compression)>();
         foreach (var workload in Workload.All)
         {
             Console.Error.WriteLine($"workload={workload.Id} operations_per_sample={workload.OperationsPerSample}");
             var run = new WorkloadRun(workload, font, xml, Options);
-            facts.Add(run.CheckAndDescribe(Directory.CreateDirectory(Path.Combine(output, workload.Id)).FullName, subset));
+            facts.Add(run.CheckAndDescribe(Directory.CreateDirectory(Path.Combine(output, workload.Id)).FullName, out var mode));
+            modes.Add(mode);
             runs.Add(run);
         }
+        var (subset, compression) = modes.Single();
+        if (candidate != (subset || compression))
+            throw new InvalidDataException("Unexpected embedding or compression mode for the loaded writer.");
+
         // Every sample visits all workloads and steps, so drift during the run affects each of them alike.
         bool passed = true;
         for (int sample = 1 - WarmupBatches; sample <= samples; sample++)
@@ -72,6 +79,7 @@ internal static class Program
             blattkern,
             pageWriter,
             subset,
+            compression,
             timestamp = Options.Timestamp,
             font = new { bytes = font.Length, sha256 = FontSha256, glyphs = fontGlyphs, tables = fontTables },
             invoiceXml = new { bytes = xml.Length, sha256 = XmlSha256 },
@@ -131,7 +139,7 @@ internal sealed partial class WorkloadRun(Workload workload, byte[] font, byte[]
     private byte[] hybrid = [];
 
     /// <summary>Creates the reference carrier and invoice, runs the handoff checks on them and saves both files.</summary>
-    public object CheckAndDescribe(string directory, bool subset)
+    public object CheckAndDescribe(string directory, out (bool Subset, bool Compression) mode)
     {
         carrier = workload.CreatePages(font);
         HandoffChecks.RequireCarrier(carrier, workload.Pages);
@@ -147,9 +155,10 @@ internal sealed partial class WorkloadRun(Workload workload, byte[] font, byte[]
             glyphs = drawn.Count;
             distinctCharacters = drawn.Distinct(StringComparer.Ordinal).Count();
         }
-        var (fontStreams, fontStreamBytes) = MeasureFontStreams(carrier);
-        if (fontStreams != 1 || fontStreamBytes <= 0 || (subset ? fontStreamBytes >= font.Length : fontStreamBytes != font.Length))
-            throw new InvalidDataException($"Unexpected embedded font count or size: {fontStreams} streams, {fontStreamBytes} bytes.");
+        var (fontStreamBytes, program, compressed) = MeasureFontStream(carrier);
+        mode = (program.Length < font.Length, compressed);
+        if (program.Length == 0 || (!mode.Subset && !program.AsSpan().SequenceEqual(font)))
+            throw new InvalidDataException("Expected a subset or the complete pinned font program.");
         File.WriteAllBytes(Path.Combine(directory, "carrier.pdf"), carrier);
         File.WriteAllBytes(Path.Combine(directory, "invoice.pdf"), hybrid);
         return new
@@ -163,8 +172,10 @@ internal sealed partial class WorkloadRun(Workload workload, byte[] font, byte[]
             operationsPerSample = workload.OperationsPerSample,
             carrierBytes = carrier.Length,
             carrierSha256 = Program.Hash(carrier),
-            fontStreams,
+            fontStreams = 1,
             fontStreamBytes,
+            fontProgramBytes = program.Length,
+            fontProgramSha256 = Program.Hash(program),
             hybridBytes = hybrid.Length,
             hybridSha256 = Program.Hash(hybrid),
             preflightProblems = 0,
@@ -240,8 +251,8 @@ internal sealed partial class WorkloadRun(Workload workload, byte[] font, byte[]
         return new Batch(completed, ticks, bytes, error);
     }
 
-    /// <summary>Sums the stream lengths of the font programs referenced by /FontFile2 in a single-revision PDF.</summary>
-    private static (int Streams, long Bytes) MeasureFontStreams(byte[] pdf)
+    /// <summary>Measure stored bytes and identify the original program outside the timed interval.</summary>
+    private static (int StoredBytes, byte[] Program, bool Compressed) MeasureFontStream(byte[] pdf)
     {
         string text = Encoding.Latin1.GetString(pdf);
         var trailer = StartXref().Match(text);
@@ -249,21 +260,26 @@ internal sealed partial class WorkloadRun(Workload workload, byte[] font, byte[]
         if (!table.Success)
             throw new InvalidDataException("Expected a classic cross-reference table starting at object 0.");
         int firstRow = table.Index + table.Length;
-        var programs = new HashSet<int>();
-        long bytes = 0;
-        foreach (Match reference in FontProgramReference().Matches(text, 0))
-        {
-            int number = int.Parse(reference.Groups[1].ValueSpan, CultureInfo.InvariantCulture);
-            if (!programs.Add(number)) continue;
-            // Each row of the table is 20 bytes and begins with the object's ten-digit offset.
-            int offset = int.Parse(text.AsSpan(firstRow + 20 * number, 10), CultureInfo.InvariantCulture);
-            // Require uncompressed font data in both runs to isolate the effect of subsetting.
-            var header = new Regex($@"\G{number} 0 obj\n<< /Length (\d+) /Length1 \1 >>\nstream\n").Match(text, offset);
-            if (!header.Success)
-                throw new InvalidDataException($"Object {number} is not a font program stream.");
-            bytes += long.Parse(header.Groups[1].ValueSpan, CultureInfo.InvariantCulture);
-        }
-        return (programs.Count, bytes);
+        int number = FontProgramReference().Matches(text).Select(m =>
+            int.Parse(m.Groups[1].ValueSpan, CultureInfo.InvariantCulture)).Distinct().Single();
+        int offset = int.Parse(text.AsSpan(firstRow + 20 * number, 10), CultureInfo.InvariantCulture);
+        var header = new Regex($@"\G{number} 0 obj\n<< /Length (\d+) /Length1 (\d+)( /Filter /FlateDecode)? >>\nstream\n")
+            .Match(text, offset);
+        if (!header.Success)
+            throw new InvalidDataException($"Object {number} is not a font program stream.");
+        int stored = int.Parse(header.Groups[1].ValueSpan, CultureInfo.InvariantCulture);
+        int decoded = int.Parse(header.Groups[2].ValueSpan, CultureInfo.InvariantCulture);
+        bool compressed = header.Groups[3].Success;
+        int start = header.Index + header.Length;
+        if (!pdf.AsSpan(start + stored).StartsWith("\nendstream\nendobj\n"u8))
+            throw new InvalidDataException("Wrong font stream length.");
+        using var source = new MemoryStream(pdf, start, stored);
+        using var inflater = compressed ? new ZLibStream(source, CompressionMode.Decompress) : null;
+        Stream input = inflater is null ? source : inflater;
+        byte[] program = new byte[decoded];
+        input.ReadExactly(program);
+        if (input.ReadByte() != -1) throw new InvalidDataException("Wrong decoded font length.");
+        return (stored, program, compressed);
     }
 
     [GeneratedRegex(@"startxref\n(\d+)\n%%EOF\n\z")]

@@ -14,7 +14,8 @@ from tempfile import TemporaryDirectory, mkdtemp
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "benchmarks/page-writer"
-# The harness and every input it reads. The optional writer comes from the same commit.
+# Pin the last full-embedding, uncompressed implementation for the two single-change controls.
+BASELINE = "8434af4c18646560e6278f08cb36f3e129f5b60d"  # Blattkern 0.5.1
 SOURCES = (PROJECT, "fixtures/fonts", "pilot/fixtures/factur-x.xml", "tests/HandoffCarrier/HandoffInvoice.cs",
            "tests/RaitungHandoff/HandoffChecks.cs", "tests/handoff_conformance.py")
 # Disable tiering as in the attachment benchmarks. Both steps share these GC and JIT settings.
@@ -47,20 +48,35 @@ def load_average():
         return None  # The host may not expose load averages.
 
 
-def export(revision, destination, subset):
+def control_source(subset, compression):
+    if subset == compression:
+        return None
+    path = "src/Blattkern/" + ("PdfPageWriter.cs" if subset else "PdfPageFont.cs")
+    return {"path": path, "commit": BASELINE}
+
+
+def export(revision, destination, subset, compression):
     """Extract the committed harness and inputs, so that the recorded revision identifies what ran."""
-    paths = (*SOURCES, "src/Blattkern") if subset else SOURCES
+    paths = (*SOURCES, "src/Blattkern") if subset or compression else SOURCES
     archive = subprocess.Popen(["git", "-C", ROOT, "archive", revision, *paths], stdout=subprocess.PIPE)
     subprocess.run(["tar", "-xf", "-", "-C", destination], stdin=archive.stdout, check=True)
     if archive.wait():
         raise RuntimeError(f"Could not export {revision}. Commit the benchmark sources first.")
+    # Only the temporary benchmark build uses an older source file. The combined
+    # run uses the untouched candidate, and the baseline uses the released package.
+    control = control_source(subset, compression)
+    if control:
+        path = control["path"]
+        (destination / path).write_bytes(subprocess.check_output(["git", "-C", ROOT, "show", f"{BASELINE}:{path}"]))
+    return control
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, nargs="?", help="new or empty results directory (default: under artifacts/benchmarks)")
     parser.add_argument("--samples", type=int, default=31, help="odd number of measured batches per step, at least 15")
-    parser.add_argument("--subset", action="store_true", help="use the committed subset writer with the same released consumer")
+    parser.add_argument("--subset", action="store_true", help="use the committed font subsetter")
+    parser.add_argument("--compression", action="store_true", help="use the committed stream compressor")
     args = parser.parse_args()
     if not os.environ.get("MUSTANG_JAR"):
         parser.error("Set MUSTANG_JAR to the Mustang CLI 2.26.0 release jar")
@@ -80,9 +96,9 @@ def main():
         work = Path(temporary).resolve()
         source = work / "source"
         source.mkdir()
-        export(revision, source, args.subset)
+        control = export(revision, source, args.subset, args.compression)
         writer_options = []
-        if args.subset:
+        if args.subset or args.compression:
             writer = work / "writer"
             subprocess.run(["dotnet", "build", source / "src/Blattkern", "-c", "Release", "-o", writer,
                             "--disable-build-servers", "-m:1", "-p:AssemblyName=Blattkern.Writer",
@@ -99,7 +115,7 @@ def main():
             packages={name: dict(version=entry["resolved"], contentHash=entry["contentHash"]) for name, entry in locked.items()},
             sdk=run("dotnet", "--version"), architecture=platform.machine(), machine=machine(),
             loadAverageAtStart=load_average(), configuration="Release", mode="JIT", samples=args.samples,
-            runtimeSettings=RUNTIME_SETTINGS)
+            runtimeSettings=RUNTIME_SETTINGS, controlSource=control)
 
         with (out / "runner.log").open("xb") as log:
             status = subprocess.run(
@@ -117,8 +133,8 @@ def main():
         sys.path.insert(0, str(source / "tests"))
         import handoff_conformance
         outputs = json.loads((out / "outputs.json").read_bytes())
-        if outputs["subset"] != args.subset:
-            raise ValueError("The loaded page writer does not match the requested embedding mode.")
+        if (outputs["subset"], outputs["compression"]) != (args.subset, args.compression):
+            raise ValueError("The loaded page writer does not match the requested embedding and compression modes.")
         validated = []
         for workload in outputs["workloads"]:
             name = workload["id"]

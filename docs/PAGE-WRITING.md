@@ -121,6 +121,14 @@ Use the rounded point size for both operations. For each mapped glyph, compute i
 
 Scale the signed `hhea.ascender` and `hhea.descender` by `pointSize / head.unitsPerEm` and round each to six decimal places, midpoint to even. A descender below the baseline is negative. For equal-size lines, `Ascent - Descent` gives a baseline interval before adding the caller's chosen gap. For example, at 10 pt, metrics of 800 and −200 in a 1,000-unit em give an ascent of 8 pt and a descent of −2 pt. Neither line gap nor glyph ink bounds enter the calculation. [OpenType horizontal metrics](https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx) · [Horizontal header](https://learn.microsoft.com/en-us/typography/opentype/spec/hhea)
 
+## Stream compression
+
+The development writer tries lossless compression separately for each page content stream, embedded font program, `CIDToGIDMap` and `ToUnicode` map. It uses `/FlateDecode` only if the entire stream object shrinks, counting the filter entry and the digits in `/Length`. A blank page has an empty, unfiltered stream.
+
+`/Length` counts stored bytes between the line endings that delimit the stream. For a TrueType font, `/Length1` counts the decoded program bytes after any subsetting. The 32 MiB output limit applies to the complete serialized PDF. Compression leaves registration and drawing limits unchanged. Appending a revision to an existing PDF preserves its entire original byte sequence.
+
+The [managed encoder](../src/Blattkern/PdfFlate.cs) writes a [zlib stream](https://www.rfc-editor.org/rfc/rfc1950.html) with one [fixed Huffman block](https://datatracker.ietf.org/doc/html/rfc1951#section-3.2.6). It searches up to 16 previous positions for each four-byte prefix and picks the nearest match on ties. The same rules apply on every host. [Size, time and allocation measurements](../benchmarks/STREAM-COMPRESSION.md)
+
 ## Resource limits and output
 
 All maxima are inclusive and apply together. MiB means 1,048,576 bytes.
@@ -151,7 +159,7 @@ dotnet run --project tests/WriterChecks -c Release --no-build -- --write-text-fi
 python3 tests/text_writer.py artifacts/page-writer/searchable.pdf
 ```
 
-The verifier compares Poppler’s complete word sequence on each page with the fixture text. It uses an absolute tolerance of **0.01 pt** for page dimensions, run starts, baselines, advances and the 540 pt right edge. The expected advances come from the pinned Lato font. Because word extraction can collapse whitespace, the verifier also decodes the PDF character codes through `ToUnicode` to check repeated spaces and U+00A0 exactly. It checks that both pages use the same embedded font program. [Fixture font and metrics](../fixtures/fonts/README.md) · [Text and geometry checks](../tests/text_writer.py)
+The verifier opens the file with qpdf recovery disabled and checks all five decoded stream hashes against the uncompressed fixture. It checks each stored length, filter and line ending, then compares Poppler’s complete word sequence on each page with the fixture text. It uses an absolute tolerance of **0.01 pt** for page dimensions, run starts, baselines, advances and the 540 pt right edge. The expected advances come from the pinned Lato font. Because word extraction can collapse whitespace, the verifier also decodes the PDF character codes through `ToUnicode` to check repeated spaces and U+00A0 exactly. It checks that both pages use the same embedded font program. [Fixture font and metrics](../fixtures/fonts/README.md) · [Text and geometry checks](../tests/text_writer.py)
 
 At **288 dpi**, one device pixel spans **0.25 pt**. The raster checks allow one pixel at edges for rounding and antialiasing. They inspect ink and whitespace around the umlaut dots, euro signs, horizontal rule and second-page rows. [Raster checks](../tests/text_raster.py)
 

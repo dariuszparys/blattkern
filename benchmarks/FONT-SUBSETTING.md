@@ -20,21 +20,21 @@ Each value is the median of 31 batch averages per operation after two warm-up ba
 
 | Pages | Create pages (µs) | Attach XML (µs) | End to end (µs) |
 | ---: | ---: | ---: | ---: |
-| 1 | 455.9 → 357.4 | 465.4 → 152.9 | 928.1 → 516.8 |
-| 2 | 460.0 → 361.3 | 478.7 → 162.2 | 944.8 → 530.4 |
-| 16 | 2,732.3 → 2,400.0 | 3,730.9 → 3,767.8 | 7,939.4 → 6,838.3 |
+| 1 | 449.5 → 350.6 | 455.1 → 147.9 | 915.6 → 503.6 |
+| 2 | 450.5 → 353.0 | 462.5 → 156.1 | 917.3 → 515.5 |
+| 16 | 2,553.8 → 2,311.6 | 3,574.9 → 3,726.1 | 7,675.1 → 6,716.2 |
 
 | Pages | Create pages (managed bytes) | Attach XML (managed bytes) | End to end (managed bytes) |
 | ---: | ---: | ---: | ---: |
-| 1 | 3,450,414 → 952,493 | 2,956,016 → 315,592 | 6,407,090 → 1,268,246 |
-| 2 | 3,460,062 → 963,036 | 2,967,912 → 329,904 | 6,428,556 → 1,292,829 |
-| 16 | 6,825,729 → 3,561,015 | 6,024,269 → 4,340,360 | 12,851,773 → 7,903,238 |
+| 1 | 3,450,402 → 952,486 | 2,956,016 → 315,592 | 6,407,115 → 1,268,246 |
+| 2 | 3,460,062 → 963,036 | 2,967,912 → 329,904 | 6,428,416 → 1,292,829 |
+| 16 | 6,825,826 → 3,561,015 | 6,024,269 → 4,340,360 | 12,851,580 → 7,903,227 |
 
-End-to-end medians and allocations fell on all three workloads. The sixteen-page attachment step took about 1% longer. These are warm Release JIT measurements on one Apple M4 Pro running macOS 27.2.1, SDK 10.0.403 and .NET 10.0.14. [Full samples](results/2026-12-13-font-subsetting/full/raw.csv) · [Subset samples](results/2026-12-13-font-subsetting/subset/raw.csv)
+End-to-end medians and allocations fell on all three workloads. The sixteen-page attachment step took about 4% longer. These are warm Release JIT measurements on one Apple M4 Pro running macOS 27.2.1, SDK 10.0.403 and .NET 10.0.14. [Full samples](results/2026-12-13-font-subsetting/full/raw.csv) · [Subset samples](results/2026-12-13-font-subsetting/subset/raw.csv)
 
 ## What changed
 
-Both runs used the same [drawing calls](page-writer/Workloads.cs), [font](../fixtures/fonts/README.md), XML, timestamp and [locked Raitung.Pdf 1.5.0 consumer](page-writer/packages.lock.json). The baseline used the released Blattkern 0.5.1 writer. The second run built the page writer from commit `ed59f91` as a separate assembly. Its project version was still 0.5.2. Raitung continued using its pinned Blattkern 0.5.1 backend for both runs.
+Both runs used the same [drawing calls](page-writer/Workloads.cs), [font](../fixtures/fonts/README.md), XML, timestamp and [locked Raitung.Pdf 1.5.0 consumer](page-writer/packages.lock.json). The baseline used the released Blattkern 0.5.1 writer. The second run built the page writer from commit `e30f43e` as a separate assembly. Its project version was still 0.5.2. Raitung continued using its pinned Blattkern 0.5.1 backend for both runs.
 
 All 558 measured batches reproduced their reference bytes. Every hybrid passed veraPDF PDF/A-3b and Mustang, returned the exact 4,963 XML bytes and matched all eight visible fields on the expected pages. The two-page subset carrier also matched the [independent Raitung handoff](../docs/PAGE-WRITING.md#verify-the-released-raitung-handoff) byte for byte.
 

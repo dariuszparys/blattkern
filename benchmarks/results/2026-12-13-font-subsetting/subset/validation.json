@@ -5,19 +5,19 @@
   "workloads": [
     {
       "id": "one-page",
-      "invoiceSha256": "b0985add13780d3001ed1443e3250023a8475cf7d69c4e0547e1d3cfe6fb8440",
+      "invoiceSha256": "abf498dff7b213e8929eae8197e8842edea70207f4399e560fc090006ade1b3a",
       "verapdf": "one-page/verapdf.xml",
       "mustang": "one-page/mustang.xml"
     },
     {
       "id": "two-page",
-      "invoiceSha256": "ee305c482b2565f5a2c89d6be4c095d0d1a5ccaf96ab8b14a143f370d2c015e5",
+      "invoiceSha256": "4682ff17c682947dbae40aecd48ad9de149cefe059f2e3cbe84cadc896938332",
       "verapdf": "two-page/verapdf.xml",
       "mustang": "two-page/mustang.xml"
     },
     {
       "id": "sixteen-page",
-      "invoiceSha256": "0438c6948fd2d5b76057e07b78e72f6b89dd426c225b1c82d7280d78833b2956",
+      "invoiceSha256": "78bd4f0a37a8e2485634c190189e553e13418a3e546e3d82ee9e622e791bfce9",
       "verapdf": "sixteen-page/verapdf.xml",
       "mustang": "sixteen-page/mustang.xml"
     }

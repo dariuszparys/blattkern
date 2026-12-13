@@ -4,7 +4,7 @@
 
 The run measured 3 workloads with page writer `0.5.1+8434af4c18646560e6278f08cb36f3e129f5b60d` and Raitung.Pdf 1.5.0 using Blattkern 0.5.1. Expected 31 samples for each of 3 steps per workload, 279 rows in total. Observed 279 CSV rows. [raw.csv](<raw.csv>) · [outputs.json](<outputs.json>) · [environment.json](<environment.json>)
 
-Raw CSV SHA-256 `233c6b261e5a5ee06d8ee494743c669b4cf817739c2edd5e1763393d171b4ae5`.
+Raw CSV SHA-256 `6adb24b180f4951c15a50dd186d0799fb3df91adc36ac8a3822087748e77a6e1`.
 
 ## Workloads
 
@@ -22,23 +22,23 @@ Each cell is the median of the per-operation batch averages in microseconds. End
 
 | Workload | Create pages µs | Attach invoice µs | Sum µs | End to end µs | Pages share of end to end |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| one-page | 455.9 | 465.4 | 921.3 | 928.1 | 49.12% |
-| two-page | 460.0 | 478.7 | 938.7 | 944.8 | 48.69% |
-| sixteen-page | 2,732.3 | 3,730.9 | 6,463.2 | 7,939.4 | 34.41% |
+| one-page | 449.5 | 455.1 | 904.6 | 915.6 | 49.10% |
+| two-page | 450.5 | 462.5 | 913.0 | 917.3 | 49.12% |
+| sixteen-page | 2,553.8 | 3,574.9 | 6,128.8 | 7,675.1 | 33.27% |
 
 The lowest and highest batch averages show the spread of each median.
 
 | Workload | Step | Lowest µs | Median µs | Highest µs |
 | --- | --- | ---: | ---: | ---: |
-| one-page | pages | 444.2 | 455.9 | 506.7 |
-| one-page | attach | 450.6 | 465.4 | 486.0 |
-| one-page | end-to-end | 905.6 | 928.1 | 990.1 |
-| two-page | pages | 447.3 | 460.0 | 516.8 |
-| two-page | attach | 465.3 | 478.7 | 536.5 |
-| two-page | end-to-end | 914.3 | 944.8 | 1,134.9 |
-| sixteen-page | pages | 2,709.0 | 2,732.3 | 2,884.8 |
-| sixteen-page | attach | 3,678.2 | 3,730.9 | 3,795.7 |
-| sixteen-page | end-to-end | 7,864.2 | 7,939.4 | 8,335.5 |
+| one-page | pages | 438.2 | 449.5 | 522.6 |
+| one-page | attach | 444.0 | 455.1 | 496.6 |
+| one-page | end-to-end | 880.5 | 915.6 | 1,103.5 |
+| two-page | pages | 444.5 | 450.5 | 534.8 |
+| two-page | attach | 457.5 | 462.5 | 526.6 |
+| two-page | end-to-end | 897.5 | 917.3 | 1,109.5 |
+| sixteen-page | pages | 2,517.5 | 2,553.8 | 3,157.2 |
+| sixteen-page | attach | 3,514.1 | 3,574.9 | 3,819.1 |
+| sixteen-page | end-to-end | 7,607.0 | 7,675.1 | 8,295.5 |
 
 ## Managed allocations
 
@@ -46,9 +46,9 @@ Each cell is the median of the per-operation batch averages in bytes allocated o
 
 | Workload | Create pages B | Attach invoice B | End to end B | Create pages ÷ carrier size |
 | --- | ---: | ---: | ---: | ---: |
-| one-page | 3,450,414 | 2,956,016 | 6,407,090 | 5.22× |
-| two-page | 3,460,062 | 2,967,912 | 6,428,556 | 5.23× |
-| sixteen-page | 6,825,729 | 6,024,269 | 12,851,773 | 7.55× |
+| one-page | 3,450,402 | 2,956,016 | 6,407,115 | 5.22× |
+| two-page | 3,460,062 | 2,967,912 | 6,428,416 | 5.23× |
+| sixteen-page | 6,825,826 | 6,024,269 | 12,851,580 | 7.55× |
 
 ## Output sizes
 

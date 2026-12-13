@@ -2,9 +2,9 @@
 
 **VALID.** All 279 measured batches reproduced the checked carrier or hybrid invoice byte for byte. Every hybrid invoice passed Raitung’s checks, veraPDF and Mustang outside the timed interval.
 
-The run measured 3 workloads with page writer `0.5.2+ed59f91417364790acd89d49c81b4801d5d2c0ac` and Raitung.Pdf 1.5.0 using Blattkern 0.5.1. Expected 31 samples for each of 3 steps per workload, 279 rows in total. Observed 279 CSV rows. [raw.csv](<raw.csv>) · [outputs.json](<outputs.json>) · [environment.json](<environment.json>)
+The run measured 3 workloads with page writer `0.5.2+e30f43eaecf68d23efa2d57bf41c60f98f342312` and Raitung.Pdf 1.5.0 using Blattkern 0.5.1. Expected 31 samples for each of 3 steps per workload, 279 rows in total. Observed 279 CSV rows. [raw.csv](<raw.csv>) · [outputs.json](<outputs.json>) · [environment.json](<environment.json>)
 
-Raw CSV SHA-256 `9e39979a0cec3c0d4f8d491addd7b3fa4bd237b04b67c1159903dd30c5a283fb`.
+Raw CSV SHA-256 `d914d7f34345ab1a5129a7642b452ddafe94b6e70e3d36d594e7e05261310bf4`.
 
 ## Workloads
 
@@ -22,23 +22,23 @@ Each cell is the median of the per-operation batch averages in microseconds. End
 
 | Workload | Create pages µs | Attach invoice µs | Sum µs | End to end µs | Pages share of end to end |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| one-page | 357.4 | 152.9 | 510.4 | 516.8 | 69.16% |
-| two-page | 361.3 | 162.2 | 523.5 | 530.4 | 68.12% |
-| sixteen-page | 2,400.0 | 3,767.8 | 6,167.8 | 6,838.3 | 35.10% |
+| one-page | 350.6 | 147.9 | 498.5 | 503.6 | 69.63% |
+| two-page | 353.0 | 156.1 | 509.1 | 515.5 | 68.49% |
+| sixteen-page | 2,311.6 | 3,726.1 | 6,037.7 | 6,716.2 | 34.42% |
 
 The lowest and highest batch averages show the spread of each median.
 
 | Workload | Step | Lowest µs | Median µs | Highest µs |
 | --- | --- | ---: | ---: | ---: |
-| one-page | pages | 350.0 | 357.4 | 399.5 |
-| one-page | attach | 145.7 | 152.9 | 158.2 |
-| one-page | end-to-end | 504.2 | 516.8 | 540.0 |
-| two-page | pages | 355.2 | 361.3 | 370.5 |
-| two-page | attach | 157.9 | 162.2 | 174.4 |
-| two-page | end-to-end | 509.2 | 530.4 | 585.0 |
-| sixteen-page | pages | 2,372.6 | 2,400.0 | 2,517.4 |
-| sixteen-page | attach | 3,683.4 | 3,767.8 | 3,869.0 |
-| sixteen-page | end-to-end | 6,776.2 | 6,838.3 | 7,374.6 |
+| one-page | pages | 345.8 | 350.6 | 410.8 |
+| one-page | attach | 142.5 | 147.9 | 154.6 |
+| one-page | end-to-end | 494.0 | 503.6 | 546.5 |
+| two-page | pages | 346.6 | 353.0 | 378.9 |
+| two-page | attach | 153.0 | 156.1 | 176.1 |
+| two-page | end-to-end | 506.0 | 515.5 | 595.9 |
+| sixteen-page | pages | 2,284.3 | 2,311.6 | 2,504.7 |
+| sixteen-page | attach | 3,639.0 | 3,726.1 | 3,838.8 |
+| sixteen-page | end-to-end | 6,625.5 | 6,716.2 | 7,528.4 |
 
 ## Managed allocations
 
@@ -46,9 +46,9 @@ Each cell is the median of the per-operation batch averages in bytes allocated o
 
 | Workload | Create pages B | Attach invoice B | End to end B | Create pages ÷ carrier size |
 | --- | ---: | ---: | ---: | ---: |
-| one-page | 952,493 | 315,592 | 1,268,246 | 40.36× |
+| one-page | 952,486 | 315,592 | 1,268,246 | 40.36× |
 | two-page | 963,036 | 329,904 | 1,292,829 | 39.99× |
-| sixteen-page | 3,561,015 | 4,340,360 | 7,903,238 | 13.27× |
+| sixteen-page | 3,561,015 | 4,340,360 | 7,903,227 | 13.27× |
 
 ## Output sizes
 
@@ -79,6 +79,6 @@ The harness checked one reference carrier and hybrid invoice per workload before
 
 | Workload | Carrier SHA-256 | Hybrid SHA-256 | Fields found on pages | veraPDF | Mustang |
 | --- | --- | --- | --- | --- | --- |
-| one-page | `3df502d2819d7e6698d9e02bc3d4803fb65227cb00b2f2e82a03b7aa0dc4f398` | `b0985add13780d3001ed1443e3250023a8475cf7d69c4e0547e1d3cfe6fb8440` | BT-1 p. 1, BT-2 p. 1, BT-9 p. 1, BT-31 p. 1, BT-84 p. 1, BT-109 p. 1, BT-110 p. 1, BT-112 p. 1 | [PDF/A-3b report](<one-page/verapdf.xml>) | [Invoice report](<one-page/mustang.xml>) |
-| two-page | `e728416ddc66dcecddbf66766e1a594ce618e5c54b9b50aa40e2f78865df3b2b` | `ee305c482b2565f5a2c89d6be4c095d0d1a5ccaf96ab8b14a143f370d2c015e5` | BT-1 p. 1, BT-2 p. 1, BT-9 p. 1, BT-31 p. 1, BT-84 p. 1, BT-109 p. 2, BT-110 p. 2, BT-112 p. 2 | [PDF/A-3b report](<two-page/verapdf.xml>) | [Invoice report](<two-page/mustang.xml>) |
-| sixteen-page | `69afc228a75e0d2b894f697deec3d039f7ee310bcc01ade8c23cc3367cdd5b8a` | `0438c6948fd2d5b76057e07b78e72f6b89dd426c225b1c82d7280d78833b2956` | BT-1 p. 1, BT-2 p. 1, BT-9 p. 1, BT-31 p. 1, BT-84 p. 1, BT-109 p. 16, BT-110 p. 16, BT-112 p. 16 | [PDF/A-3b report](<sixteen-page/verapdf.xml>) | [Invoice report](<sixteen-page/mustang.xml>) |
+| one-page | `7697d5aa9d39f894ec6790f041a08a2153b1c7e330a9859d4f695131651d2c2e` | `abf498dff7b213e8929eae8197e8842edea70207f4399e560fc090006ade1b3a` | BT-1 p. 1, BT-2 p. 1, BT-9 p. 1, BT-31 p. 1, BT-84 p. 1, BT-109 p. 1, BT-110 p. 1, BT-112 p. 1 | [PDF/A-3b report](<one-page/verapdf.xml>) | [Invoice report](<one-page/mustang.xml>) |
+| two-page | `1e7bc670324ea60dd8fb05d73f45ceda9fc4252900f459007c8bfb9e3cae6810` | `4682ff17c682947dbae40aecd48ad9de149cefe059f2e3cbe84cadc896938332` | BT-1 p. 1, BT-2 p. 1, BT-9 p. 1, BT-31 p. 1, BT-84 p. 1, BT-109 p. 2, BT-110 p. 2, BT-112 p. 2 | [PDF/A-3b report](<two-page/verapdf.xml>) | [Invoice report](<two-page/mustang.xml>) |
+| sixteen-page | `95ffe4cad5cc341f9747fc9d8fe63a750a8f6c8b3d8b3c75e9b216daeee0d709` | `78bd4f0a37a8e2485634c190189e553e13418a3e546e3d82ee9e622e791bfce9` | BT-1 p. 1, BT-2 p. 1, BT-9 p. 1, BT-31 p. 1, BT-84 p. 1, BT-109 p. 16, BT-110 p. 16, BT-112 p. 16 | [PDF/A-3b report](<sixteen-page/verapdf.xml>) | [Invoice report](<sixteen-page/mustang.xml>) |

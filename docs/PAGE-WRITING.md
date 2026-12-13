@@ -89,7 +89,9 @@ Register a single static TrueType face with `glyf` outlines, a Unicode character
 
 **Font subsetting in the development version.** At each `Finish()`, all pages share one offline subset per used handle. It includes glyph zero (`.notdef`), the glyphs drawn anywhere in the snapshot and every component of those glyphs, including nested composites. Measuring a character adds nothing. Drawing a new character after `Finish()` expands the next snapshot without changing earlier PDFs.
 
-The writer preserves outlines, hinting and advances. It assigns compact glyph IDs, updates composite references and maps PDF character codes to the new IDs through `CIDToGIDMap`. The PDF font name starts with six uppercase letters and a plus sign. The separate `ToUnicode` map preserves each original character even when several share one glyph.
+The writer preserves outlines, hinting and advances. It recalculates horizontal metrics for the retained glyphs and keeps the original font bounding box for consistent rendering.
+
+The writer assigns compact glyph IDs, updates composite references and maps PDF character codes to the new IDs through `CIDToGIDMap`. The PDF font name starts with six uppercase letters and a plus sign. The separate `ToUnicode` map preserves each original character even when several share one glyph.
 
 If `OS/2.fsType` prohibits subsetting (bit 8 in version 2 or later) and allows outline embedding, Blattkern embeds the original bytes with the original glyph IDs and name. Registration limits always count the supplied bytes. Versions through 0.5.2 and [repairs of existing carriers](../src/Blattkern/README.md#embed-a-supplied-truetype-font) use full embedding. [OpenType embedding permissions](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fstype) · [Size and performance comparison](../benchmarks/FONT-SUBSETTING.md)
 

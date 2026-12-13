@@ -1,4 +1,4 @@
-# Publishes Blattkern to nuget.org when a tag like v0.2.0 is pushed. The tag must match the version in
+# Publishes Blattkern to nuget.org and GitHub when a tag like v0.2.0 is pushed. The tag must match the version in
 # src/Blattkern/Blattkern.csproj. The pushed package is the one the package verification workflow packed on Windows
 # for that tag and verified on Windows, Linux and macOS.
 # Uses nuget.org Trusted Publishing: no API key is stored. Setup (once):
@@ -26,18 +26,23 @@ jobs:
   version:
     if: github.repository == 'dariuszparys/blattkern'
     runs-on: ubuntu-24.04
+    outputs:
+      package: ${{ steps.package.outputs.metadata }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
       - name: Check that the tag matches the package version
+        id: package
         run: |
-          version=$(dotnet msbuild src/Blattkern/Blattkern.csproj -getProperty:Version)
+          metadata=$(dotnet msbuild src/Blattkern/Blattkern.csproj -getProperty:Version,PackageReleaseNotes | jq -c '.Properties')
+          version=$(jq -er '.Version' <<< "$metadata")
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match the version $version in src/Blattkern/Blattkern.csproj"
             exit 1
           fi
+          echo "metadata=$metadata" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: version
@@ -72,3 +77,41 @@ jobs:
           --api-key "${{ steps.login.outputs.NUGET_API_KEY }}"
           --source https://api.nuget.org/v3/index.json
           --skip-duplicate
+
+  github-release:
+    needs: [version, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the GitHub release for the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_NOTES: ${{ fromJSON(needs.version.outputs.package).PackageReleaseNotes }}
+        run: |
+          # A failed lookup must stop the job. Preserve published notes and any unpublished draft.
+          draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .draft')
+          if [[ "$draft" == false ]]; then
+            echo "GitHub release $GITHUB_REF_NAME is already published."
+            exit 0
+          elif [[ "$draft" == true ]]; then
+            echo "::error::A draft for $GITHUB_REF_NAME already exists. Review it before publishing."
+            exit 1
+          fi
+
+          version=${GITHUB_REF_NAME#v}
+          flags=()
+          if [[ "${version%%+*}" == *-* ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Blattkern $version" "${flags[@]}" --generate-notes --notes-file - <<EOF
+          $PACKAGE_NOTES
+
+          \`\`\`sh
+          dotnet add package Blattkern --version $version
+          \`\`\`
+
+          [API examples and supported inputs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/src/Blattkern/README.md) · [NuGet package](https://www.nuget.org/packages/Blattkern/$version)
+          EOF

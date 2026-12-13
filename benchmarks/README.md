@@ -4,6 +4,8 @@ The optimized extractor meets both 50% targets on the frozen nine-PDF corpus. Bo
 
 The [font subsetting comparison](FONT-SUBSETTING.md) measures the released 0.5.1 page writer and the development writer with the same Raitung.Pdf 1.5.0 consumer. It reports font, carrier and hybrid sizes, timings and allocations with carrier streams uncompressed. [Original page-writing benchmark](PAGE-WRITING.md) · [Baseline measurements](results/2026-12-11-page-writer/summary.md) · [Raw samples](results/2026-12-11-page-writer/raw.csv)
 
+The [stream compression comparison](STREAM-COMPRESSION.md) measures full and subset fonts with and without FlateDecode. It checks that each pair has the same decoded objects, text positions and rendered pages.
+
 ## Original Raitung extraction baseline
 
 On the 1,121-byte classic-xref fixture, Raitung’s `HybridPdf.Extract(byte[])` took **17.93 µs per extraction** and allocated **30,536 managed bytes per extraction** on the calling thread. These are medians of 31 batch averages measured on 2026-12-07. The result covers one warm, in-memory fixture and one implementation. [Raw observations](raitung-classic.csv)

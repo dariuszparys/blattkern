@@ -123,11 +123,11 @@ Scale the signed `hhea.ascender` and `hhea.descender` by `pointSize / head.units
 
 ## Stream compression
 
-The development writer tries lossless compression separately for each page content stream, embedded font program, `CIDToGIDMap` and `ToUnicode` map. It keeps the original bytes if the savings would only cover the filter entry and the change in the number of digits in `/Length`. A blank page has an empty, unfiltered stream.
+The development writer tries lossless compression separately for each page content stream, embedded font program, `CIDToGIDMap` and `ToUnicode` map. It uses `/FlateDecode` only if the entire stream object shrinks, counting the filter entry and the digits in `/Length`. A blank page has an empty, unfiltered stream.
 
 `/Length` counts stored bytes between the line endings that delimit the stream. For a TrueType font, `/Length1` counts the decoded program bytes after any subsetting. The 32 MiB output limit applies to the complete serialized PDF. Compression leaves registration and drawing limits unchanged. Appending a revision to an existing PDF preserves its entire original byte sequence.
 
-The [managed encoder](../src/Blattkern/PdfFlate.cs) writes a [zlib stream](https://www.rfc-editor.org/rfc/rfc1950.html) with one [fixed Huffman block](https://datatracker.ietf.org/doc/html/rfc1951#section-3.2.6). It searches up to 16 previous positions for each four-byte prefix and picks the nearest match on ties. The same rules apply on every host.
+The [managed encoder](../src/Blattkern/PdfFlate.cs) writes a [zlib stream](https://www.rfc-editor.org/rfc/rfc1950.html) with one [fixed Huffman block](https://datatracker.ietf.org/doc/html/rfc1951#section-3.2.6). It searches up to 16 previous positions for each four-byte prefix and picks the nearest match on ties. The same rules apply on every host. [Size, time and allocation measurements](../benchmarks/STREAM-COMPRESSION.md)
 
 ## Resource limits and output
 

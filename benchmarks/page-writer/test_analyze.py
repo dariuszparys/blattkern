@@ -80,28 +80,30 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.analyze().returncode, 2)
 
     def test_compression_requires_decoded_program_and_correct_control(self):
-        subset = RESULTS.parent / "2026-12-13-font-subsetting/subset"
-        shutil.copytree(subset, self.results, dirs_exist_ok=True)
-        path = self.results / "outputs.json"
-        data = json.loads(path.read_bytes())
-        env = self.results / "environment.json"
-        environment = json.loads(env.read_bytes())
-        env.write_text(json.dumps(environment | {"controlSource": None}), encoding="utf-8")
-        data["compression"] = True
-        for workload in data["workloads"]:
-            workload["fontProgramBytes"] = workload["fontStreamBytes"]
-            workload["fontProgramSha256"] = "0" * 64
-            workload["fontStreamBytes"] //= 2
-        path.write_text(json.dumps(data), encoding="utf-8")
+        compressed = RESULTS.parent / "2026-12-13-stream-compression/full-flate"
+        shutil.copytree(compressed, self.results, dirs_exist_ok=True)
         self.assertEqual(self.analyze().returncode, 0)
-        for update in ({"fontProgramBytes": True}, {"fontProgramSha256": "bad"}, {"fontStreamBytes": 100000}):
+        path = self.results / "outputs.json"
+        original = path.read_bytes()
+        for update in ({"fontProgramBytes": True}, {"fontProgramSha256": "0" * 64}, {"fontStreamBytes": 656568}):
             with self.subTest(update=update):
-                broken = json.loads(json.dumps(data))
-                broken["workloads"][0].update(update)
-                path.write_text(json.dumps(broken), encoding="utf-8")
+                data = json.loads(original)
+                data["workloads"][0].update(update)
+                path.write_text(json.dumps(data), encoding="utf-8")
                 self.assertEqual(self.analyze().returncode, 2)
+        data = json.loads(original)
         path.write_text(json.dumps(data | {"compression": False}), encoding="utf-8")
         self.assertIn("Control source", self.analyze().stderr)
+
+    def test_compression_keeps_the_same_decoded_program_in_each_pair(self):
+        root = RESULTS.parent / "2026-12-13-stream-compression"
+        for mode in ("full", "subset"):
+            programs = []
+            for run in (mode, mode + "-flate"):
+                outputs = json.loads((root / run / "outputs.json").read_bytes())
+                programs.append({w["id"]: (w["fontProgramBytes"], w["fontProgramSha256"])
+                                 for w in outputs["workloads"]})
+            self.assertEqual(*programs)
 
     def test_accepts_a_host_without_load_average(self):
         path = self.results / "environment.json"

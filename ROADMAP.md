@@ -7,9 +7,9 @@ The next release after [0.5.2](https://www.nuget.org/packages/Blattkern/0.5.2) f
 In the [page-writing benchmark](benchmarks/PAGE-WRITING.md), the one-page invoice uses 54 distinct characters. The embedded font accounts for 99.37% of the PDF before the XML is attached. On sixteen pages, the content and other data outside the font occupy another 247,242 bytes.
 
 - [**Subset TrueType fonts across pages** #42](https://github.com/dariuszparys/blattkern/issues/42). The development writer shares one subset per used handle and retains the full font when required. [Measurements with compression held constant](benchmarks/FONT-SUBSETTING.md)
-- [**Compress generated PDF streams** #43](https://github.com/dariuszparys/blattkern/issues/43). Use lossless compression where it reduces the size of page content, font programs and mapping streams. Preserve the original bytes of existing PDFs during incremental updates.
+- [**Compress generated PDF streams** #43](https://github.com/dariuszparys/blattkern/issues/43). The development writer compresses page content, font programs and mapping streams when the complete stream object shrinks. Incremental updates preserve the original bytes.
 
-Measure each change separately and both together on the one-, two- and sixteen-page invoices. Publish file sizes, elapsed time and managed allocations alongside the [baseline measurements](benchmarks/results/2026-12-11-page-writer/summary.md). Check rendering and text recovery, then validate the [Raitung invoices](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff) with veraPDF and Mustang.
+The [four-way comparison](benchmarks/STREAM-COMPRESSION.md) measures each change separately and both together on the one-, two- and sixteen-page invoices. It includes file sizes, elapsed time, managed allocations, rendering and text checks, and veraPDF and Mustang results for the [Raitung invoices](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff). [Original baseline](benchmarks/results/2026-12-11-page-writer/summary.md)
 
 Keep the library dependency-free. Within a package version, identical inputs and drawing calls must produce identical bytes across supported JIT and Native AOT hosts.
 

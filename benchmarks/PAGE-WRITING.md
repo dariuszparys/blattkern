@@ -12,13 +12,13 @@ Each time is the median of 31 batch averages per operation. End to end is a sepa
 
 ## Font subsetting decision
 
-The roadmap makes font subsetting depend on two conditions: fonts account for a substantial share of the output, and a consumer needs smaller files. The measurements settle the first condition. [Roadmap](../ROADMAP.md#choose-the-next-writer-feature)
+These measurements provide the baseline for [font subsetting and stream compression in 0.6.0](../ROADMAP.md#060-smaller-generated-pdfs).
 
 - **Size.** Every carrier contains the full 656,568-byte Lato Regular program. Everything else in the one-page carrier occupies 4,168 bytes, and in the sixteen-page carrier 247,242 bytes. The attachment step appends 9,875 bytes, so the font is still 97.91% of the one-page hybrid invoice.
 - **Unused font data.** The workloads draw between 54 and 66 distinct characters. The font holds 3,023 glyphs. Its `glyf` outlines occupy 60.62% of the font and its `GPOS` positioning table 32.07%. The writer applies no kerning or shaping, so it reads neither `GPOS` nor `GSUB`. [Font and text contract](../docs/PAGE-WRITING.md#fonts-and-text)
 - **Consumer.** Raitung.Pdf.Rendering 1.5.0 registers one bundled font for each invoice it renders. That font has the same SHA-256 as the benchmark font, so each rendered invoice starts at about 657 KB before its content. [Raitung renderer](https://github.com/dariuszparys/raitung/blob/v1.5.0/src/Raitung.Pdf.Rendering/InvoicePdfRenderer.cs)
 
-The run measured the size of full embedding. It did not build a subset, so the achievable reduction is still unmeasured. The font share is its upper limit: 99.37% for one page and 72.64% for sixteen pages. Raitung has not yet stated a size limit for rendered invoices. If the current size is acceptable to its users, the roadmap’s alternative applies and their constraints select a different improvement.
+This run measured full embedding only. The font share sets an upper bound on the savings from subsetting alone, 99.37% for one page and 72.64% for sixteen pages. Raitung had no stated size limit for rendered invoices at the time of the benchmark.
 
 Elapsed time and allocations do not argue for or against subsetting on their own. Page creation allocates 3,450,319 bytes for the one-page carrier, 5.22 times its size, and 6,826,019 bytes for the sixteen-page carrier. The benchmark does not separate font handling from drawing within the page-creation step. When subsetting is implemented, rerun these workloads to publish the size reduction and the change in time and allocations.
 

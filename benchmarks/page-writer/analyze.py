@@ -73,7 +73,7 @@ def read_samples(path, batch_sizes, count):
     return groups, issues, rows
 
 
-def check_outputs(workload, font_bytes, xml):
+def check_outputs(workload, font_bytes, xml, subset=False):
     """Yield the problems in the harness's record of one checked carrier and invoice."""
     name = workload["id"]
     fields = workload["fields"]
@@ -84,8 +84,9 @@ def check_outputs(workload, font_bytes, xml):
     if (workload["consistency"] != "Consistent" or len(fields) != FIELD_COUNT
             or any(field["outcome"] != "Found" for field in fields)):
         yield f"{name}: Raitung did not find all {FIELD_COUNT} invoice fields in the visible text"
-    if workload["fontStreams"] != 1 or workload["fontStreamBytes"] != font_bytes:
-        yield f"{name}: expected one full embedded font program"
+    size = workload["fontStreamBytes"]
+    if workload["fontStreams"] != 1 or not (0 < size < font_bytes if subset else size == font_bytes):
+        yield f"{name}: expected one {'subset' if subset else 'full'} embedded font program"
     if not workload["fontStreamBytes"] < workload["carrierBytes"] < workload["hybridBytes"]:
         yield f"{name}: implausible font, carrier and hybrid sizes"
 
@@ -139,8 +140,10 @@ def render(directory, outputs, groups, rows, count, issues):
     else:
         out += [f"**VALID.** All {rows} measured batches reproduced the checked carrier or hybrid invoice byte for byte. "
                 "Every hybrid invoice passed Raitung’s checks, veraPDF and Mustang outside the timed interval.", ""]
-    out += [f"The run measured {len(workloads)} workloads with Raitung.Pdf {outputs['raitungPdf'].split('+')[0]} and "
-            f"Blattkern {outputs['blattkern'].split('+')[0]}. Expected {count} samples for each of {len(STEPS)} steps "
+    writer = outputs.get("pageWriter", outputs["blattkern"])
+    out += [f"The run measured {len(workloads)} workloads with page writer `{writer}` and "
+            f"Raitung.Pdf {outputs['raitungPdf'].split('+')[0]} using Blattkern {outputs['blattkern'].split('+')[0]}. "
+            f"Expected {count} samples for each of {len(STEPS)} steps "
             f"per workload, {expected} rows in total. Observed {rows} CSV rows. "
             "[raw.csv](<raw.csv>) · [outputs.json](<outputs.json>) · [environment.json](<environment.json>)", "",
             f"Raw CSV SHA-256 `{hashlib.sha256((directory / 'raw.csv').read_bytes()).hexdigest()}`.", ""]
@@ -198,9 +201,8 @@ def render(directory, outputs, groups, rows, count, issues):
     font = outputs["font"]
     large = [entry for entry in font["tables"] if 100 * entry["bytes"] >= font["bytes"]]
     small = [entry for entry in font["tables"] if entry not in large]
-    out += ["## Embedded font program", "",
-            f"The pinned font holds {number(font['glyphs'])} glyphs in {len(font['tables'])} tables, "
-            f"and the writer embeds all {number(font['bytes'])} bytes. "
+    out += ["## Input font program", "",
+            f"The pinned {number(font['bytes'])}-byte font holds {number(font['glyphs'])} glyphs in {len(font['tables'])} tables. "
             "The table lengths come from the font’s table directory and exclude its header and padding.", "",
             table(["Table", "Bytes", "Share of font"], ["---", "---:", "---:"],
                   [[f"`{entry['tag']}`", number(entry["bytes"]), percent(entry["bytes"], font["bytes"])] for entry in large]
@@ -231,6 +233,7 @@ def check_environment(path, samples):
             raise ValueError(f"Expected a nonempty {key} record in environment.json.")
     if environment.get("samples") != samples:
         raise ValueError(f"Expected {samples} samples per step in environment.json.")
+    return environment
 
 
 def main():
@@ -241,8 +244,11 @@ def main():
     parser.add_argument("--output", type=Path, help="write the Markdown summary here instead of standard output")
     args = parser.parse_args()
     try:
-        check_environment(args.results / "environment.json", args.samples)
+        environment = check_environment(args.results / "environment.json", args.samples)
         outputs = json.loads((args.results / "outputs.json").read_bytes())
+        subset = outputs.get("subset", False)
+        if subset and not outputs["pageWriter"].endswith("+" + environment["harnessCommit"]):
+            raise ValueError("The subset writer revision differs from the committed harness.")
         validation = json.loads((args.results / "validation.json").read_bytes())
         batch_sizes = {w["id"]: w["operationsPerSample"] for w in outputs["workloads"]}
         if len(batch_sizes) != len(outputs["workloads"]):
@@ -253,7 +259,7 @@ def main():
         groups, issues, rows = read_samples(args.results / "raw.csv", batch_sizes, args.samples)
         validated = {entry["id"]: entry for entry in validation["workloads"]}
         for workload in outputs["workloads"]:
-            issues += check_outputs(workload, outputs["font"]["bytes"], outputs["invoiceXml"])
+            issues += check_outputs(workload, outputs["font"]["bytes"], outputs["invoiceXml"], subset)
             issues += check_validation(args.results, workload, validated.get(workload["id"]))
         summary = render(args.results, outputs, groups, rows, args.samples, issues)
     except (OSError, ValueError, KeyError, TypeError, csv.Error) as error:

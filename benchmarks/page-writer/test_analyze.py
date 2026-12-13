@@ -42,6 +42,19 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("environment.json", result.stderr)
 
+    def test_subset_requires_matching_revision_and_smaller_font(self):
+        path = self.results / "outputs.json"
+        data = json.loads(path.read_bytes())
+        data.update(subset=True, pageWriter="0.5.2+wrong")
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertIn("revision", self.analyze().stderr)
+        commit = json.loads((self.results / "environment.json").read_bytes())["harnessCommit"]
+        data["pageWriter"] = "0.5.2+" + commit
+        path.write_text(json.dumps(data), encoding="utf-8")
+        result = self.analyze()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("expected one subset", result.stderr)
+
     def test_accepts_a_host_without_load_average(self):
         path = self.results / "environment.json"
         environment = json.loads(path.read_bytes())

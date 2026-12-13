@@ -14,4 +14,11 @@
     <Compile Include="../../tests/HandoffCarrier/HandoffInvoice.cs" Link="Handoff/HandoffInvoice.cs" />
     <Compile Include="../../tests/RaitungHandoff/HandoffChecks.cs" Link="Handoff/HandoffChecks.cs" />
   </ItemGroup>
+  <!-- The candidate draws pages only. Raitung still loads its exact released backend. -->
+  <PropertyGroup Condition="'$(WriterPath)' != ''">
+    <DefineConstants>$(DefineConstants);SUBSET_WRITER</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(WriterPath)' != ''">
+    <Reference Include="Blattkern.Writer" HintPath="$(WriterPath)" Aliases="candidate" />
+  </ItemGroup>
 </Project>

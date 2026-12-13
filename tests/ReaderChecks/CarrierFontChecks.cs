@@ -11,7 +11,7 @@ internal static class CarrierFontChecks
         using var pdf = PdfDocument.Open(original);
         var result = pdf.RepairPdfA3Carrier(options);
         if (result.Fonts is not [{ BaseFont: "Lato-Regular", Status: PdfFontEmbeddingStatus.Embedded, ObjectNumber: 5, Page: 1 }] ||
-            result.Inspection.Findings.Count != 0 || !result.Pdf.Span.StartsWith(original) ||
+            result.Inspection.Findings.Count != 0 || !result.Pdf.Span.StartsWith(original) || result.Pdf.Span.IndexOf(lato) < 0 ||
             !result.Pdf.Span.SequenceEqual(pdf.RepairPdfA3Carrier(options).Pdf.Span))
             throw new InvalidDataException("Embedding a compatible supplied font failed.");
         using var reopened = PdfDocument.Open(result.Pdf);

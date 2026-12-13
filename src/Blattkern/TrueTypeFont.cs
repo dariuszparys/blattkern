@@ -7,11 +7,14 @@ internal sealed partial class TrueTypeFont
 {
     private readonly TrueTypeCmap cmap;
     private readonly ReadOnlyMemory<byte> longMetrics;
+    private readonly Dictionary<string, TableRange> tables;
 
-    private TrueTypeFont(ReadOnlyMemory<byte> program, TrueTypeCmap cmap, ReadOnlyMemory<byte> longMetrics,
+    private TrueTypeFont(ReadOnlyMemory<byte> program, Dictionary<string, TableRange> tables,
+        TrueTypeCmap cmap, ReadOnlyMemory<byte> longMetrics,
         int unitsPerEm, int ascent, int descent, TrueTypeFontDescriptor descriptor)
     {
         Program = program;
+        this.tables = tables;
         this.cmap = cmap;
         this.longMetrics = longMetrics;
         UnitsPerEm = unitsPerEm;
@@ -86,7 +89,7 @@ internal sealed partial class TrueTypeFont
         var descriptor = ReadDescriptor(ReadPostScriptName(name, program.Span), head, hhea, os2, post,
             GlyphHeader(cmap.GlyphId('H'), loca.Span, entrySize, glyf),
             GlyphHeader(cmap.GlyphId('|'), loca.Span, entrySize, glyf));
-        return new(program, cmap, hmtx[..(metricCount * 4)], unitsPerEm, I16(hhea, 4), I16(hhea, 6), descriptor);
+        return new(program, tables, cmap, hmtx[..(metricCount * 4)], unitsPerEm, I16(hhea, 4), I16(hhea, 6), descriptor);
     }
 
     private readonly record struct TableRange(int Offset, int Length);
@@ -258,9 +261,7 @@ internal sealed partial class TrueTypeFont
             if (component >= incoming.Length) throw Bad("Invalid composite glyf reference.");
             int arguments = position + 4;
             bool words = (flags & 1) != 0;
-            int transformSize = (flags & 0xC8) switch { 0 => 0, 0x08 => 2, 0x40 => 4, 0x80 => 8,
-                _ => throw Bad("Invalid composite glyf transform.") };
-            position = arguments + (words ? 4 : 2) + transformSize;
+            position += ComponentSize(flags);
             if (position > glyph.Length) throw Bad("Truncated composite glyf arguments or transform.");
             int parentPoint = -1;
             ushort childPoint = 0;
@@ -276,6 +277,13 @@ internal sealed partial class TrueTypeFont
         while ((flags & 0x20) != 0);
         if (hasInstructions && (glyph.Length - position < 2 || U16(glyph, position) > glyph.Length - position - 2))
             throw Bad("Truncated composite glyf instructions.");
+    }
+
+    private static int ComponentSize(int flags)
+    {
+        int transformSize = (flags & 0xC8) switch { 0 => 0, 0x08 => 2, 0x40 => 4, 0x80 => 8,
+            _ => throw Bad("Invalid composite glyf transform.") };
+        return 4 + ((flags & 1) != 0 ? 4 : 2) + transformSize;
     }
 
     private static void CheckComponentPoints(int[] starts, List<Component> components, int[] incoming, int[] pointCounts)

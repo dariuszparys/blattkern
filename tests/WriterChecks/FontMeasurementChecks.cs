@@ -12,6 +12,7 @@ internal static partial class FontMeasurementChecks
             "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251", "Lato fixture digest changed.");
         CheckMeasurements(lato);
         FontDescriptorChecks.Run(lato);
+        CheckFontSubsets(lato);
         CheckTextDrawing(lato);
         CheckCompositeAttachments(lato);
         CheckMaps(lato);
@@ -235,14 +236,16 @@ internal static partial class FontMeasurementChecks
         const int maxFontBytes = 8 * 1024 * 1024;
         var byteLimited = new PdfDocumentBuilder();
         byte[] padded = new byte[maxFontBytes + 1];
-        lato.CopyTo(padded, 0);
+        // Exercise the serialized output cap separately from the registration budget.
+        byte[] fullOnly = Edit(lato, data => Put16(data, Table(data, "OS/2") + 8, 0x0100));
+        fullOnly.CopyTo(padded, 0);
         PdfError(() => byteLimited.RegisterFont(padded), PdfErrorCode.LimitExceeded);
         var page = byteLimited.AddPage(100, 100);
         for (int i = 0; i < 3; i++)
             page.DrawText(byteLimited.RegisterFont(padded.AsSpan(0, maxFontBytes)), 10, "A", 0, i);
         page.DrawText(byteLimited.RegisterFont(padded.AsSpan(0, maxFontBytes - lato.Length)), 10, "A", 0, 3);
         PdfError(() => byteLimited.RegisterFont(padded.AsSpan(0, lato.Length + 1)), PdfErrorCode.LimitExceeded);
-        page.DrawText(byteLimited.RegisterFont(lato), 10, "A", 0, 4); // 32 MiB of font programs exactly.
+        page.DrawText(byteLimited.RegisterFont(fullOnly), 10, "A", 0, 4); // 32 MiB of font programs exactly.
         PdfError(() => byteLimited.RegisterFont(lato), PdfErrorCode.LimitExceeded);
         PdfError(() => byteLimited.Finish(), PdfErrorCode.LimitExceeded); // The PDF overhead exceeds the output budget.
     }

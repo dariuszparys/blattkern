@@ -73,6 +73,21 @@ def read_samples(path, batch_sizes, count):
     return groups, issues, rows
 
 
+def check_writer(outputs, environment):
+    """Validate the writer identity before using its mode to interpret stream sizes."""
+    if "subset" not in outputs and "pageWriter" not in outputs:
+        return False  # The original full-embedding results predate both fields.
+    subset, writer = outputs["subset"], outputs["pageWriter"]
+    if not isinstance(subset, bool) or not isinstance(writer, str) or not writer:
+        raise ValueError("Expected a boolean subset flag and a pageWriter version in outputs.json.")
+    if subset:
+        if not writer.endswith("+" + environment["harnessCommit"]):
+            raise ValueError("The subset writer revision differs from the committed harness.")
+    elif writer != outputs["blattkern"]:
+        raise ValueError("The full-embedding page writer differs from the released backend.")
+    return subset
+
+
 def check_outputs(workload, font_bytes, xml, subset=False):
     """Yield the problems in the harness's record of one checked carrier and invoice."""
     name = workload["id"]
@@ -85,6 +100,8 @@ def check_outputs(workload, font_bytes, xml, subset=False):
             or any(field["outcome"] != "Found" for field in fields)):
         yield f"{name}: Raitung did not find all {FIELD_COUNT} invoice fields in the visible text"
     size = workload["fontStreamBytes"]
+    if type(size) is not int or type(workload["fontStreams"]) is not int or type(font_bytes) is not int:
+        raise ValueError(f"{name}: expected integer font counts and sizes")
     if workload["fontStreams"] != 1 or not (0 < size < font_bytes if subset else size == font_bytes):
         yield f"{name}: expected one {'subset' if subset else 'full'} embedded font program"
     if not workload["fontStreamBytes"] < workload["carrierBytes"] < workload["hybridBytes"]:
@@ -246,9 +263,7 @@ def main():
     try:
         environment = check_environment(args.results / "environment.json", args.samples)
         outputs = json.loads((args.results / "outputs.json").read_bytes())
-        subset = outputs.get("subset", False)
-        if subset and not outputs["pageWriter"].endswith("+" + environment["harnessCommit"]):
-            raise ValueError("The subset writer revision differs from the committed harness.")
+        subset = check_writer(outputs, environment)
         validation = json.loads((args.results / "validation.json").read_bytes())
         batch_sizes = {w["id"]: w["operationsPerSample"] for w in outputs["workloads"]}
         if len(batch_sizes) != len(outputs["workloads"]):

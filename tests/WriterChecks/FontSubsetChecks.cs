@@ -15,6 +15,14 @@ internal static partial class FontMeasurementChecks
         byte[] one = font.Font.PageProgram(['A']).Program.ToArray();
         Check(before.AsSpan().IndexOf(one) >= 0 && TrueTypeFont.Parse(one).GlyphId('€') == 0,
             "The first snapshot must contain only the first page's subset.");
+        // Lato's .notdef and A have advances of 1063 and 1354 units.
+        int hhea = Table(one, "hhea");
+        Check(U16(one, hhea + 10) == 1354 && U16(one, hhea + 12) == 6 &&
+            U16(one, hhea + 14) == 6 && U16(one, hhea + 16) == 1348 &&
+            U16(one, Table(one, "OS/2") + 2) == 1209, "Horizontal metrics include discarded glyphs.");
+        Check(one.AsSpan(Table(one, "head") + 36, 8).SequenceEqual(lato.AsSpan(Table(lato, "head") + 36, 8)),
+            "Changing the original face bounds can change rasterization.");
+        CheckEmptyOutlines(lato);
 
         var second = document.AddPage(100, 100);
         second.DrawText(font, 12, "€  \u00a0ü", 10, 20);
@@ -73,5 +81,27 @@ internal static partial class FontMeasurementChecks
         int metric = Table(rebuilt, "hmtx") + 4 * TrueTypeFont.Parse(rebuilt).GlyphId('A');
         Check(U16(rebuilt, metric) == repeated.AdvanceWidth(0) && (short)U16(rebuilt, metric + 2) == -17,
             "The subset must retain the shared advance and the glyph's own left side bearing.");
+    }
+
+    private static void CheckEmptyOutlines(byte[] lato)
+    {
+        // Give .notdef an empty glyph and move its outline to the unused glyph 1.
+        byte[] source = Edit(lato, data => Put32(data, Table(data, "loca") + 4, 0));
+        var builder = new PdfDocumentBuilder();
+        var font = builder.RegisterFont(source);
+        const string spaces = "  \u00a0 ";
+        builder.AddPage(100, 100).DrawText(font, 12, spaces, 1, 2);
+        byte[] subset = font.Font.PageProgram([' ', '\u00a0']).Program.ToArray();
+        Check(U32(subset, DirectoryEntry(subset, "glyf") + 12) > 0 &&
+            subset.AsSpan(Table(subset, "loca"), 12).IndexOfAnyExcept((byte)0) < 0,
+            "All-empty outlines require a nonempty glyf table with no addressable glyph data.");
+        Check(U16(subset, Table(subset, "hhea") + 10) == 1063 &&
+            subset.AsSpan(Table(subset, "hhea") + 12, 6).IndexOfAnyExcept((byte)0) < 0,
+            "Blank glyphs contribute advances but no ink bounds.");
+        byte[] result = builder.Finish();
+        using var pdf = PdfDocument.Open(result);
+        Check(result.AsSpan().IndexOf(subset) >= 0 &&
+            string.Concat(pdf.ReadPageEvidence().Single().Glyphs.Select(g => g.Unicode)) == spaces,
+            "A whitespace-only subset must preserve space aliases.");
     }
 }

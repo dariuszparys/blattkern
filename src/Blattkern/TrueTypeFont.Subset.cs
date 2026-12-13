@@ -16,13 +16,15 @@ internal sealed partial class TrueTypeFont
         Array.Sort(sorted);
         byte[] head = Table("head").ToArray(), hhea = Table("hhea").ToArray(), maxp = Table("maxp").ToArray();
         var remap = new ushort[U16(maxp, 4)];
-        var (glyf, loca, hmtx) = SubsetOutlines(sorted, remap);
+        byte[] os2 = permissions.ToArray();
+        var (glyf, loca, hmtx) = SubsetOutlines(sorted, remap, hhea, os2);
         int count = hmtx.Length / 4;
+        // Preserve the face-wide head bounds and PDF FontBBox. Tightening the
+        // bounds changes subpixel positioning in Poppler at some text sizes.
         Put16(head, 50, 1); // Long loca offsets.
         Put32(head, 8, 0); // Filled after computing the table checksums.
         Put16(hhea, 34, count);
         Put16(maxp, 4, count);
-        byte[] os2 = permissions.ToArray();
         Put16(os2, 64, sorted[0]);
         Put16(os2, 66, sorted[^1]);
         byte[] post = Table("post")[..32].ToArray();
@@ -38,7 +40,7 @@ internal sealed partial class TrueTypeFont
             ["maxp"] = maxp, ["name"] = Table("name"), ["post"] = post
         };
         foreach (string tag in new[] { "cvt ", "fpgm", "gasp", "prep" })
-            if (tables.ContainsKey(tag)) subset.Add(tag, Table(tag));
+            if (tables.TryGetValue(tag, out var range) && range.Length > 0) subset.Add(tag, Table(tag));
         return (WriteSfnt(subset), remap);
     }
 
@@ -48,7 +50,8 @@ internal sealed partial class TrueTypeFont
         return Program.Slice(range.Offset, range.Length);
     }
 
-    private (ReadOnlyMemory<byte> Glyf, byte[] Loca, byte[] Hmtx) SubsetOutlines(char[] sorted, ushort[] remap)
+    private (ReadOnlyMemory<byte> Glyf, byte[] Loca, byte[] Hmtx) SubsetOutlines(
+        char[] sorted, ushort[] remap, Span<byte> hhea, Span<byte> os2)
     {
         Array.Fill(remap, ushort.MaxValue);
         var glyphs = new List<ushort>();
@@ -96,16 +99,56 @@ internal sealed partial class TrueTypeFont
         byte[] loca = new byte[4 * (count + 1)], hmtx = new byte[4 * count];
         var metrics = Table("hmtx").Span;
         int longCount = longMetrics.Length / 4;
+        var horizontal = new HorizontalMetrics();
         for (int i = 0; i < count; i++)
         {
             ushort glyph = glyphs[i];
             Put32(loca, 4 * i, (uint)offsets[i]);
-            Put16(hmtx, 4 * i, AdvanceWidth(glyph));
             int bearing = glyph < longCount ? 4 * glyph + 2 : 4 * longCount + 2 * (glyph - longCount);
-            Put16(hmtx, 4 * i + 2, U16(metrics, bearing));
+            int advance = AdvanceWidth(glyph), left = I16(metrics, bearing);
+            Put16(hmtx, 4 * i, advance);
+            PutSigned16(hmtx, 4 * i + 2, left);
+            horizontal.Include(advance, left, outlines.Span[Offset(glyph)..Offset(glyph + 1)]);
         }
+        horizontal.Write(hhea, os2);
         Put32(loca, 4 * count, (uint)glyf.Length);
+        // A blank .notdef and only spaces leave all offsets at zero. Keep a byte
+        // outside every glyph so font sanitizers see a nonempty required table.
+        if (glyf.Length == 0) glyf.WriteByte(0);
         return (glyf.GetBuffer().AsMemory(0, (int)glyf.Length), loca, hmtx);
+    }
+
+    private struct HorizontalMetrics
+    {
+        private int maxAdvance, nonzero, minLeft, minRight, maxExtent;
+        private long total;
+        private bool hasInk;
+
+        internal void Include(int advance, int left, ReadOnlySpan<byte> glyph)
+        {
+            maxAdvance = Math.Max(maxAdvance, advance);
+            total += advance;
+            if (advance != 0) nonzero++;
+
+            // Glyphs without contours still have advances, but no ink extents.
+            if (glyph.IsEmpty || I16(glyph, 0) == 0) return;
+            int extent = left + I16(glyph, 6) - I16(glyph, 2);
+            minLeft = hasInk ? Math.Min(minLeft, left) : left;
+            minRight = hasInk ? Math.Min(minRight, advance - extent) : advance - extent;
+            maxExtent = hasInk ? Math.Max(maxExtent, extent) : extent;
+            hasInk = true;
+        }
+
+        internal readonly void Write(Span<byte> hhea, Span<byte> os2)
+        {
+            Put16(hhea, 10, maxAdvance);
+            PutSigned16(hhea, 12, minLeft);
+            PutSigned16(hhea, 14, minRight);
+            PutSigned16(hhea, 16, maxExtent);
+            // OS/2 version 3 replaced the legacy weighted Latin average.
+            if (U16(os2, 0) >= 3)
+                PutSigned16(os2, 2, nonzero == 0 ? 0 : (int)((total + nonzero / 2) / nonzero));
+        }
     }
 
     private byte[] SubsetCmap(char[] sorted, ushort[] remap)
@@ -177,6 +220,9 @@ internal sealed partial class TrueTypeFont
 
     private static void Put16(Span<byte> data, int offset, int value) =>
         BinaryPrimitives.WriteUInt16BigEndian(data[offset..], checked((ushort)value));
+
+    private static void PutSigned16(Span<byte> data, int offset, int value) =>
+        BinaryPrimitives.WriteInt16BigEndian(data[offset..], short.CreateSaturating(value));
 
     private static void Put32(Span<byte> data, int offset, uint value) =>
         BinaryPrimitives.WriteUInt32BigEndian(data[offset..], value);

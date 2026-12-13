@@ -109,7 +109,7 @@ The layout checks require qpdf and Poppler’s `pdfdetach`. They append twice on
 
 The opt-in Raitung pilot includes the German EN 16931 invoice, PDF/A-3b carrier, incremental result and validation reports. Its adapter and validators are separate from the library package. [Pilot and reproduction instructions](pilot/README.md)
 
-The page-writing benchmark measures page creation and Raitung’s attachment step on one-page, two-page and sixteen-page invoices. Creating a one-page hybrid invoice takes about 0.95 ms, and the embedded font program accounts for 99.4% of its carrier. [Page-writing benchmark](benchmarks/PAGE-WRITING.md)
+The page-writing benchmark measures page creation and Raitung’s attachment step on one-page, two-page and sixteen-page invoices. In the development version, sharing a TrueType subset across pages reduces the one-page hybrid invoice from 670,611 to 33,471 bytes with carrier streams uncompressed. [Full embedding baseline](benchmarks/PAGE-WRITING.md) · [Subsetting results](benchmarks/FONT-SUBSETTING.md)
 
 ## Qualify the reader
 

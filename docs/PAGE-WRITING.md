@@ -1,6 +1,6 @@
 # Create a PDF from positioned text and rules
 
-Blattkern 0.4.0 takes page sizes, font bytes and drawing calls and returns an ordinary PDF 1.7. You choose the labels, formatting, line breaks and pagination. To create a hybrid invoice, pass the finished PDF to Raitung’s hybrid writer with the matching Cross Industry Invoice (CII) XML. [Supported features](../src/Blattkern/README.md#page-writing-feature-matrix) · [Page-writer specification](https://github.com/dariuszparys/blattkern/issues/11/artifacts/1)
+`PdfDocumentBuilder` takes page sizes, font bytes and drawing calls and returns an ordinary PDF 1.7. You choose the labels, formatting, line breaks and pagination. To create a hybrid invoice, pass the finished PDF to Raitung’s hybrid writer with the matching Cross Industry Invoice (CII) XML. [Supported features](../src/Blattkern/README.md#page-writing-feature-matrix) · [Page-writer specification](https://github.com/dariuszparys/blattkern/issues/11/artifacts/1)
 
 ## Create a ruled page
 
@@ -85,7 +85,13 @@ Nonfinite, out-of-range or invalid positive arguments raise `ArgumentOutOfRangeE
 
 ## Fonts and text
 
-Register a single static TrueType face with `glyf` outlines, a Unicode character map and horizontal metrics. Blattkern uses the supplied bytes offline and embeds the full font for each used handle. Collections, variable fonts, CFF outlines and web font containers are unsupported. An empty or malformed font raises `ArgumentException` for `fontBytes`, identifying the invalid structure. An unsupported format or embedding permission incompatible with full outline embedding raises `PdfException` with code `UnsupportedFeature`. Restricted embedding and bitmap-only embedding are examples. A no-subsetting flag is compatible with full embedding. Check table offsets and lengths against the supplied buffer before allocating from table counts. [OpenType embedding permissions](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fstype) · [Measured size of full embedding](../benchmarks/PAGE-WRITING.md#font-subsetting-decision)
+Register a single static TrueType face with `glyf` outlines, a Unicode character map and horizontal metrics. Collections, variable fonts, CFF outlines and web font containers are unsupported. An empty or malformed font raises `ArgumentException` for `fontBytes`. Unsupported formats and permissions that prohibit outline embedding, including restricted and bitmap-only embedding, raise `PdfException` with code `UnsupportedFeature`.
+
+**Font subsetting in the development version.** At each `Finish()`, all pages share one offline subset per used handle. It includes glyph zero (`.notdef`), the glyphs drawn anywhere in the snapshot and every component of those glyphs, including nested composites. Measuring a character adds nothing. Drawing a new character after `Finish()` expands the next snapshot without changing earlier PDFs.
+
+The writer preserves outlines, hinting and advances. It assigns compact glyph IDs, updates composite references and maps PDF character codes to the new IDs through `CIDToGIDMap`. The PDF font name starts with six uppercase letters and a plus sign. The separate `ToUnicode` map preserves each original character even when several share one glyph.
+
+If `OS/2.fsType` prohibits subsetting (bit 8 in version 2 or later) and allows outline embedding, Blattkern embeds the original bytes with the original glyph IDs and name. Registration limits always count the supplied bytes. Versions through 0.5.2 and [repairs of existing carriers](../src/Blattkern/README.md#embed-a-supplied-truetype-font) use full embedding. [OpenType embedding permissions](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fstype) · [Size and performance comparison](../benchmarks/FONT-SUBSETTING.md)
 
 Select one Unicode `cmap` at registration. In priority order, the supported (platform ID, encoding ID, format) records are `(3, 10, 12)`, `(0, 4, 12)`, `(3, 1, 4)` and `(0, 3, 4)`. Use that subtable for every lookup. If none qualifies, registration raises `UnsupportedFeature`. A missing entry in the chosen map produces the text diagnostic below. [OpenType character maps](https://learn.microsoft.com/en-us/typography/opentype/spec/cmap#encoding-records-and-encodings)
 
@@ -149,7 +155,7 @@ At **288 dpi**, one device pixel spans **0.25 pt**. The raster checks allow one 
 
 ## Verify the released Raitung handoff
 
-The producer uses the Blattkern 0.4.0 page writer to create a two-page invoice carrier matching the repository’s EN 16931 CII fixture. In a separate process, the consumer opens the PDF with the published Raitung.Pdf 1.2.0 package and its pinned Blattkern 0.3.0 dependency. Only the file crosses the package boundary. [Invoice XML](../pilot/fixtures/factur-x.xml) · [Raitung package versions](https://github.com/dariuszparys/raitung/blob/v1.2.0/Directory.Packages.props)
+The producer uses the page writer from source or a local package to create a two-page invoice carrier matching the repository’s EN 16931 CII fixture. In a separate process, the consumer opens the PDF with the published Raitung.Pdf 1.2.0 package and its pinned Blattkern 0.3.0 dependency. Only the file crosses the package boundary. [Invoice XML](../pilot/fixtures/factur-x.xml) · [Raitung package versions](https://github.com/dariuszparys/raitung/blob/v1.2.0/Directory.Packages.props)
 
 From the repository root, use the .NET 10 SDK, Python 3 and a running Docker engine with Linux amd64 image support for veraPDF. Download the pinned Mustang CLI and set `MUSTANG_JAR` to its absolute path. The validator checks the jar’s SHA-256.
 

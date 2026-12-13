@@ -1,0 +1,291 @@
+{
+  "raitungPdf": "1.5.0\u002B02731414de5735b68b3918621029233ea22fd9c0",
+  "blattkern": "0.5.1\u002B8434af4c18646560e6278f08cb36f3e129f5b60d",
+  "pageWriter": "0.5.2\u002Bed59f91417364790acd89d49c81b4801d5d2c0ac",
+  "subset": true,
+  "timestamp": "2026-12-03T12:00:00+00:00",
+  "font": {
+    "bytes": 656568,
+    "sha256": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+    "glyphs": 3023,
+    "tables": [
+      {
+        "tag": "glyf",
+        "bytes": 397998
+      },
+      {
+        "tag": "GPOS",
+        "bytes": 210546
+      },
+      {
+        "tag": "loca",
+        "bytes": 12096
+      },
+      {
+        "tag": "hmtx",
+        "bytes": 12092
+      },
+      {
+        "tag": "GSUB",
+        "bytes": 9324
+      },
+      {
+        "tag": "name",
+        "bytes": 5304
+      },
+      {
+        "tag": "cmap",
+        "bytes": 5286
+      },
+      {
+        "tag": "fpgm",
+        "bytes": 2967
+      },
+      {
+        "tag": "cvt",
+        "bytes": 230
+      },
+      {
+        "tag": "prep",
+        "bytes": 185
+      },
+      {
+        "tag": "OS/2",
+        "bytes": 96
+      },
+      {
+        "tag": "head",
+        "bytes": 54
+      },
+      {
+        "tag": "hhea",
+        "bytes": 36
+      },
+      {
+        "tag": "maxp",
+        "bytes": 32
+      },
+      {
+        "tag": "post",
+        "bytes": 32
+      },
+      {
+        "tag": "gasp",
+        "bytes": 8
+      }
+    ]
+  },
+  "invoiceXml": {
+    "bytes": 4963,
+    "sha256": "2edac0f68fbbf2bb4262d51c5214420e73908341712d5d924395c7f06430b958"
+  },
+  "workloads": [
+    {
+      "id": "one-page",
+      "pages": 1,
+      "textRuns": 12,
+      "lines": 2,
+      "glyphs": 195,
+      "distinctCharacters": 54,
+      "operationsPerSample": 16,
+      "carrierBytes": 23598,
+      "carrierSha256": "3df502d2819d7e6698d9e02bc3d4803fb65227cb00b2f2e82a03b7aa0dc4f398",
+      "fontStreams": 1,
+      "fontStreamBytes": 19412,
+      "hybridBytes": 33471,
+      "hybridSha256": "b0985add13780d3001ed1443e3250023a8475cf7d69c4e0547e1d3cfe6fb8440",
+      "preflightProblems": 0,
+      "extractedBytes": 4963,
+      "extractedSha256": "2edac0f68fbbf2bb4262d51c5214420e73908341712d5d924395c7f06430b958",
+      "consistency": "Consistent",
+      "fields": [
+        {
+          "term": "BT-1",
+          "value": "RE-2026-0001",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-2",
+          "value": "2026-12-03",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-9",
+          "value": "2027-01-02",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-31",
+          "value": "DE123456789",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-84",
+          "value": "DE02120300000000202051",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-109",
+          "value": "1000.00",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-110",
+          "value": "190.00",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-112",
+          "value": "1190.00",
+          "page": 1,
+          "outcome": "Found"
+        }
+      ]
+    },
+    {
+      "id": "two-page",
+      "pages": 2,
+      "textRuns": 13,
+      "lines": 2,
+      "glyphs": 209,
+      "distinctCharacters": 55,
+      "operationsPerSample": 16,
+      "carrierBytes": 24082,
+      "carrierSha256": "e728416ddc66dcecddbf66766e1a594ce618e5c54b9b50aa40e2f78865df3b2b",
+      "fontStreams": 1,
+      "fontStreamBytes": 19540,
+      "hybridBytes": 33955,
+      "hybridSha256": "ee305c482b2565f5a2c89d6be4c095d0d1a5ccaf96ab8b14a143f370d2c015e5",
+      "preflightProblems": 0,
+      "extractedBytes": 4963,
+      "extractedSha256": "2edac0f68fbbf2bb4262d51c5214420e73908341712d5d924395c7f06430b958",
+      "consistency": "Consistent",
+      "fields": [
+        {
+          "term": "BT-1",
+          "value": "RE-2026-0001",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-2",
+          "value": "2026-12-03",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-9",
+          "value": "2027-01-02",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-31",
+          "value": "DE123456789",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-84",
+          "value": "DE02120300000000202051",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-109",
+          "value": "1000.00",
+          "page": 2,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-110",
+          "value": "190.00",
+          "page": 2,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-112",
+          "value": "1190.00",
+          "page": 2,
+          "outcome": "Found"
+        }
+      ]
+    },
+    {
+      "id": "sixteen-page",
+      "pages": 16,
+      "textRuns": 1749,
+      "lines": 30,
+      "glyphs": 41990,
+      "distinctCharacters": 66,
+      "operationsPerSample": 8,
+      "carrierBytes": 268405,
+      "carrierSha256": "69afc228a75e0d2b894f697deec3d039f7ee310bcc01ade8c23cc3367cdd5b8a",
+      "fontStreams": 1,
+      "fontStreamBytes": 21144,
+      "hybridBytes": 278280,
+      "hybridSha256": "0438c6948fd2d5b76057e07b78e72f6b89dd426c225b1c82d7280d78833b2956",
+      "preflightProblems": 0,
+      "extractedBytes": 4963,
+      "extractedSha256": "2edac0f68fbbf2bb4262d51c5214420e73908341712d5d924395c7f06430b958",
+      "consistency": "Consistent",
+      "fields": [
+        {
+          "term": "BT-1",
+          "value": "RE-2026-0001",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-2",
+          "value": "2026-12-03",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-9",
+          "value": "2027-01-02",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-31",
+          "value": "DE123456789",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-84",
+          "value": "DE02120300000000202051",
+          "page": 1,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-109",
+          "value": "1000.00",
+          "page": 16,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-110",
+          "value": "190.00",
+          "page": 16,
+          "outcome": "Found"
+        },
+        {
+          "term": "BT-112",
+          "value": "1190.00",
+          "page": 16,
+          "outcome": "Found"
+        }
+      ]
+    }
+  ]
+}

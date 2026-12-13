@@ -16,7 +16,7 @@
   </ItemGroup>
   <!-- The candidate draws pages only. Raitung still loads its exact released backend. -->
   <PropertyGroup Condition="'$(WriterPath)' != ''">
-    <DefineConstants>$(DefineConstants);SUBSET_WRITER</DefineConstants>
+    <DefineConstants>$(DefineConstants);CANDIDATE_WRITER</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(WriterPath)' != ''">
     <Reference Include="Blattkern.Writer" HintPath="$(WriterPath)" Aliases="candidate" />

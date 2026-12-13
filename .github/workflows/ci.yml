@@ -191,7 +191,7 @@ jobs:
           cmp artifacts/handoff/{managed,packed}/invoice.pdf
       - name: Check that the page-writing benchmark still runs and validates
         # Hosted runners give unrepresentative timings. This run checks the harness, its outputs and the evidence format.
-        run: python3 benchmarks/page-writer/run.py "$RUNNER_TEMP/page-writer-benchmark" --samples 15 --subset
+        run: python3 benchmarks/page-writer/run.py "$RUNNER_TEMP/page-writer-benchmark" --samples 15 --subset --compression
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

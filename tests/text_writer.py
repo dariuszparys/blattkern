@@ -6,6 +6,7 @@ from itertools import islice
 from pathlib import Path
 import re
 import struct
+import zlib
 from xml.etree import ElementTree
 
 from text_raster import verify_raster
@@ -103,6 +104,31 @@ def check_subset(original, subset, unicode_map, glyphs):
     assert sorted(mapped.values()) == list(range(count))
 
 
+# Decoded stream SHA-256 values from the uncompressed fixture at 19462b4.
+# The small CIDToGIDMap costs less to store directly than with a filter.
+def check_streams(pdf, objects):
+    expected = {
+        "4 0 R": ("c3c79ebe69ad402aabfa93be4a3b2e4a3b7d437d9db5111fd21b10389faa2280", True),
+        "6 0 R": ("2e3d898b600772271d423e228b09ec69d76c0e149fa72759ebb0d69b5843d2d3", True),
+        "10 0 R": ("fa199ac8f2257d50909a00b2625f9f71622d556893b598e17e3a5d47b5aae4ad", True),
+        "11 0 R": ("67b3d701bbe38fc417cdeb04ceb969190aead35a3408e0e664801dad5de72093", False),
+        "12 0 R": ("802d74e56f3707eb866cd56d5aa566380e720d2916cbeb843aad579729b29786", True),
+    }
+    data = pdf.read_bytes()
+    for ref, (digest, compressed) in expected.items():
+        entries = objects["obj:" + ref]["stream"]["dict"]
+        raw = qpdf(pdf, "--show-object=" + ref.split()[0], "--raw-stream-data")
+        assert entries["/Length"] == len(raw) and b"\nstream\n" + raw + b"\nendstream\n" in data, ref
+        decoded = file_bytes(pdf, ref)
+        assert sha256(decoded).hexdigest() == digest, ref
+        if compressed:
+            assert entries["/Filter"] == "/FlateDecode" and len(raw) + len(b" /Filter /FlateDecode") < len(decoded)
+            inflater = zlib.decompressobj()
+            assert inflater.decompress(raw) == decoded and inflater.eof and not inflater.unused_data, ref
+        else:
+            assert "/Filter" not in entries and raw == decoded, ref
+
+
 def font_maps(pdf, objects, ref):
     font = obj_value(objects, ref)
     assert font["/Subtype"] == "/Type0" and font["/Encoding"] == "/Identity-H", font
@@ -136,6 +162,7 @@ def verify_structure(pdf):
     qpdf(pdf, "--check")  # Suppress recovery so broken files cannot silently pass.
     state = inspect(pdf)
     _, objects = state["qpdf"]
+    check_streams(pdf, objects)
     assert len(state["pages"]) == len(PAGES)
     shared_font = None
     for index, (page, expected) in enumerate(zip(state["pages"], PAGES)):

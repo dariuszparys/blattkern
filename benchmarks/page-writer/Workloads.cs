@@ -1,4 +1,4 @@
-#if SUBSET_WRITER
+#if CANDIDATE_WRITER
 extern alias candidate;
 global using PdfDocumentBuilder = candidate::Blattkern.PdfDocumentBuilder;
 global using PdfPageBuilder = candidate::Blattkern.PdfPageBuilder;

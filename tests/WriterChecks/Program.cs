@@ -16,6 +16,7 @@ if (args.Length != 1) throw new ArgumentException(
     "Supply the fixtures directory, --write-page-fixture <output.pdf>, or --write-text-fixture <fixtures> <output.pdf>.");
 byte[] carrier = File.ReadAllBytes(Path.Combine(args[0], "no-attachment.pdf"));
 PageWriterChecks.Run();
+StreamCompressionChecks.Run();
 FontMeasurementChecks.Run(args[0]);
 CheckStreamsAndUnicode(carrier);
 CheckVersions(carrier);

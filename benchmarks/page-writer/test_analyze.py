@@ -79,6 +79,30 @@ class EvidenceTests(unittest.TestCase):
         path.write_text(json.dumps(data), encoding="utf-8")
         self.assertEqual(self.analyze().returncode, 2)
 
+    def test_compression_requires_decoded_program_and_correct_control(self):
+        subset = RESULTS.parent / "2026-12-13-font-subsetting/subset"
+        shutil.copytree(subset, self.results, dirs_exist_ok=True)
+        path = self.results / "outputs.json"
+        data = json.loads(path.read_bytes())
+        env = self.results / "environment.json"
+        environment = json.loads(env.read_bytes())
+        env.write_text(json.dumps(environment | {"controlSource": None}), encoding="utf-8")
+        data["compression"] = True
+        for workload in data["workloads"]:
+            workload["fontProgramBytes"] = workload["fontStreamBytes"]
+            workload["fontProgramSha256"] = "0" * 64
+            workload["fontStreamBytes"] //= 2
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.analyze().returncode, 0)
+        for update in ({"fontProgramBytes": True}, {"fontProgramSha256": "bad"}, {"fontStreamBytes": 100000}):
+            with self.subTest(update=update):
+                broken = json.loads(json.dumps(data))
+                broken["workloads"][0].update(update)
+                path.write_text(json.dumps(broken), encoding="utf-8")
+                self.assertEqual(self.analyze().returncode, 2)
+        path.write_text(json.dumps(data | {"compression": False}), encoding="utf-8")
+        self.assertIn("Control source", self.analyze().stderr)
+
     def test_accepts_a_host_without_load_average(self):
         path = self.results / "environment.json"
         environment = json.loads(path.read_bytes())

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -58,6 +59,28 @@ internal sealed class PdfPageWriter(MemoryStream output)
     }
 
     internal void WriteStream(ReadOnlySpan<byte> bytes, string extraEntries = "")
+    {
+        const string filter = " /Filter /FlateDecode";
+        if (bytes.Length > filter.Length)
+        {
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(bytes.Length);
+            try
+            {
+                int length = PdfFlate.Encode(bytes, buffer.AsSpan(0, bytes.Length));
+                if (length > 0 && length + filter.Length + Digits(length) < bytes.Length + Digits(bytes.Length))
+                {
+                    WriteStreamObject(buffer.AsSpan(0, length), extraEntries + filter);
+                    return;
+                }
+            }
+            finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+        }
+        WriteStreamObject(bytes, extraEntries);
+
+        static int Digits(int length) => length.ToString(CultureInfo.InvariantCulture).Length;
+    }
+
+    private void WriteStreamObject(ReadOnlySpan<byte> bytes, string extraEntries)
     {
         BeginObject();
         WriteAscii(FormattableString.Invariant($"<< /Length {bytes.Length}{extraEntries} >>\nstream\n"));

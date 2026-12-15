@@ -2,6 +2,8 @@
 
 Blattkern is a .NET 10 library for creating PDF 1.7 pages and for listing, extracting and appending document-level PDF attachments. It uses the .NET runtime libraries and supports Native AOT consumers. [Project roadmap](ROADMAP.md)
 
+Blattkern 0.6.0 creates smaller PDFs with the same drawing calls. `PdfDocumentBuilder` shares a TrueType subset across pages when the font allows it and compresses streams only when they shrink. In the [sixteen-page invoice benchmark](benchmarks/STREAM-COMPRESSION.md), these changes reduced the finished PDF from 913,685 to 55,267 bytes (93.95%).
+
 Blattkern 0.5.2 refuses updates when a page widget is missing from the form’s field tree because the document’s signature status is unclear. PDF/A inspection and opt-in repair now follow chained JavaScript and Launch actions and preserve shared references. The reader reports `MalformedPdf` when a FlateDecode stream requests a preset dictionary.
 
 Blattkern 0.5.0 introduced per-document parser limits and opt-in carrier repairs. Before attaching invoice XML, callers can change image interpolation and annotation print flags, remove supported actions, or embed compatible TrueType programs they supply. [Carrier repair API](src/Blattkern/README.md#repair-a-carrier-before-attaching-a-file)
@@ -10,15 +12,15 @@ Blattkern 0.4.0 introduced `PdfDocumentBuilder` for creating pages with searchab
 
 For existing PDFs, Blattkern reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. Since 0.3.0, you can select an attachment even when several share a filename. Use `list --json` to see each attachment’s zero-based index, then `extract --index` to select it. All three library extraction APIs decode the same attachment filters. [0.3.0 release notes](https://github.com/dariuszparys/blattkern/releases/tag/v0.3.0)
 
-The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. The release checks pass a two-page PDF from the 0.4.0 writer to Raitung.Pdf 1.2.0, which uses its pinned Blattkern 0.3.0 backend to attach invoice XML. [Reproduce the Raitung handoff](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff)
+The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. The release checks pass a two-page PDF from the package under test to Raitung.Pdf 1.2.0, which uses its pinned Blattkern 0.3.0 backend to attach invoice XML. [Reproduce the Raitung handoff](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff)
 
 ## Install
 
 ```sh
-dotnet add package Blattkern --version 0.5.2
+dotnet add package Blattkern --version 0.6.0
 ```
 
-The package README covers the library API, supported input and limits. [Blattkern 0.5.2 on NuGet](https://www.nuget.org/packages/Blattkern/0.5.2) · [Package README](src/Blattkern/README.md)
+The package README covers the library API, supported input and limits. [Blattkern 0.6.0 on NuGet](https://www.nuget.org/packages/Blattkern/0.6.0) · [Package README](src/Blattkern/README.md)
 
 To test the package of a particular commit, open a successful **Package verification** run for it and download **Blattkern-package** under **Artifacts**. The Windows x64 runner creates the `.nupkg` and `.snupkg` once. Windows x64, Linux x64 and macOS arm64 then verify the SHA-256 and test the package with JIT and Native AOT. Each platform uploads its own consumer report. The artifact includes `SHA256SUMS`; you can compare it with `Get-FileHash *.nupkg -Algorithm SHA256` in PowerShell or run `shasum -a 256 -c SHA256SUMS` on macOS. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
 
@@ -109,7 +111,7 @@ The layout checks require qpdf and Poppler’s `pdfdetach`. They append twice on
 
 The opt-in Raitung pilot includes the German EN 16931 invoice, PDF/A-3b carrier, incremental result and validation reports. Its adapter and validators are separate from the library package. [Pilot and reproduction instructions](pilot/README.md)
 
-The development writer subsets TrueType fonts across pages and compresses streams when doing so saves space. The sixteen-page hybrid invoice fell from 913,685 bytes with full fonts to 278,280 with subsetting and 55,267 with both changes. [Full embedding baseline](benchmarks/PAGE-WRITING.md) · [Subsetting results](benchmarks/FONT-SUBSETTING.md) · [Compression results and time costs](benchmarks/STREAM-COMPRESSION.md)
+The page-writing benchmarks compare full and subset fonts with and without compression on one-, two- and sixteen-page invoices. [Full embedding baseline](benchmarks/PAGE-WRITING.md) · [Subsetting results](benchmarks/FONT-SUBSETTING.md) · [Compression results and time costs](benchmarks/STREAM-COMPRESSION.md)
 
 ## Qualify the reader
 

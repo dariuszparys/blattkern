@@ -1,15 +1,6 @@
 # Blattkern roadmap
 
-The next release after [0.5.2](https://www.nuget.org/packages/Blattkern/0.5.2) focuses on smaller generated PDFs. The targets after 0.6.0 are provisional.
-
-## 0.6.0 Smaller generated PDFs
-
-In the [page-writing benchmark](benchmarks/PAGE-WRITING.md), the one-page invoice uses 54 distinct characters. The embedded font accounts for 99.37% of the PDF before the XML is attached. On sixteen pages, the content and other data outside the font occupy another 247,242 bytes.
-
-- [**Subset TrueType fonts across pages** #42](https://github.com/dariuszparys/blattkern/issues/42). The development writer shares one subset per used handle and retains the full font when required. [Measurements with compression held constant](benchmarks/FONT-SUBSETTING.md)
-- [**Compress generated PDF streams** #43](https://github.com/dariuszparys/blattkern/issues/43). The development writer compresses page content, font programs and mapping streams when the complete stream object shrinks. Incremental updates preserve the original bytes.
-
-The [four-way comparison](benchmarks/STREAM-COMPRESSION.md) measures each change separately and both together on the one-, two- and sixteen-page invoices. It includes file sizes, elapsed time, managed allocations, rendering and text checks, and veraPDF and Mustang results for the [Raitung invoices](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff). [Original baseline](benchmarks/results/2026-12-11-page-writer/summary.md)
+[Blattkern 0.6.0](https://www.nuget.org/packages/Blattkern/0.6.0) reduces the size of generated PDFs. The targets below are provisional.
 
 Keep the library dependency-free. Within a package version, identical inputs and drawing calls must produce identical bytes across supported JIT and Native AOT hosts.
 
@@ -33,3 +24,4 @@ Automate API comparisons against the previous release. Run a consumer built agai
 
 - [Milestones through 0.4.0](docs/TECHNICAL-SPEC.md#7-implementation-milestones) include the page writer and searchable text.
 - The [0.5 series](docs/TECHNICAL-SPEC.md) added per-document parser limits and incremental carrier repairs. [Reader qualification #27](https://github.com/dariuszparys/blattkern/issues/27) established the 32-file corpus and [repeatable fuzz run](fixtures/fuzz/README.md). [Benchmark #28](https://github.com/dariuszparys/blattkern/issues/28) measured page creation and invoice attachment separately and end to end.
+- [0.6.0](https://github.com/dariuszparys/blattkern/releases/tag/v0.6.0) added [TrueType subsetting across pages](https://github.com/dariuszparys/blattkern/issues/42) and [lossless stream compression](https://github.com/dariuszparys/blattkern/issues/43). The [font measurements](benchmarks/FONT-SUBSETTING.md) isolate subsetting. The [four-way comparison](benchmarks/STREAM-COMPRESSION.md) reports sizes, timings, allocations and validation results for both changes against the [original baseline](benchmarks/results/2026-12-11-page-writer/summary.md).

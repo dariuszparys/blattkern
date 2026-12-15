@@ -87,7 +87,7 @@ Nonfinite, out-of-range or invalid positive arguments raise `ArgumentOutOfRangeE
 
 Register a single static TrueType face with `glyf` outlines, a Unicode character map and horizontal metrics. Collections, variable fonts, CFF outlines and web font containers are unsupported. An empty or malformed font raises `ArgumentException` for `fontBytes`. Unsupported formats and permissions that prohibit outline embedding, including restricted and bitmap-only embedding, raise `PdfException` with code `UnsupportedFeature`.
 
-**Font subsetting in the development version.** At each `Finish()`, all pages share one offline subset per used handle. It includes glyph zero (`.notdef`), the glyphs drawn anywhere in the snapshot and every component of those glyphs, including nested composites. Measuring a character adds nothing. Drawing a new character after `Finish()` expands the next snapshot without changing earlier PDFs.
+**Font subsetting since 0.6.0.** At each `Finish()`, all pages share one offline subset per used handle. It includes glyph zero (`.notdef`), the glyphs drawn anywhere in the snapshot and every component of those glyphs, including nested composites. Measuring a character adds nothing. Drawing a new character after `Finish()` expands the next snapshot without changing earlier PDFs.
 
 The writer preserves outlines, hinting and advances. It recalculates horizontal metrics for the retained glyphs and keeps the original font bounding box for consistent rendering.
 
@@ -123,7 +123,7 @@ Scale the signed `hhea.ascender` and `hhea.descender` by `pointSize / head.units
 
 ## Stream compression
 
-The development writer tries lossless compression separately for each page content stream, embedded font program, `CIDToGIDMap` and `ToUnicode` map. It uses `/FlateDecode` only if the entire stream object shrinks, counting the filter entry and the digits in `/Length`. A blank page has an empty, unfiltered stream.
+Starting with 0.6.0, the writer tries lossless compression separately for each page content stream, embedded font program, `CIDToGIDMap` and `ToUnicode` map. It uses `/FlateDecode` only if the entire stream object shrinks, counting the filter entry and the digits in `/Length`. A blank page has an empty, unfiltered stream.
 
 `/Length` counts stored bytes between the line endings that delimit the stream. For a TrueType font, `/Length1` counts the decoded program bytes after any subsetting. The 32 MiB output limit applies to the complete serialized PDF. Compression leaves registration and drawing limits unchanged. Appending a revision to an existing PDF preserves its entire original byte sequence.
 

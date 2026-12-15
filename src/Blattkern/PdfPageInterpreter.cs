@@ -13,45 +13,57 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax)
     internal IReadOnlyList<PdfPageEvidence> Read(PdfRef catalog)
     {
         var root = objects.Dictionary(catalog)?.Entries.GetValueOrDefault("Pages") ?? throw Bad("Missing page tree.");
-        Walk(root, new PageDefaults(), 0);
+        Walk(root, null, 0);
         return pages.AsReadOnly();
     }
 
-    private sealed record PageDefaults(PdfValue? Resources = null, PdfValue? MediaBox = null, PdfValue? CropBox = null,
-        PdfValue? Rotation = null);
+    private sealed record PageNode(PdfDictionary Dictionary, PageNode? Parent);
 
-    private void Walk(PdfValue node, PageDefaults inherited, int depth)
+    private void Walk(PdfValue node, PageNode? parent, int depth)
     {
         syntax.Cancellation.ThrowIfCancellationRequested();
         if (depth > PdfSyntax.MaxDepth || pagesVisited.Count >= 65_536) throw Limit("Page tree exceeds the operation limit.");
         if (node is not PdfRef reference || !pagesVisited.Add(reference)) throw Bad("Invalid or repeated page reference.");
         var dict = objects.Dictionary(node) ?? throw Bad("Invalid page tree dictionary.");
-        var defaults = new PageDefaults(dict.Entries.GetValueOrDefault("Resources") ?? inherited.Resources,
-            dict.Entries.GetValueOrDefault("MediaBox") ?? inherited.MediaBox, dict.Entries.GetValueOrDefault("CropBox") ?? inherited.CropBox,
-            dict.Entries.GetValueOrDefault("Rotate") ?? inherited.Rotation);
+        var current = new PageNode(dict, parent);
         if (objects.Name(dict, "Type") == "Pages")
         {
             var kids = objects.Get<PdfArray>(dict, "Kids") ?? throw Bad("Missing page tree children.");
-            foreach (var kid in kids.Items) Walk(kid, defaults, depth + 1);
+            foreach (var kid in kids.Items) Walk(kid, current, depth + 1);
             return;
         }
         if (objects.Name(dict, "Type") != "Page") throw Bad("Invalid page tree node.");
         int number = pages.Count + 1;
-        try { pages.Add(ReadPage(number, defaults, dict)); }
+        try { pages.Add(ReadPage(number, current)); }
         catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature)
         {
             pages.Add(new(number, default, 0, Array.Empty<PdfPageGlyph>(), 0, error.Code, error.Message));
         }
     }
 
-    private PdfPageEvidence ReadPage(int number, PageDefaults defaults, PdfDictionary page)
+    private PdfPageEvidence ReadPage(int number, PageNode page)
     {
-        var media = Box(defaults.MediaBox);
-        var crop = defaults.CropBox == null ? media : Box(defaults.CropBox);
+        // Resolve only the entries this page needs. A null value inherits, and a bad reference
+        // remains a diagnostic on the affected page even if it came from an ancestor.
+        PdfValue? Inherited(string key)
+        {
+            for (PageNode? node = page; node != null; node = node.Parent)
+                if (objects.Resolve(node.Dictionary.Entries.GetValueOrDefault(key)) is { } value and not PdfNull)
+                    return value;
+            return null;
+        }
+
+        var media = Box(Inherited("MediaBox"));
+        var crop = Inherited("CropBox") is { } rectangle ? Box(rectangle) : media;
         double left = Math.Max(media.Left, crop.Left), right = Math.Min(media.Right, crop.Right);
         double bottom = Math.Max(media.Bottom, crop.Bottom), top = Math.Min(media.Top, crop.Top);
         if (right < left || top < bottom) throw Bad("Invalid displayed crop box.");
-        long degrees = (objects.Resolve(defaults.Rotation) as PdfInteger)?.Value ?? 0;
+        long degrees = Inherited("Rotate") switch
+        {
+            null => 0,
+            PdfInteger angle => angle.Value,
+            _ => throw Bad("Invalid page rotation.")
+        };
         int rotation = (int)(((degrees % 360) + 360) % 360);
         var transform = rotation switch
         {
@@ -64,8 +76,10 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax)
         bool sideways = rotation is 90 or 270;
         var bounds = new PdfPageBounds(0, 0, sideways ? top - bottom : right - left, sideways ? right - left : top - bottom);
         var output = new PageOutput();
-        var interpreter = new Content(this, output, objects.Dictionary(defaults.Resources), new Graphics(transform));
-        if (page.Entries.TryGetValue("Contents", out var contents))
+        var resources = Inherited("Resources");
+        if (resources is not (null or PdfDictionary)) throw Bad("Invalid page resources.");
+        var interpreter = new Content(this, output, (PdfDictionary?)resources, new Graphics(transform));
+        if (page.Dictionary.Entries.TryGetValue("Contents", out var contents))
         {
             if (objects.Stream(contents) is { } single) interpreter.Process(single);
             else if (objects.Resolve(contents) is PdfArray list)
@@ -75,9 +89,9 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax)
         return new(number, bounds, rotation, output.Glyphs.AsReadOnly(), output.ImageCount, null);
     }
 
-    private PdfPageBounds Box(PdfValue? box)
+    private static PdfPageBounds Box(PdfValue? box)
     {
-        if (objects.Resolve(box) is not PdfArray { Items.Count: 4 } a) throw Bad("Missing or invalid page rectangle.");
+        if (box is not PdfArray { Items.Count: 4 } a) throw Bad("Missing or invalid page rectangle.");
         double x1 = Number(a.Items[0]), y1 = Number(a.Items[1]), x2 = Number(a.Items[2]), y2 = Number(a.Items[3]);
         return new(Math.Min(x1, x2), Math.Min(y1, y2), Math.Max(x1, x2), Math.Max(y1, y2));
     }

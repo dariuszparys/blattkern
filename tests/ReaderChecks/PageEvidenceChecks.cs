@@ -41,7 +41,66 @@ internal static class PageEvidenceChecks
             pages[3] is not { Number: 4, Glyphs.Count: 0, ImageCount: 0, Error: null })
             throw new InvalidDataException("Incorrect evidence for an image-only, unreadable or blank page.");
 
+        CheckInheritance();
         CheckUnicodeMappings();
+    }
+
+    private static void CheckInheritance()
+    {
+        const string boxes = "/MediaBox [0 0 300 500] /CropBox [10 10 290 490]";
+        static PdfDocument Open(string entries, string geometry = boxes) => PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            $"<< /Type /Pages /Count 1 /Kids [3 0 R] {geometry} /Rotate 90 /Resources << /Font << /F1 5 0 R >> >> >>",
+            $"<< /Type /Page /Parent 2 0 R /Contents 4 0 R {entries} >>",
+            TestPdfFile.Stream("BT /F1 12 Tf 25 25 Td (Invoice) Tj ET"),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "null", "0"
+        ]));
+
+        using var control = Open("");
+        var expected = control.ReadPageEvidence().Single();
+        var findings = control.InspectPdfA3Carrier().Findings;
+        if (expected is not { Rotation: 90, Error: null } || expected.CropBox != new PdfPageBounds(0, 0, 480, 280) ||
+            string.Concat(expected.Glyphs.Select(g => g.Unicode)) != "Invoice" ||
+            findings is not [{ Kind: PdfA3FindingKind.FontNotEmbedded }])
+            throw new InvalidDataException("Invalid control for inherited page properties.");
+        foreach (string key in new[] { "MediaBox", "CropBox", "Rotate", "Resources" })
+        foreach (string value in new[] { "null", "6 0 R" })
+        {
+            using var pdf = Open($"/{key} {value}");
+            var actual = pdf.ReadPageEvidence().Single();
+            if (actual.Error != null || actual.ErrorMessage != null || actual.CropBox != expected.CropBox ||
+                actual.Rotation != expected.Rotation || !actual.Glyphs.SequenceEqual(expected.Glyphs) ||
+                !pdf.InspectPdfA3Carrier().Findings.SequenceEqual(findings))
+                throw new InvalidDataException($"Lost inherited /{key} for {value}.");
+        }
+
+        using var local = Open("/Rotate 7 0 R /MediaBox [0 0 200 300] /CropBox [0 0 210 250]");
+        if (local.ReadPageEvidence().Single() is not { Rotation: 0, Error: null, CropBox: { Right: 200, Top: 250 } })
+            throw new InvalidDataException("Ignored an explicit page override.");
+        using var fallback = Open("/CropBox 6 0 R", "/MediaBox [0 0 300 500]");
+        if (fallback.ReadPageEvidence().Single() is not { Error: null, CropBox: { Right: 500, Top: 300 } })
+            throw new InvalidDataException("Missing crop box did not default to the media box.");
+        using var missing = Open("/MediaBox null", "");
+        if (missing.ReadPageEvidence().Single().Error != PdfErrorCode.MalformedPdf)
+            throw new InvalidDataException("Accepted a page without a media box.");
+        foreach (string entry in new[] { "/MediaBox []", "/CropBox 99 0 R", "/Rotate 45", "/Rotate /Wrong", "/Resources << >>", "/Resources 5" })
+        {
+            using var pdf = Open(entry);
+            if (pdf.ReadPageEvidence().Single() is not { Error: PdfErrorCode.MalformedPdf, Glyphs.Count: 0 })
+                throw new InvalidDataException($"Lost page diagnostic for {entry}.");
+        }
+
+        // A broken default must not prevent a sibling with a valid override from being read.
+        using var siblings = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 2 /Kids [3 0 R] /MediaBox [0 0 300 500] /Rotate 90 >>",
+            "<< /Type /Pages /Parent 2 0 R /Count 2 /Kids [4 0 R 5 0 R] /MediaBox null /Rotate 6 0 R /CropBox 99 0 R >>",
+            "<< /Type /Page /Parent 3 0 R >>",
+            "<< /Type /Page /Parent 3 0 R /CropBox [0 0 200 400] >>", "null"
+        ]));
+        if (siblings.ReadPageEvidence() is not [{ Error: PdfErrorCode.MalformedPdf },
+            { Error: null, Rotation: 90, CropBox: { Right: 400, Top: 200 } }])
+            throw new InvalidDataException("A bad inherited reference affected a sibling page.");
     }
 
     private static void CheckUnicodeMappings()

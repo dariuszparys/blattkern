@@ -1,6 +1,6 @@
 # Blattkern roadmap
 
-[Blattkern 0.6.2](https://www.nuget.org/packages/Blattkern/0.6.2) fixes font inspection for tiling patterns on pages with invisible OCR text. The targets below are provisional.
+Blattkern 0.6.3 improves reader compatibility, page inheritance and PDF/A-3 inspection. The [reader corpus](fixtures/corpus/README.md#results) now passes every operation on 24 of 32 files. The targets below are provisional.
 
 Keep the library dependency-free. Within a package version, identical inputs and drawing calls must produce identical bytes across supported JIT and Native AOT hosts.
 

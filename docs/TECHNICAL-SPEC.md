@@ -1,6 +1,8 @@
 # Blattkern — Native AOT PDF Library Technical Specification
 
-**Package** `Blattkern` `0.6.2` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+**Package** `Blattkern` `0.6.3` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+
+Version 0.6.3 accepts whitespace padding and indirect type names under the reader rules below. Page evidence inherits properties through nulls. PDF/A-3 inspection treats literal nulls in catalog `/AA` and AcroForm `/XFA` as absent. Indirect nulls still trigger findings for these two entries, as verified against the [pinned veraPDF profile](../tests/repair_conformance.py).
 
 Version 0.6.2 starts each tiling pattern with the default text state to prevent the page's OCR mode from hiding visible font use. Form XObjects still inherit the caller's text state.
 
@@ -20,9 +22,9 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### In scope
 
-| Area | Reader and incremental writer in 0.6.2 |
+| Area | Reader and incremental writer in 0.6.3 |
 | --- | --- |
-| Input | Seekable PDFs using a documented subset of PDF 1.4–1.7 and 2.0, from memory, a file or a stream. Encrypted input only through the opt-in read-only profile below |
+| Input | Seekable PDFs from memory, a file or a stream. The reader accepts headers for PDF 1.0–1.7 and 2.0. Ordinary attachments require effective PDF 1.4 or newer. Encrypted input only through the opt-in read-only profile below |
 | Structure | Classic cross-reference tables, xref streams, hybrid references, object streams and revision chains |
 | Reading | Document-level EmbeddedFiles name tree and catalog AF array, attachment and file-specification metadata, decoded bytes, the catalog XMP packet and the document information dictionary |
 | Page glyphs | Crop box, rotation, image count and glyphs in painting order with Unicode, baseline, size, rendering mode and orientation, for simple fonts and Identity-H CID fonts with ToUnicode mappings |
@@ -32,7 +34,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
 
-**Page-writing features in 0.6.2**
+**Page-writing features in 0.6.3**
 
 | Area | Supported scope |
 | --- | --- |
@@ -46,7 +48,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### Out of scope
 
-Version 0.6.2 excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
+Version 0.6.3 excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
 
 ## 2. Architecture
 
@@ -70,7 +72,14 @@ No global mutable caches. A document instance is disposable and not thread-safe.
 4. Walk both the catalog’s `/Names` → `/EmbeddedFiles` tree and `/AF` array. List each embedded Filespec reference once, aggregating its tree keys and discovery flags. Distinct Filespecs remain distinct even if their names or payloads match. Preserve each tree key and its traversal position separately from the `/UF` and `/F` names. For display prefer `/UF`, then `/F`, then the first tree key. List in first-key order, followed by AF-only entries in array order. Skip external-only associations.
 5. Extract through the Filespec’s `/EF` dictionary. Accept `/EF/F` when a Unicode display name is present, and `/EF/UF` when supplied. If these point to different streams, `ReadAttachment` reports `UnsupportedFeature`, while `ReadEmbeddedFile` reads `/EF/UF`. A stream dictionary with its own `/F` pointing to external data yields `UnsupportedFeature` on both paths. Treat a dangling stream reference or malformed tree on the requested path as `MalformedPdf`. Never search external locations or scan the file to repair an offset.
 
-The reader corpus records how these rules hold on 32 PDFs from independent producers. For six of them, at least one reader operation fails although qpdf and pypdf read the file. [Corpus results](../fixtures/corpus/README.md)
+The following compatibility rules apply within the same parser budgets.
+
+- Require `%PDF-` at byte zero. Permit spaces and tabs between the version and one LF, CR or CRLF. Inspect the physical second line for a binary comment.
+- A direct xref entry may point at PDF whitespace immediately before the matching object header. This includes an xref stream’s own entry. Require exact section pointers for `startxref`, `/Prev` and `/XRefStm`. In an object stream, accept a positive first relative offset only if every byte it skips after `/First` is PDF whitespace. Keep each member at `/First` plus its own offset.
+- Resolve catalog `/Type` in the revision being checked. Permit indirect XMP `/Type` and `/Subtype` names. Object stream `/Type` and `/Length` references must be uncompressed. Xref stream `/Type` remains direct.
+- For page evidence, use the nearest non-null resolved `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate` on the path from the page to the root. Default the crop box to the media box and rotation to zero.
+
+The reader corpus records how these rules hold on 32 PDFs from independent producers. For five of them, at least one reader operation fails although qpdf and pypdf read the file. [Corpus results](../fixtures/corpus/README.md)
 
 ### Incremental writer rules
 

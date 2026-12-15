@@ -100,9 +100,15 @@ Refusals distinguish unavailable bytes, prohibited embedding, unsupported fonts,
 
 ## Read page text positions
 
+Starting with 0.6.3, a literal null or a reference to null in `/Resources`, `/MediaBox`, `/CropBox` or `/Rotate` inherits the nearest non-null value in the page tree. Without a crop box, the media box defines the visible area.
+
 `ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. If an Identity-H code lacks a ToUnicode entry or a simple font uses an unrecognized glyph name, the reader substitutes U+FFFD and sets `HasUnicodeMapping` to false. Its position and dimensions are still available. It reports glyph positions, not lines or reading order.
 
 ## Supported input
+
+Blattkern 0.6.3 accepts spaces and tabs after the PDF header version. Indexed object offsets may point at PDF whitespace immediately before the object header, and the first offset in an object stream may skip whitespace. The reader still checks object identities and requires exact cross-reference section pointers. Catalog and XMP type names may be indirect. An indirect object stream type must be uncompressed.
+
+During PDF/A-3 inspection, a literal `null` for catalog `/AA` or AcroForm `/XFA` has the same effect as omitting the entry. A reference to a null object still triggers a finding for either key.
 
 | Area | Supported |
 | --- | --- |

@@ -40,22 +40,24 @@ internal sealed partial class PdfA3ContentInspector
     private readonly List<PdfA3Finding> _problems = [];
     private readonly HashSet<string> _reported = [];
     private readonly HashSet<PdfRef> _activeStreams = [];
-    private readonly HashSet<PdfRef> _checkedFonts = [];
+    // A first use in mode 3 must not hide a later use that paints or clips, even on another page.
+    private readonly HashSet<(PdfRef Font, bool Invisible)> _checkedFonts = [];
     private readonly long _intentComponents;
     private string _location = "the document";
 
     private readonly Action<PdfRef, int, PdfPageObjectKind>? locate;
-    private readonly Dictionary<PdfRef, HashSet<byte>>? fontUsage;
-    private readonly record struct FontSelection(PdfValue? Font, PdfDictionary? Resources);
+    private readonly Dictionary<PdfRef, HashSet<byte>>? fontsToEmbed;
+    private readonly Dictionary<PdfRef, HashSet<byte>> _unembeddedCodes = [];
+    private readonly record struct FontSelection(PdfValue? Font, PdfDictionary? Resources, PdfTextRenderingMode Mode);
     private FontSelection selectedFont;
     private Stack<FontSelection> savedFonts = [];
     private int pageNumber;
 
     internal PdfA3ContentInspector(PdfInspectionObjects objects, Action<PdfRef, int, PdfPageObjectKind>? locate = null,
-        Dictionary<PdfRef, HashSet<byte>>? fontUsage = null)
+        Dictionary<PdfRef, HashSet<byte>>? fontsToEmbed = null)
     {
         this.locate = locate;
-        this.fontUsage = fontUsage;
+        this.fontsToEmbed = fontsToEmbed;
         _objects = objects;
         _actions = new(objects, CheckActionDictionary);
         _intentComponents = OutputIntentComponents(objects);
@@ -373,6 +375,11 @@ internal sealed partial class PdfA3ContentInspector
             case "Q":
                 selectedFont = savedFonts.TryPop(out var previous) ? previous : default;
                 break;
+            case "Tr":
+                if (operands is not [PdfInteger { Value: >= 0 and <= 7 } mode])
+                    throw new PdfException(PdfErrorCode.MalformedPdf, "Invalid text rendering mode.");
+                selectedFont = selectedFont with { Mode = (PdfTextRenderingMode)mode.Value };
+                break;
             case "Tj" or "'" or "\"":
                 if (operands.LastOrDefault() is PdfString text) ShowText(text, depth);
                 break;
@@ -399,7 +406,7 @@ internal sealed partial class PdfA3ContentInspector
                 UseXObject(Resource(resources, "XObject", name.Value), resources, depth);
                 break;
             case "Tf" when operands.Count > 0 && operands[0] is PdfName font:
-                selectedFont = new(Resource(resources, "Font", font.Value), resources);
+                selectedFont = new(Resource(resources, "Font", font.Value), resources, selectedFont.Mode);
                 break;
             case "gs" when name is not null:
                 UseGraphicsState(Resource(resources, "ExtGState", name.Value), resources, depth);
@@ -541,7 +548,7 @@ internal sealed partial class PdfA3ContentInspector
     {
         if (text.Bytes.Length == 0 || selectedFont.Font is not { } font) return;
         UseFont(font, selectedFont.Resources, depth);
-        if (fontUsage is null || font is not PdfRef reference || !fontUsage.TryGetValue(reference, out var codes)) return;
+        if (fontsToEmbed is null || font is not PdfRef reference || !_unembeddedCodes.TryGetValue(reference, out var codes)) return;
         for (int i = 0; i < text.Bytes.Length; i++)
         {
             if ((i & 4095) == 0) _objects.Syntax.Cancellation.ThrowIfCancellationRequested();
@@ -551,7 +558,8 @@ internal sealed partial class PdfA3ContentInspector
 
     private void UseFont(PdfValue token, PdfDictionary? resources, int depth)
     {
-        if (token is PdfRef reference && !_checkedFonts.Add(reference))
+        bool invisible = selectedFont.Mode == PdfTextRenderingMode.Neither;
+        if (token is PdfRef reference && !_checkedFonts.Add((reference, invisible)))
         {
             return;
         }
@@ -585,13 +593,22 @@ internal sealed partial class PdfA3ContentInspector
             (_objects.Stream(descriptor.Entries.GetValueOrDefault("FontFile")) is not null ||
              _objects.Stream(descriptor.Entries.GetValueOrDefault("FontFile2")) is not null ||
              _objects.Stream(descriptor.Entries.GetValueOrDefault("FontFile3")) is not null);
-        if (!embedded)
+        if (embedded) return;
+
+        // Repair replaces the program for the entire font. Keep all codes, but only
+        // submit the font for repair on its first use outside mode 3 (PDF/A-3 §6.2.11.4.1).
+        if (fontsToEmbed is not null && token is PdfRef missing)
         {
-            if (fontUsage is not null && token is PdfRef missing)
+            if (!_unembeddedCodes.TryGetValue(missing, out var codes))
+                _unembeddedCodes.Add(missing, codes = []);
+            if (!invisible)
             {
-                fontUsage.TryAdd(missing, []);
+                fontsToEmbed.Add(missing, codes);
                 Locate(missing, PdfPageObjectKind.Font);
             }
+        }
+        if (!invisible)
+        {
             var baseFont = _objects.Name(font, "BaseFont") ?? "(unnamed)";
             Report(PdfA3FindingKind.FontNotEmbedded, $"{_location} uses the font {baseFont}, which is not embedded.");
         }
@@ -628,7 +645,7 @@ internal sealed partial class PdfA3ContentInspector
         }
 
         if (_objects.Get<PdfArray>(state, "Font") is { Items.Count: 2 } setting)
-            selectedFont = new(setting.Items[0], resources);
+            selectedFont = new(setting.Items[0], resources, selectedFont.Mode);
 
         if (_objects.Dictionary(state.Entries.GetValueOrDefault("SMask")) is { } mask && mask.Entries.TryGetValue("G", out var group))
         {

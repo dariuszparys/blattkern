@@ -6,8 +6,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.6.0</Version>
-    <PackageReleaseNotes>PdfDocumentBuilder now shares a TrueType subset across pages for each used font handle. Fonts that forbid subsetting retain the full program. The writer applies lossless FlateDecode to page content, fonts and character maps only when it reduces the size of the complete stream object. The same drawing calls can produce different PDF bytes than in 0.5.2. The public API and runtime dependencies are unchanged.</PackageReleaseNotes>
+    <Version>0.6.1</Version>
+    <PackageReleaseNotes>PDF/A-3 carrier inspection and repair now accept unembedded fonts used exclusively for invisible text (3 Tr), preserving searchable OCR text without calling the font resolver. Any use that paints or clips text still requires embedding, including on later pages.</PackageReleaseNotes>
     <Description>Dependency-free .NET 10 library for creating PDF pages with positioned text, embedded TrueType fonts and lines. Reads and updates embedded files, PDF/A-3 associated files and catalog XMP. Supports incremental updates and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>

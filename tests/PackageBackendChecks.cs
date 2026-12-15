@@ -25,9 +25,16 @@ internal static class PackageBackendChecks
 
     private static void Run(string root)
     {
+        string fixtures = Path.Combine(root, "fixtures");
         CarrierRepairChecks.Run();
-        CarrierFontChecks.Run(Path.Combine(root, "fixtures"));
-        ParserLimitChecks.Run(Path.Combine(root, "fixtures"));
+        CarrierFontChecks.Run(fixtures);
+        ParserLimitChecks.Run(fixtures);
+        OffsetChecks.Run();
+        HeaderChecks.Run(fixtures);
+        IndirectNameChecks.Run();
+        PageEvidenceChecks.Run();
+        PreflightChecks.Run();
+        SignatureChecks.Run(fixtures);
         byte[] carrier = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "carrier.pdf"));
         byte[] expected = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "factur-x.xml"));
         using var oracle = PdfDocument.Open(Path.Combine(root, "pilot", "reports", "invoice.pdf"));

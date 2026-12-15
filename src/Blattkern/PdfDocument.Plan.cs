@@ -9,7 +9,7 @@ public sealed partial class PdfDocument
         ReadOnlyMemory<byte> content, PdfSyntax syntax, byte[]? checksum)
     {
         var catalog = Dictionary(index.Root, syntax);
-        if (catalog.Entries.GetValueOrDefault("Type") is not PdfName { Value: "Catalog" })
+        if (OptionalName(catalog, "Type", syntax) != "Catalog")
             throw Malformed("Invalid catalog type.");
         int version = index.HeaderVersion;
         if (catalog.Entries.GetValueOrDefault("Version") is { } declared and not PdfNull)

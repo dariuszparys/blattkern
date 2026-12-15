@@ -17,6 +17,7 @@ if (args.Length != 1)
 ParserInputChecks.Run(args[0]);
 OffsetChecks.Run();
 HeaderChecks.Run(args[0]);
+IndirectNameChecks.Run();
 ParserLimitChecks.Run(args[0]);
 CarrierRepairChecks.Run();
 CarrierFontChecks.Run(args[0]);

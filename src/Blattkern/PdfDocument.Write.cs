@@ -18,8 +18,7 @@ public sealed partial class PdfDocument
         if (OptionalRef(catalog, "Metadata") is not { } reference) return false;
         var metadata = index.Resolve(reference, syntax);
         if (metadata.Value is not PdfDictionary header ||
-            header.Entries.GetValueOrDefault("Type") is not PdfName { Value: "Metadata" } ||
-            header.Entries.GetValueOrDefault("Subtype") is not PdfName { Value: "XML" })
+            OptionalName(header, "Type", syntax) != "Metadata" || OptionalName(header, "Subtype", syntax) != "XML")
             throw Malformed("Invalid catalog metadata stream.");
         PdfStreams.CopyDecoded(metadata, syntax, r => index.Resolve(r, syntax), destination);
         return true;

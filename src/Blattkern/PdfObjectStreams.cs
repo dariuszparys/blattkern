@@ -10,8 +10,7 @@ internal static class PdfObjectStreams
         Func<PdfRef, PdfIndirect> resolve)
     {
         if (expected.Generation != 0 || container.Reference.Generation != 0 || container.StreamOffset is not long offset ||
-            container.Value is not PdfDictionary dictionary ||
-            dictionary.Entries.GetValueOrDefault("Type") is not PdfName { Value: "ObjStm" })
+            container.Value is not PdfDictionary dictionary)
             throw Malformed("Invalid object stream or compressed object generation.");
 
         var cached = syntax.CachedContainer;
@@ -24,7 +23,7 @@ internal static class PdfObjectStreams
             if (count > 250_000 || first > PdfStreams.MaxDecodedBytes)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Object stream header exceeds the size limit.");
             using var decoded = new MemoryStream();
-            PdfStreams.CopyDecoded(container, syntax, resolve, decoded);
+            PdfStreams.CopyDecoded(container, syntax, resolve, decoded, requireObjectStream: true);
             if (first >= decoded.Length || count * 4 - 1 > first)
                 throw Malformed("Object stream header exceeds the decoded data.");
 

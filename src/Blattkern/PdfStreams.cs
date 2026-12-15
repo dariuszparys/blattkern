@@ -8,17 +8,19 @@ internal static partial class PdfStreams
     internal const int MaxDecodedBytes = 64 << 20;
     private readonly record struct Encoding(long Offset, long Length, bool Flate, bool Png, PdfEmptyPasswordReader? Security = null);
 
-    internal static void CopyDecoded(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect> resolve, Stream destination)
+    internal static void CopyDecoded(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect> resolve, Stream destination,
+        bool requireObjectStream = false)
     {
-        var encoding = Inspect(obj, syntax, resolve, 0);
-        Decode(syntax, encoding, destination);
+        var encoding = InspectStream(obj, syntax, resolve, out var filters, requireObjectStream);
+        Decode(syntax, SingleFilterEncoding(encoding, filters, resolve, 0), destination);
     }
 
     internal static byte[] ReadXref(PdfIndirect obj, PdfSyntax syntax, int recordWidth, int recordCount)
     {
         if (recordWidth <= 0 || recordCount < 0)
             throw Malformed("Invalid cross-reference record dimensions.");
-        var encoding = Inspect(obj, syntax, null, recordWidth);
+        var stream = InspectStream(obj, syntax, null, out var filters);
+        var encoding = SingleFilterEncoding(stream, filters, null, recordWidth);
         long byteCount = ((long)recordWidth + (encoding.Png ? 1 : 0)) * recordCount;
         if (byteCount > MaxDecodedBytes)
             throw Limit("Cross-reference stream exceeds the decoded stream limit.");
@@ -87,14 +89,17 @@ internal static partial class PdfStreams
     private readonly record struct StreamFilters(PdfValue? Filter, PdfValue? Single, PdfValue? Parameters);
 
     private static Encoding InspectStream(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect>? resolve,
-        out StreamFilters filters)
+        out StreamFilters filters, bool requireObjectStream = false)
     {
         if (obj.StreamOffset is not long offset || obj.Value is not PdfDictionary dictionary)
             throw Malformed("Expected a PDF stream object.");
         var entries = dictionary.Entries;
         if (entries.GetValueOrDefault("F") is not (null or PdfNull))
             throw Unsupported("External stream data is unsupported.");
-        bool objectStream = entries.GetValueOrDefault("Type") is PdfName { Value: "ObjStm" };
+        var type = entries.GetValueOrDefault("Type");
+        if (requireObjectStream) type = Resolve(type, resolve, requireUncompressed: true);
+        bool objectStream = type is PdfName { Value: "ObjStm" };
+        if (requireObjectStream && !objectStream) throw Malformed("Invalid object stream type.");
         long length = Integer(dictionary, "Length", resolve, requireUncompressed: objectStream);
         syntax.VerifyStreamEnd(offset, length);
 
@@ -102,12 +107,6 @@ internal static partial class PdfStreams
         var single = filter is PdfArray { Items: [var entry] } ? Resolve(entry, resolve) : filter;
         filters = new(filter, single, Resolve(entries.GetValueOrDefault("DecodeParms"), resolve));
         return new Encoding(offset, length, false, false, obj.Security);
-    }
-
-    private static Encoding Inspect(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect>? resolve, int xrefWidth)
-    {
-        var encoding = InspectStream(obj, syntax, resolve, out var filters);
-        return SingleFilterEncoding(encoding, filters, resolve, xrefWidth);
     }
 
     private static Encoding SingleFilterEncoding(Encoding encoding, StreamFilters filters,

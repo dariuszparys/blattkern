@@ -40,7 +40,7 @@ internal static class PdfWriteProtection
         HashSet<PdfRef?>? fieldsWithAdditionalActions)
     {
         if (Read(root, resolve) is not PdfDictionary catalog ||
-            catalog.Entries.GetValueOrDefault("Type") is not PdfName { Value: "Catalog" })
+            Read(catalog.Entries.GetValueOrDefault("Type"), resolve) is not PdfName { Value: "Catalog" })
             throw Protected("Cannot establish signature status of the catalog.");
         if (Read(catalog.Entries.GetValueOrDefault("Perms"), resolve) is { } perms)
         {

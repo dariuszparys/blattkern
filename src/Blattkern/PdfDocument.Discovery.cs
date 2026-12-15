@@ -22,7 +22,7 @@ public sealed partial class PdfDocument
         public IReadOnlyList<PdfAttachment> Read()
         {
             var catalog = document.Dictionary(document.index.Root, syntax);
-            if (catalog.Entries.GetValueOrDefault("Type") is not PdfName { Value: "Catalog" })
+            if (document.OptionalName(catalog, "Type", syntax) != "Catalog")
                 throw Malformed("Invalid catalog type.");
             if (Entry(catalog, "Names") is { } names &&
                 Entry(document.Dictionary(names, syntax), "EmbeddedFiles") is { } tree)
@@ -141,7 +141,7 @@ public sealed partial class PdfDocument
                     var target = document.index.Resolve(payload, syntax);
                     if (target.StreamOffset is null || target.Value is not PdfDictionary header)
                         throw Malformed("Embedded-file reference does not identify a stream.");
-                    mediaType = OptionalName(header, "Subtype");
+                    mediaType = document.OptionalName(header, "Subtype", syntax);
                     if (Entry(header, "Params") is { } parameters &&
                         Entry(document.Dictionary(parameters, syntax), "Size") is { } size)
                         declaredSize = document.Value(size, syntax) is PdfInteger { Value: >= 0 } integer
@@ -155,7 +155,7 @@ public sealed partial class PdfDocument
                 NameTreeKeys = candidate.Keys.AsReadOnly(),
                 FileName = fileName,
                 UnicodeFileName = unicodeName,
-                Relationship = OptionalName(file, "AFRelationship"),
+                Relationship = document.OptionalName(file, "AFRelationship", syntax),
                 MediaType = mediaType,
                 DeclaredSize = declaredSize,
             };
@@ -176,11 +176,6 @@ public sealed partial class PdfDocument
 
         private PdfArray ArrayValue(PdfValue value) =>
             document.Value(value, syntax) as PdfArray ?? throw Malformed("Expected a PDF array.");
-
-        private string? OptionalName(PdfDictionary dict, string key) =>
-            Entry(dict, key) is { } value
-                ? (document.Value(value, syntax) as PdfName)?.Value ?? throw Malformed($"Invalid /{key} name.")
-                : null;
 
         private void ChargeVisit()
         {

@@ -36,13 +36,23 @@ internal static class OffsetChecks
         byte[] wrongObject = Classic("\n");
         wrongObject[wrongObject.AsSpan().IndexOf("1 0 obj"u8)] = (byte)'9';
         Reject(wrongObject);
+
+        // The same /ObjStm name and length are available uncompressed and in a separate object stream.
+        CheckRoundTrip(Compressed(streamType: "7 0 R", streamLength: "12 0 R"));
+        Reject(Compressed(streamType: "10 0 R"));
+        Reject(Compressed(streamType: "7 0 R", streamLength: "11 0 R"));
+        Reject(Compressed(streamType: "8 0 R"));
+        Reject(Compressed(streamType: "1 0 R"));
+        Reject(Compressed(streamType: "13 0 R"));
+        Reject(Compressed(xrefType: "8 0 R"), atOpen: true);
     }
 
     private static byte[] Classic(string prefix) =>
         TestPdfFile.Build([Catalog, Pages, Page, Info], "/Info 4 0 R", "1.7", objectPrefix: prefix);
 
     private static byte[] Compressed(string gap = "", string beforeContainer = "", string beforeXref = "",
-        int startAdjustment = 0, ushort selfGeneration = 0, int? firstOffset = null)
+        int startAdjustment = 0, ushort selfGeneration = 0, int? firstOffset = null,
+        string streamType = "/ObjStm", string? streamLength = null, string xrefType = "/XRef")
     {
         var pairs = new StringBuilder();
         var body = new StringBuilder(gap);
@@ -59,16 +69,32 @@ internal static class OffsetChecks
         Write("%PDF-1.7\n%âãÏÓ\n");
         long container = output.Position;
         Write(beforeContainer);
-        Write(FormattableString.Invariant($"5 0 obj\n<< /Type /ObjStm /N 4 /First {pairs.Length} /Length {pairs.Length + body.Length} >>\n"));
+        string length = FormattableString.Invariant($"{pairs.Length + body.Length}");
+        Write(FormattableString.Invariant($"5 0 obj\n<< /Type {streamType} /N 4 /First {pairs.Length} /Length {streamLength ?? length} >>\n"));
         Write($"stream\n{pairs}{body}\nendstream\nendobj\n");
+        long type = output.Position;
+        Write("7 0 obj\n/ObjStm\nendobj\n");
+        long xrefName = output.Position;
+        Write("8 0 obj\n/XRef\nendobj\n");
+        long parameters = output.Position;
+        string data = $"10 0 11 8 /ObjStm {length}";
+        Write(FormattableString.Invariant($"9 0 obj\n<< /Type /ObjStm /N 2 /First 10 /Length {data.Length} >>\nstream\n{data}\nendstream\nendobj\n"));
+        long lengthObject = output.Position;
+        Write($"12 0 obj\n{length}\nendobj\n");
         long self = output.Position;
         Write(beforeXref);
         long xref = output.Position;
-        Write("6 0 obj\n<< /Type /XRef /Size 7 /Root 1 0 R /Info 4 0 R /W [1 4 2] /Length 49 >>\nstream\n");
+        Write($"6 0 obj\n<< /Type {xrefType} /Size 13 /Root 1 0 R /Info 4 0 R /W [1 4 2] /Length 91 >>\nstream\n");
         Row(0, 0, 65535);
         for (ushort i = 0; i < members.Length; i++) Row(2, 5, i);
         Row(1, container, 0);
         Row(1, self, selfGeneration);
+        Row(1, type, 0);
+        Row(1, xrefName, 0);
+        Row(1, parameters, 0);
+        Row(2, 9, 0);
+        Row(2, 9, 1);
+        Row(1, lengthObject, 0);
         Write(FormattableString.Invariant($"\nendstream\nendobj\nstartxref\n{xref + startAdjustment}\n%%EOF\n"));
         return output.ToArray();
 
@@ -87,7 +113,7 @@ internal static class OffsetChecks
         using var pdf = PdfDocument.Open(new MemoryStream(input));
         if (pdf.ListAttachments().Count != 0 || pdf.ReadInformation().Producer != "offset check" ||
             pdf.ReadPageEvidence() is not [{ Error: null }] || pdf.InspectPdfA3Carrier().Findings.Count != 0)
-            throw new InvalidDataException("Unexpected reader result for a padded object offset.");
+            throw new InvalidDataException("Unexpected reader result for an indexed object.");
         using var output = new MemoryStream();
         using var content = new MemoryStream("test"u8.ToArray());
         pdf.WriteWithAttachment(new PdfAttachmentRequest("test.txt", "text/plain", content, 4), output);
@@ -107,6 +133,6 @@ internal static class OffsetChecks
             if (!atOpen) pdf.ListAttachments();
         }
         catch (PdfException error) when (error.Code == PdfErrorCode.MalformedPdf) { return; }
-        throw new InvalidDataException("Accepted an invalid object or section offset.");
+        throw new InvalidDataException("Accepted an invalid indexed object or section.");
     }
 }

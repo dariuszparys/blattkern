@@ -6,7 +6,7 @@ Keep the library dependency-free. Within a package version, identical inputs and
 
 ## 0.7.0 Reader compatibility and page evidence
 
-- **Resolve the six unexpected results in the [reader corpus](fixtures/corpus/README.md#results).** Start with the pypdf attachment that `ListFileSpecifications` lists but `ListAttachments` rejects. Review the header, cross-reference and empty Unicode mapping cases individually. Document any necessary refusals, preserve parser limits and publish the updated [results by operation](fixtures/corpus/RESULTS.md).
+- **Resolve the five unexpected results in the [reader corpus](fixtures/corpus/README.md#results).** Start with the pypdf attachment that `ListFileSpecifications` lists but `ListAttachments` rejects. Review the cross-reference and empty Unicode mapping cases individually. Document any necessary refusals, preserve parser limits and publish the updated [results by operation](fixtures/corpus/RESULTS.md).
 - **Report painted vector paths in page evidence.** Give callers a way to distinguish a blank page from one containing outlines but no readable glyphs. Test a two-page invoice with an outlined invoice number against one with a blank second page. [Raitung](https://github.com/dariuszparys/raitung/blob/main/ROADMAP.md#backlog) can use that evidence to decide when a missing value is impossible to check. A painted path alone does not establish that it represents text.
 
 ## 0.8.0 Images and colour

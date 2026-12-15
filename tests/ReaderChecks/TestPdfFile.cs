@@ -7,11 +7,11 @@ internal static class TestPdfFile
         $"<< /Length {content.Length} >>\nstream\n{content}\nendstream");
 
     internal static byte[] Build(string[] objects, string trailerEntries = "", string version = "1.3",
-        string objectPrefix = "")
+        string objectPrefix = "", string headerEnd = "\n")
     {
         using var output = new MemoryStream();
         void Write(string text) => output.Write(Encoding.Latin1.GetBytes(text));
-        Write($"%PDF-{version}\n%\u00ff\u00ff\u00ff\u00ff\n");
+        Write($"%PDF-{version}{headerEnd}%\u00ff\u00ff\u00ff\u00ff\n");
         var offsets = new List<long>();
         for (int i = 0; i < objects.Length; i++)
         {

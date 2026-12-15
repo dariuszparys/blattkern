@@ -135,31 +135,11 @@ internal static class PdfRevisionWriter
 
     private static bool HasBinaryMarker(PdfIndex index, PdfSyntax syntax, bool pdfA3)
     {
-        byte[] start = syntax.ReadBytes(0, (int)Math.Min(16, syntax.Length));
-        int pos = start[8] == 13 && start.Length > 9 && start[9] == 10 ? 10 : 9;
-        if (pos >= start.Length || start[pos++] != '%') return false;
         var catalog = (PdfDictionary)index.Resolve(index.Root, syntax).Value;
         var version = catalog.Entries.GetValueOrDefault("Version");
         if (version is PdfRef reference) version = index.Resolve(reference, syntax).Value;
         bool strict = pdfA3 || index.HeaderVersion >= 20 || version is PdfName { Value: "2.0" };
-        Span<byte> window = stackalloc byte[512];
-        int binary = 0;
-        while (pos < syntax.Length)
-        {
-            syntax.Cancellation.ThrowIfCancellationRequested();
-            int count = (int)Math.Min(window.Length, syntax.Length - pos);
-            syntax.ReadBytes(pos, window[..count]);
-            foreach (byte value in window[..count])
-            {
-                if (value >= 128)
-                {
-                    if (++binary == 4) return true;
-                }
-                else if (strict || value is 10 or 13) return false;
-            }
-            pos += count;
-        }
-        return false;
+        return syntax.HasBinaryMarker(index.SecondLineOffset, strict);
     }
 
     private static byte[] Tail(PdfIndex index, List<XrefRow> rows, long size, long offset, byte[] firstId, byte[] secondId)

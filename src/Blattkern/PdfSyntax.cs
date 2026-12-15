@@ -257,6 +257,34 @@ internal sealed class PdfSyntax : IDisposable
             throw Malformed($"Expected {keyword}");
     }
 
+    // Horizontal padding is allowed after the version. Consume exactly one line ending
+    // so inspection and incremental updates check the same physical second line.
+    internal long ReadHeaderEnd()
+    {
+        Position = 8;
+        while (Peek() is ' ' or '\t') Advance();
+        int eol = Next();
+        if (eol is not ('\r' or '\n')) throw Malformed("Invalid PDF header");
+        if (eol == '\r' && Peek() == '\n') Advance();
+        return position;
+    }
+
+    internal bool HasBinaryMarker(long secondLine, bool strict)
+    {
+        Position = secondLine;
+        if (Next() != '%') return false;
+        int binary = 0, ch;
+        while ((ch = Next()) >= 0 && ch is not ('\r' or '\n'))
+        {
+            if (ch >= 128)
+            {
+                if (++binary == 4) return true;
+            }
+            else if (strict) return false;
+        }
+        return false;
+    }
+
     // Offset padding may contain PDF whitespace only. SkipTrivia would also consume comments.
     internal long SkipWhitespace(long offset)
     {

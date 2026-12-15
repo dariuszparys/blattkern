@@ -15,6 +15,7 @@ internal sealed class PdfIndex
     internal long Size { get; }
     internal long LatestOffset { get; }
     internal int HeaderVersion { get; }
+    internal long SecondLineOffset { get; }
     internal bool UsesXrefStream { get; }
     internal bool IsLinearized { get; }
     internal PdfDictionary Trailer { get; }
@@ -30,7 +31,7 @@ internal sealed class PdfIndex
 
     internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken, bool allowEmptyPassword = false)
     {
-        HeaderVersion = ValidateHeader(syntax);
+        (HeaderVersion, SecondLineOffset) = ValidateHeader(syntax);
         var (latestOffset, footerOffset) = ReadFooter(syntax);
         LatestOffset = latestOffset;
         var effectiveTrailer = new Dictionary<string, PdfValue>(StringComparer.Ordinal);
@@ -212,18 +213,19 @@ internal sealed class PdfIndex
         }
     }
 
-    private static int ValidateHeader(PdfSyntax syntax)
+    private static (int Version, long SecondLineOffset) ValidateHeader(PdfSyntax syntax)
     {
         if (syntax.Length > MaxPdfBytes)
             throw new PdfException(PdfErrorCode.LimitExceeded, "PDF exceeds the input size limit.");
         if (syntax.Length < 9) throw Malformed("Missing PDF header.");
-        var header = syntax.ReadSpan(0, 9);
-        if (!header.StartsWith("%PDF-"u8) || header[6] != '.' || header[8] is not (10 or 13))
+        var header = syntax.ReadSpan(0, 8);
+        if (!header.StartsWith("%PDF-"u8) || header[6] != '.')
             throw Malformed("Invalid PDF header.");
+        long secondLine = syntax.ReadHeaderEnd();
         if (!(header[5] == '1' && header[7] is >= (byte)'0' and <= (byte)'7') &&
             !(header[5] == '2' && header[7] == '0'))
             throw new PdfException(PdfErrorCode.UnsupportedFeature, "Unsupported PDF version.");
-        return (header[5] - '0') * 10 + header[7] - '0';
+        return ((header[5] - '0') * 10 + header[7] - '0', secondLine);
     }
 
     private static Section ReadTable(PdfSyntax syntax, CancellationToken cancellationToken, ref int remainingEntries)

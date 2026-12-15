@@ -4,13 +4,12 @@ This corpus holds 32 PDFs written by independent producers, including pdfTeX, Li
 
 ## Results
 
-Of the 32 fixtures, 23 pass every reader operation and 3 return only documented refusals. The other 6 produce an unexpected result. [Results by fixture and operation](RESULTS.md)
+Of the 32 fixtures, 24 pass every reader operation and 3 return only documented refusals. The other 5 produce an unexpected result. [Results by fixture and operation](RESULTS.md)
 
 Each unexpected result is a `MalformedPdf` error for a file that qpdf and pypdf read. The results are published as observed. The manifest keeps the independent expectation.
 
 | Fixture | Operation | Cause |
 | --- | --- | --- |
-| `imagemagick-lzw` | `Open` | The header line is `%PDF-1.7` followed by a space. The reader requires the line ending directly after the version. |
 | `pymupdf-xmp` | `Open` | The cross-reference entry of object 0 has generation `65536`. The reader rejects a generation above 65535. |
 | `verapdf-a4e-five-files`, `verapdf-a4f-two-files` | `Open` | The xref stream does not list itself. Its `/Index` ends one object before `/Size`, and the reader requires an entry for the highest object number. |
 | `pypdf-attachment` | `ListAttachments` | The name tree stores the file specification as a direct dictionary. `ListAttachments` requires an indirect reference. `ListFileSpecifications` and `ReadEmbeddedFile` return the file. |

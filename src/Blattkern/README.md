@@ -90,6 +90,8 @@ Each report entry identifies the object number, generation and first observed pa
 
 Set `Repairs = PdfCarrierRepairs.EmbedTrueTypeFonts` and supply a `FontResolver` on the same options. The resolver receives the exact PDF `BaseFont` name and returns the font bytes or null. Each distinct name is resolved once. Inspect `result.Fonts` for the status of each missing indirect font used to draw text.
 
+Starting with 0.6.1, a font used exclusively for invisible text (`3 Tr`) needs no embedded program. Inspection and repair leave the searchable OCR layer intact and skip the resolver for that font. If the same font paints text or defines a clipping path anywhere in the document, the first such page is reported. Repair checks character codes from all uses of that font, including invisible text.
+
 This operation supports static, nonsymbolic TrueType fonts with an explicit WinAnsi or MacRoman encoding and a Windows Unicode BMP cmap. It checks the PostScript name, Unicode mapping and advance width for the codes used in text. Widths may differ by up to half a thousandth of an em to allow integer rounding. A matching program gets a private descriptor and a full embedded font stream. Identical uses of the same program share the stream.
 
 Refusals distinguish unavailable bytes, prohibited embedding, unsupported fonts, incompatible mappings and incompatible metrics. Custom encoding differences, CID fonts, and Type 1 substitution are outside this operation’s supported profile. The resolver supplies up to 8 MiB per font and 32 MiB in total.

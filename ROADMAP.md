@@ -1,6 +1,6 @@
 # Blattkern roadmap
 
-[Blattkern 0.6.0](https://www.nuget.org/packages/Blattkern/0.6.0) reduces the size of generated PDFs. The targets below are provisional.
+[Blattkern 0.6.1](https://www.nuget.org/packages/Blattkern/0.6.1) fixes PDF/A carrier inspection for searchable scans with invisible text. The targets below are provisional.
 
 Keep the library dependency-free. Within a package version, identical inputs and drawing calls must produce identical bytes across supported JIT and Native AOT hosts.
 

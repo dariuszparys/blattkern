@@ -54,9 +54,16 @@ def cases():
                                 25: b"<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Regular /FirstChar 65 "
                                     b"/LastChar 65 /Widths [677] /Encoding /WinAnsiEncoding >>",
                                 26: stream(b"<< >>", b"q BT /Test 24 Tf 100 100 Td (AAA) Tj ET Q\n")}),
+        # A searchable scan needs only its image repaired. The OCR layer must survive without an embedded font.
         "image": ("6.2.8", {5: resources.replace(b"/XObject << >>", b"/XObject << /Pic 25 0 R >>"),
                             7: page.replace(b"/Contents 6 0 R", b"/Contents [6 0 R 26 0 R]"),
-                            25: stream(image, bytes(3)), 26: stream(b"<< >>", b"q 10 0 0 10 0 0 cm /Pic Do Q\n")}),
+                            20: with_entry(dictionary(20), b"/Scan 27 0 R"),
+                            25: stream(image, bytes(3)),
+                            26: stream(b"<< >>", b"q 10 0 0 10 0 0 cm /Pic Do Q\nq BT 3 Tr /Scan 12 Tf 72 72 Td (AAA) Tj ET Q\n"),
+                            27: b"<< /Type /Font /Subtype /TrueType /BaseFont /Scan /FirstChar 65 /LastChar 65 "
+                                b"/Widths [677] /Encoding /WinAnsiEncoding /FontDescriptor 28 0 R >>",
+                            28: b"<< /Type /FontDescriptor /FontName /Scan /Flags 32 /Ascent 957 /Descent -239 "
+                                b"/ItalicAngle 0 /FontBBox [-500 -239 1400 957] /CapHeight 710 /StemV 90 >>"}),
         "annotation": ("6.3.2", {7: with_entry(page, b"/Annots [25 0 R]"),
                                  25: b"<< /Type /Annot /Subtype /Link /Rect [0 0 0 0] /F 0 >>"}),
         "javascript": ("6.5.1", {2: with_entry(catalog, b"/OpenAction 25 0 R"),
@@ -99,6 +106,8 @@ def main(output):
             assert subprocess.check_output([*args, original, *suffix]) == subprocess.check_output([*args, fixed, *suffix])
         if name == "font":
             compare_font_rasters(original, fixed, font)
+        if name == "image":
+            assert b"AAA" in subprocess.check_output(["pdftotext", fixed, "-"])
         expected[original.name] = {rule}
         expected[fixed.name] = set()
 

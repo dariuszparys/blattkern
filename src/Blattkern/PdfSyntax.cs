@@ -257,6 +257,14 @@ internal sealed class PdfSyntax : IDisposable
             throw Malformed($"Expected {keyword}");
     }
 
+    // Offset padding may contain PDF whitespace only. SkipTrivia would also consume comments.
+    internal long SkipWhitespace(long offset)
+    {
+        Position = offset;
+        while (IsWhitespace(Peek())) Advance();
+        return position;
+    }
+
     public PdfIndirect ReadIndirect(long offset)
     {
         Position = offset;

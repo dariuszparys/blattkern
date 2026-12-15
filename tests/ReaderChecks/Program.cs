@@ -15,6 +15,7 @@ if (args is ["--repair-carrier", var carrier, var destination, .. var fonts])
 if (args.Length != 1)
     throw new ArgumentException("Supply the path to the fixtures directory.");
 ParserInputChecks.Run(args[0]);
+OffsetChecks.Run();
 ParserLimitChecks.Run(args[0]);
 CarrierRepairChecks.Run();
 CarrierFontChecks.Run(args[0]);

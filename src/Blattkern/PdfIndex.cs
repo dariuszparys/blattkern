@@ -116,10 +116,10 @@ internal sealed class PdfIndex
                         throw new PdfException(PdfErrorCode.UnsupportedFeature, "Conflicting hybrid cross-reference entries.");
                     section.Entries.TryAdd(number, entry);
                 }
-                CheckStreamIdentity(supplemental.Stream!, companion, section.Entries, unindexedStreams);
+                CheckStreamIdentity(supplemental.Stream!, companion, section.Entries, unindexedStreams, syntax);
                 // Only the primary trailer links to the preceding revision.
             }
-            if (section.Stream != null) CheckStreamIdentity(section.Stream, offset, section.Entries, unindexedStreams);
+            if (section.Stream != null) CheckStreamIdentity(section.Stream, offset, section.Entries, unindexedStreams, syntax);
             bool singleSection = next == null && offset == latestOffset;
             if (singleSection) entries = section.Entries;
             else history.Add(linearizedMain ? section with { CompletedByNewer = true } : section);
@@ -146,7 +146,7 @@ internal sealed class PdfIndex
             throw Malformed("Final trailer size does not match the cross-reference index.");
         foreach (var (reference, offset) in unindexedStreams)
             if (!entries.TryGetValue(reference.Number, out var entry) ||
-                entry != new Entry(EntryKind.Direct, offset, reference.Generation))
+                !MatchesStreamEntry(entry, reference, offset, syntax))
                 throw Malformed("No matching entry for a cross-reference stream.");
         Root = root ?? throw Malformed("Missing catalog reference.");
         Trailer = new PdfDictionary(effectiveTrailer);
@@ -356,13 +356,18 @@ internal sealed class PdfIndex
     }
 
     private static void CheckStreamIdentity(PdfRef stream, long offset, Dictionary<int, Entry> revision,
-        List<(PdfRef Object, long Offset)> unindexedStreams)
+        List<(PdfRef Object, long Offset)> unindexedStreams, PdfSyntax syntax)
     {
         if (!revision.TryGetValue(stream.Number, out var entry))
             unindexedStreams.Add((stream, offset));
-        else if (entry != new Entry(EntryKind.Direct, offset, stream.Generation))
+        else if (!MatchesStreamEntry(entry, stream, offset, syntax))
             throw Malformed("Cross-reference stream identity mismatch.");
     }
+
+    // The independently parsed section pointer is exact. Only its object row can point at padding.
+    private static bool MatchesStreamEntry(Entry entry, PdfRef stream, long offset, PdfSyntax syntax) =>
+        entry.Kind == EntryKind.Direct && entry.Second == stream.Generation &&
+        (entry.First == offset || (entry.First < offset && syntax.SkipWhitespace(entry.First) == offset));
 
     private static void CheckEncryption(PdfDictionary trailer)
     {
@@ -428,7 +433,7 @@ internal sealed class PdfIndex
 
     private PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax)
     {
-        var obj = syntax.ReadIndirect(offset);
+        var obj = syntax.ReadIndirect(syntax.SkipWhitespace(offset));
         if (obj.Reference != reference)
             throw Malformed($"Cross-reference identity mismatch for object {reference.Number} {reference.Generation}.");
         return Security?.OpenObject(obj, syntax) ?? obj;

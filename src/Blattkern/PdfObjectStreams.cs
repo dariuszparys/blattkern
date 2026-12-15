@@ -40,8 +40,15 @@ internal static class PdfObjectStreams
                 long relative = header.ReadInteger();
                 if (number is <= 0 or > int.MaxValue || number == container.Reference.Number || !seen.Add((int)number))
                     throw Malformed("Invalid object number in object stream header.");
-                if (relative < 0 || relative >= decoded.Length - first || (i == 0 && relative != 0))
+                if (relative < 0 || relative >= decoded.Length - first)
                     throw Malformed("Invalid relative object stream offset.");
+                if (i == 0 && relative != 0)
+                {
+                    // Some producers count the header's final line ending in every relative offset.
+                    using var gap = syntax.DecodedSlice(data, (int)first, (int)relative);
+                    if (gap.SkipWhitespace(0) != relative)
+                        throw Malformed("Unexpected data before first compressed object.");
+                }
                 numbers[i] = (int)number;
                 starts[i] = (int)(first + relative);
                 if (i > 0 && starts[i] <= starts[i - 1])

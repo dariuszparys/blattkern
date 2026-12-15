@@ -4,6 +4,7 @@ internal static class PreflightChecks
 {
     internal static void Run()
     {
+        CheckNullEntries();
         const string first = "BT (/Unused 14 Tf) Tj /F";
         const string second = "11 Tf (printed) Tj ET BI /W 4 /H 1 /BPC 8 /CS /G ID  EI  EI 0 0 0 0 k";
         string[] objects = [
@@ -74,5 +75,32 @@ internal static class PreflightChecks
             new PdfA3Finding(PdfA3FindingKind.ForbiddenAction, $"The object {number} 0 R is a Launch action."));
         if (!owners.SequenceEqual(findings.Skip(1)))
             throw new InvalidDataException("A direct annotation action must be reported once at its enclosing object.");
+    }
+
+    private static void CheckNullEntries()
+    {
+        static IReadOnlyList<PdfA3Finding> Inspect(string catalog, string form)
+        {
+            using var pdf = PdfDocument.Open(TestPdfFile.Build([
+                $"<< /Type /Catalog /Pages 2 0 R {catalog} /AcroForm << /Fields [] /NeedAppearances true {form} >> >>",
+                "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] /AA null >>", "null"
+            ]));
+
+            return pdf.InspectPdfA3Carrier().Findings;
+        }
+
+        var control = Inspect("", "");
+        if (control is not [{ Kind: PdfA3FindingKind.ForbiddenFormSetting }, { Kind: PdfA3FindingKind.ForbiddenAction }] ||
+            !Inspect("/AA null", "/XFA null").SequenceEqual(control))
+            throw new InvalidDataException("Null catalog or form entries changed unrelated form or page findings.");
+        foreach (var (aa, xfa) in new[] { ("4 0 R", "4 0 R"), ("<< >>", "[]") })
+        {
+            var actual = Inspect($"/AA {aa}", $"/XFA {xfa}");
+            if (actual is not [{ Kind: PdfA3FindingKind.DigitallySigned }, { Kind: PdfA3FindingKind.ForbiddenAction },
+                { Kind: PdfA3FindingKind.ForbiddenFormSetting }, { Kind: PdfA3FindingKind.ForbiddenFormSetting },
+                { Kind: PdfA3FindingKind.ForbiddenAction }])
+                throw new InvalidDataException("Lost findings for indirect or non-null catalog and form entries.");
+        }
     }
 }

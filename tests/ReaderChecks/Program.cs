@@ -1,5 +1,14 @@
 using Blattkern;
 
+if (args is ["--inspect-carriers", .. var paths])
+{
+    foreach (string inputPath in paths)
+    {
+        using var candidate = PdfDocument.Open(inputPath);
+        Console.WriteLine(string.Join(",", candidate.InspectPdfA3Carrier().Findings.Select(f => f.Kind)));
+    }
+    return;
+}
 if (args is ["--repair-carrier", var carrier, var destination, .. var fonts])
 {
     using var carrierPdf = PdfDocument.Open(carrier);

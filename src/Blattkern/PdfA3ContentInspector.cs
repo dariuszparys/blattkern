@@ -121,7 +121,9 @@ internal sealed partial class PdfA3ContentInspector
             return;
         }
 
-        if (catalog.Entries.ContainsKey("AA"))
+        // For catalog /AA and form /XFA, veraPDF's 3b profile accepts a literal null.
+        // A reference to a null object still counts as a present entry.
+        if (catalog.Entries.GetValueOrDefault("AA") is not (null or PdfNull))
         {
             Report(PdfA3FindingKind.ForbiddenAction, "The document catalog has additional actions (/AA).");
         }
@@ -139,7 +141,7 @@ internal sealed partial class PdfA3ContentInspector
                 Report(PdfA3FindingKind.ForbiddenFormSetting, "The interactive form sets NeedAppearances to true.");
             }
 
-            if (form.Entries.ContainsKey("XFA"))
+            if (form.Entries.GetValueOrDefault("XFA") is not (null or PdfNull))
             {
                 Report(PdfA3FindingKind.ForbiddenFormSetting, "The interactive form contains XFA.");
             }

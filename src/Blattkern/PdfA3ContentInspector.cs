@@ -317,12 +317,13 @@ internal sealed partial class PdfA3ContentInspector
         }
     }
 
-    private void ScanForm(PdfValue token, PdfDictionary? parentResources, int depth)
+    private void ScanForm(PdfValue token, PdfDictionary? parentResources, int depth, bool inheritTextState = true)
     {
         CheckDepth(depth);
         if (token is not PdfRef reference || !_activeStreams.Add(reference)) return;
         var selected = selectedFont;
         var saved = savedFonts;
+        if (!inheritTextState) selectedFont = default;
         savedFonts = [];
         try
         {
@@ -503,7 +504,8 @@ internal sealed partial class PdfA3ContentInspector
 
         if (_objects.Get<PdfInteger>(dictionary, "PatternType")?.Value == 1)
         {
-            ScanForm(token!, resources, depth);
+            // Tiling pattern cells start with the default text state, even after invisible OCR text.
+            ScanForm(token!, resources, depth, inheritTextState: false);
         }
         else
         {

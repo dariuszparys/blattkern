@@ -89,6 +89,7 @@ internal static class CarrierFontChecks
         CheckInvisible(Carrier(font, "BT /F 12 Tf 3 Tr [(A)] TJ (A) ' 0 0 (A) \" ET"), options);
         CheckInvisible(Carrier(font, "BT 3 Tr /F 12 Tf ET q BT 0 Tr ET Q BT (A) Tj ET"), options);
         CheckFormModes(font, options);
+        CheckTilingPatternModes(font, options);
         foreach (int mode in new[] { 0, 1, 2, 4, 5, 6, 7 })
         {
             using var rendered = PdfDocument.Open(Carrier(font, $"BT /F 12 Tf 3 Tr (A) Tj {mode} Tr (A) Tj ET"));
@@ -125,6 +126,25 @@ internal static class CarrierFontChecks
         if (shared.InspectPdfA3Carrier().Findings is not [{ Kind: PdfA3FindingKind.FontNotEmbedded }] ||
             shared.RepairPdfA3Carrier(options).Fonts is not [{ ObjectNumber: 5, Status: PdfFontEmbeddingStatus.Embedded }])
             throw new InvalidDataException("Missed the visible invocation of a shared form.");
+    }
+
+    private static void CheckTilingPatternModes(string font, PdfCarrierRepairOptions options)
+    {
+        // The page and the pattern share F. The pattern starts in fill mode, and
+        // the page must still be in OCR mode when it shows G after the fill.
+        byte[] WithPattern(string text) => TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << /F 5 0 R /G 7 0 R >> /Pattern << /P 6 0 R >> >> /Contents 4 0 R >>",
+            TestPdfFile.Stream("BT 3 Tr /F 12 Tf (A) Tj ET /Pattern cs /P scn 0 0 100 100 re f 0 g BT /G 12 Tf (A) Tj ET"), font,
+            TestPdfFile.Stream($"BT /F 12 Tf {text} ET").Replace("<< /Length",
+                "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 20 20] /XStep 20 /YStep 20 /Resources << /Font << /F 5 0 R >> >> /Length"),
+            font.Replace("Lato-Regular", "OcrOnly")
+        ], version: "1.7");
+        using var visible = PdfDocument.Open(WithPattern("(A) Tj"));
+        if (visible.InspectPdfA3Carrier().Findings is not [{ Kind: PdfA3FindingKind.FontNotEmbedded }] ||
+            visible.RepairPdfA3Carrier(options).Fonts is not [{ ObjectNumber: 5, Page: 1, Status: PdfFontEmbeddingStatus.Embedded }])
+            throw new InvalidDataException("A tiling pattern must use its own text rendering mode.");
+        CheckInvisible(WithPattern("3 Tr (A) Tj 0 Tr"), options);
     }
 
     private static void CheckInvisible(byte[] carrier, PdfCarrierRepairOptions options)

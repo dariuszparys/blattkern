@@ -6,7 +6,7 @@ Blattkern is a .NET 10 library for creating PDF pages and working with document-
 
 ## Create pages with searchable text
 
-Blattkern 0.4.0 introduces `PdfDocumentBuilder` for creating ordinary PDF 1.7 pages. This .NET 10 console example takes the path to a static TrueType font as its first argument and writes `carrier.pdf` in the current directory. The repository includes an embeddable Lato Regular font at `fixtures/fonts/Lato-Regular.ttf`.
+`PdfDocumentBuilder` creates ordinary PDF 1.7 pages. Starting with 0.6.0, it subsets TrueType fonts when permitted and compresses streams when doing so saves space. This .NET 10 console example takes the path to a static TrueType font as its first argument and writes `carrier.pdf` in the current directory. The repository includes an embeddable Lato Regular font at `fixtures/fonts/Lato-Regular.ttf`.
 
 ```csharp
 using System.IO;

@@ -6,8 +6,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.5.2</Version>
-    <PackageReleaseNotes>Refuse updates when a page widget leaves signature status unclear. Inspect and repair chained JavaScript and Launch actions while preserving shared references. Report FlateDecode streams that request a preset dictionary as MalformedPdf.</PackageReleaseNotes>
+    <Version>0.6.0</Version>
+    <PackageReleaseNotes>PdfDocumentBuilder now shares a TrueType subset across pages for each used font handle. Fonts that forbid subsetting retain the full program. The writer applies lossless FlateDecode to page content, fonts and character maps only when it reduces the size of the complete stream object. The same drawing calls can produce different PDF bytes than in 0.5.2. The public API and runtime dependencies are unchanged.</PackageReleaseNotes>
     <Description>Dependency-free .NET 10 library for creating PDF pages with positioned text, embedded TrueType fonts and lines. Reads and updates embedded files, PDF/A-3 associated files and catalog XMP. Supports incremental updates and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>

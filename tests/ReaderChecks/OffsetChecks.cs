@@ -45,6 +45,7 @@ internal static class OffsetChecks
         catalog[catalog.AsSpan().IndexOf("1 0 obj"u8) - 1] = (byte)' ';
         CheckRoundTrip(catalog);
         CheckObjectDelimiters();
+        CheckStreamDelimiters();
         CheckFileRevisions();
 
         foreach (string invalid in new[] { " x ", " %comment\n" })
@@ -94,6 +95,32 @@ internal static class OffsetChecks
         CheckRoundTrip(Replace(bytes, "endstream\nendobj", "endstream endobj"), archival: false);
         CheckRoundTrip(Replace(bytes, "endstream\nendobj\n", "endstream\nendobj "), archival: false);
         CheckRoundTrip(Replace(bytes, "20\nendobj", "20 endobj"), archival: false);
+    }
+
+    private static void CheckStreamDelimiters()
+    {
+        // A payload may itself end with CR or LF. Only bytes *after* /Length can delimit it.
+        foreach (bool indirect in new[] { false, true })
+        foreach (string data in new[] { "", "q Q", "q Q\r", "q Q\n", "q Q\r\n", "\0ÿ endstream endobj\n" })
+        foreach (string ending in new[] { "\n", "\r", "\r\n", "" })
+        {
+            string size = FormattableString.Invariant($"{data.Length}");
+            string length = indirect ? "6 0 R" : size;
+            string stream = $"<< /Length {length} >>\nstream\n{data}{ending}endstream";
+            byte[] bytes = TestPdfFile.Build([Catalog, Pages, Page, Info, stream, size], Trailer, "1.7");
+            CheckRoundTrip(bytes, archival: ending.Length > 0, clause: "6.1.7.1");
+            if (ending.Length == 0)
+                CheckRoundTrip(TestPdfFile.Revise(bytes, 5, TestPdfFile.Stream(data), Trailer));
+        }
+
+        // Conversion re-emits an embedded stream with a missing Subtype, preserving every
+        // declared byte and appending a fresh delimiter. Registration retains the original.
+        const string root = "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(old) 5 0 R] >> >> >>";
+        const string spec = "<< /Type /Filespec /F (old) /EF << /F 6 0 R >> >>";
+        const string file = "<< /Type /EmbeddedFile /Length 6 >>\nstream\nHello\nendstream";
+        using var pdf = PdfDocument.Open(TestPdfFile.Build([root, Pages, Page, Info, spec, file], Trailer, "1.7"));
+        CheckInspection(pdf, archival: true);
+        HeaderChecks.CheckArchivalUpdates(pdf, allowed: false, conversionAllowed: true);
     }
 
     private static void CheckFileRevisions()
@@ -195,24 +222,24 @@ internal static class OffsetChecks
         }
     }
 
-    private static void CheckInspection(PdfDocument pdf, bool archival)
+    private static void CheckInspection(PdfDocument pdf, bool archival, string clause = "6.1.9")
     {
         try
         {
             if (pdf.InspectPdfA3Carrier() is not { HasPdfA3Header: true, Findings.Count: 0 } || !archival)
-                throw new InvalidDataException("Incorrect PDF/A-3 object header classification.");
+                throw new InvalidDataException($"Incorrect PDF/A-3 delimiter classification for {clause}.");
         }
         catch (PdfException error) when (!archival && error.Code == PdfErrorCode.UnsupportedFeature &&
-            error.Message.Contains("6.1.9", StringComparison.Ordinal)) { }
+            error.Message.Contains(clause, StringComparison.Ordinal)) { }
     }
 
-    private static void CheckRoundTrip(byte[] input, bool archival = true)
+    private static void CheckRoundTrip(byte[] input, bool archival = true, string clause = "6.1.9")
     {
         using var pdf = PdfDocument.Open(new MemoryStream(input));
         if (pdf.ListAttachments().Count != 0 || pdf.ReadInformation().Producer != "offset check" ||
             pdf.ReadPageEvidence() is not [{ Error: null }])
             throw new InvalidDataException("Unexpected reader result for an indexed object.");
-        CheckInspection(pdf, archival);
+        CheckInspection(pdf, archival, clause);
         HeaderChecks.CheckArchivalUpdates(pdf, archival);
         using var output = new MemoryStream();
         using var content = new MemoryStream("test"u8.ToArray());

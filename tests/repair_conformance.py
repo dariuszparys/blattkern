@@ -103,7 +103,7 @@ def check_inspection(output, carrier):
         "xfa-array": (b"/AcroForm << /Fields [] /XFA [] >>", "6.4.2"),
     }
     findings = {None: "", "6.5.2": "ForbiddenAction", "6.4.2": "DigitallySigned,ForbiddenFormSetting",
-                "6.1.2": "UnsupportedHeader", "6.1.9": "UnsupportedFeature"}
+                "6.1.2": "UnsupportedHeader", "6.1.9": "UnsupportedFeature", "6.1.7.1": "UnsupportedFeature"}
     expected = {}
     for name, (entry, clause) in cases.items():
         path = output / f"{name}.pdf"
@@ -144,6 +144,18 @@ def check_inspection(output, carrier):
         path.write_bytes(control.replace(original, replacement))
         expected[path.name] = set() if valid else {"6.1.9"}
 
+    # Change only the bytes at the declared boundary of a live, unused stream.
+    for label, ending, length, valid in (
+        ("lf", b"\n", 3, True), ("cr", b"\r", 3, True), ("crlf", b"\r\n", 3, True),
+        ("payload-cr", b"\r\n", 4, True), ("payload-lf", b"\n\n", 4, True),
+        ("included-lf", b"\n", 4, False), ("included-cr", b"\r", 4, False),
+        ("included-crlf", b"\r\n", 5, False), ("missing", b"", 3, False),
+    ):
+        body = b"<< /Length %d >>\nstream\nq Q" % length + ending + b"endstream"
+        path = output / f"stream-{label}.pdf"
+        path.write_bytes(append_fixture_objects(carrier, {25: body}))
+        expected[path.name] = set() if valid else {"6.1.7.1"}
+
     actual = subprocess.check_output(["dotnet", "run", "--project", ROOT / "tests/ReaderChecks", "-c", "Release",
                                       "--no-build", "--", "--inspect-carriers", *(output / name for name in expected)],
                                      text=True).splitlines()
@@ -153,10 +165,43 @@ def check_inspection(output, carrier):
     return expected
 
 
+def check_page_resources(output, carrier):
+    parent, resources, page = map(dictionary, [1, 5, 7])
+    image = stream(b"<< /Type /XObject /Subtype /Image /ColorSpace /DeviceGray /Width 1 /Height 1 /BitsPerComponent 8 >>", b"\x80")
+    resources = resources.replace(b"/XObject << >>", b"/XObject << /I0 25 0 R >>")
+    expected = {}
+    originals = []
+    for kind in ("image", "text"):
+        for label, entry in (("local", b"/Resources 5 0 R"), ("missing", b""), ("null", b"/Resources null"),
+                             ("indirect-null", b"/Resources 26 0 R")):
+            path = output / f"resources-{kind}-{label}.pdf"
+            changes = {1: with_entry(parent, b"/Resources 5 0 R"), 5: resources,
+                       7: page.replace(b"/Resources 5 0 R", entry), 25: image, 26: b"null"}
+            if kind == "image":
+                changes[6] = stream(b"<< >>", b"q 20 0 0 20 10 10 cm /I0 Do Q")
+            path.write_bytes(append_fixture_objects(carrier, changes))
+            originals.append(path)
+            # veraPDF can report a pass with undefined resources for an indirect null.
+            if label != "indirect-null":
+                expected[path.name] = set() if label == "local" else {"6.2.2"}
+
+    subprocess.run(["dotnet", "run", "--project", ROOT / "tests/ReaderChecks", "-c", "Release", "--no-build",
+                    "--", "--convert-carriers", *originals], check=True)
+    for original in originals:
+        converted = original.with_suffix(".converted.pdf")
+        assert converted.read_bytes().startswith(original.read_bytes())
+        assert b"/Resources 5 0 R" in subprocess.check_output(["qpdf", "--show-object=7", converted])
+        raster = ["pdftoppm", "-gray", "-singlefile", "-r", "72"]
+        assert subprocess.check_output([*raster, original]) == subprocess.check_output([*raster, converted]), original
+        expected[converted.name] = set()
+    return expected
+
+
 def main(output):
     output.mkdir(parents=True, exist_ok=True)
     carrier = CARRIER.read_bytes()
     expected = check_inspection(output, carrier)
+    expected.update(check_page_resources(output, carrier))
     for name, (rule, changes) in cases().items():
         original, fixed = (output / f"{name}-{suffix}.pdf" for suffix in ("original", "fixed"))
         original.write_bytes(append_fixture_objects(carrier, changes))
@@ -192,6 +237,11 @@ def main(output):
         assert {rule.get("clause") for rule in validation.findall(".//rule")} == clauses, name
         if clauses & {"6.1.2", "6.1.9"}:
             assert {rule.get("testNumber") for rule in validation.findall(".//rule")} == {"1"}, name
+        if "6.1.7.1" in clauses:
+            test = "2" if name == "stream-missing.pdf" else "1"
+            assert {rule.get("testNumber") for rule in validation.findall(".//rule")} == {test}, name
+        if "6.2.2" in clauses:
+            assert {rule.get("testNumber") for rule in validation.findall(".//rule")} == {"2"}, name
     assert not expected, expected
 
 

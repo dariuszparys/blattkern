@@ -1,6 +1,8 @@
 # Blattkern — Native AOT PDF Library Technical Specification
 
-**Package** `Blattkern` `0.6.4` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+**Package** `Blattkern` `0.6.5` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+
+Version 0.6.5 makes inherited page resources explicit in PDF/A-3 updates (6.2.2) and requires a separate line ending between a retained stream's declared data and `endstream` (6.1.7.1). [veraPDF controls and rendering comparisons](../tests/repair_conformance.py)
 
 Version 0.6.4 separates permissive PDF reading from archival eligibility. An incremental update preserves the input prefix, so it cannot fix a padded version line or invalid spacing on an object that keeps its original definition. See [ISO 19005-3, 6.1.2 and 6.1.9](https://cdn.standards.iteh.ai/samples/57229/c82288be2ba4477380a07c31c3818eef/ISO-19005-3-2012.pdf#page=12).
 
@@ -18,13 +20,13 @@ Version 0.5.0 added per-document parser limits, incremental dictionary repairs a
 
 ## 1. Product and first use case
 
-Build a standalone managed PDF library for fast, low-allocation inspection and targeted updates. The first useful workflow is to open an existing PDF, list and extract its document-level attachments, and append an embedded file without rendering or rewriting the pages. Raitung is the first consumer, not a dependency or a constraint on the core API.
+Build a standalone managed PDF library for fast, low-allocation inspection and targeted updates. The first useful workflow is to open an existing PDF, list and extract its document-level attachments, and append an embedded file without rendering or modifying page content. Raitung is the first consumer, not a dependency or a constraint on the core API.
 
 The public release requires a reusable NuGet package, a Native AOT smoke-test CLI, publicly reproducible benchmarks and documented format limits. This repository records the prerelease evidence for warm, in-memory invoice extraction against Raitung’s pinned PdfPig-based implementation. [Release decision and feature matrix](../benchmarks/RELEASE-DECISION.md)
 
 ### In scope
 
-| Area | Reader and incremental writer in 0.6.4 |
+| Area | Reader and incremental writer in 0.6.5 |
 | --- | --- |
 | Input | Seekable PDFs from memory, a file or a stream. The reader accepts headers for PDF 1.0–1.7 and 2.0. Ordinary attachments require effective PDF 1.4 or newer. Encrypted input only through the opt-in read-only profile below |
 | Structure | Classic cross-reference tables, xref streams, hybrid references, object streams and revision chains |
@@ -36,7 +38,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
 
-**Page-writing features in 0.6.4**
+**Page-writing features in 0.6.5**
 
 | Area | Supported scope |
 | --- | --- |
@@ -50,7 +52,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### Out of scope
 
-Version 0.6.4 excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
+Version 0.6.5 excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
 
 ## 2. Architecture
 
@@ -78,7 +80,7 @@ The following compatibility rules apply within the same parser budgets.
 
 - Require `%PDF-` at byte zero. Permit spaces and tabs between the version and one LF, CR or CRLF. Inspect the physical second line for a binary comment.
 - For archival updates only, require the line ending immediately after the 1.0–1.7 version. Check the first four bytes after the second line's percent sign. The version line with CRLF and the same line with space-LF produce the same second-line offset. [Header checks](../tests/ReaderChecks/HeaderChecks.cs)
-- In the effective index, check the actual object number, generation and `obj` token for single white-space separators. Require a line ending before the number, after `obj` and on both sides of `endobj`. Find stream ends by length. Compressed slots have no physical object header. Skip superseded definitions, including the catalog and any objects the attachment plan replaces. Conversion can replace a Filespec missing `/AFRelationship` or a stream missing `/Subtype`. Registration alone preserves these definitions. [Offset and replacement checks](../tests/ReaderChecks/OffsetChecks.cs) · [veraPDF controls](../tests/repair_conformance.py)
+- In the effective index, check the actual object number, generation and `obj` token for single white-space separators. Require a line ending before the number, after `obj` and on both sides of `endobj`. For PDF/A-3, require CR, LF or CRLF immediately after the encoded bytes counted by `/Length`, including for zero-length streams. Compressed slots have no physical object header. Skip superseded definitions, including the catalog and any objects the attachment plan replaces. Conversion can replace a Filespec missing `/AFRelationship` or a stream missing `/Subtype`. Registration alone preserves these definitions. [Offset and replacement checks](../tests/ReaderChecks/OffsetChecks.cs) · [veraPDF controls](../tests/repair_conformance.py)
 - A direct xref entry may point at PDF whitespace immediately before the matching object header. This includes an xref stream’s own entry. Require exact section pointers for `startxref`, `/Prev` and `/XRefStm`. In an object stream, accept a positive first relative offset only if every byte it skips after `/First` is PDF whitespace. Keep each member at `/First` plus its own offset.
 - Resolve catalog `/Type` in the revision being checked. Permit indirect XMP `/Type` and `/Subtype` names. Object stream `/Type` and `/Length` references must be uncompressed. Xref stream `/Type` remains direct.
 - For page evidence, use the nearest non-null resolved `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate` on the path from the page to the root. Default the crop box to the media box and rotation to zero. Resolve shared defaults on first use and cache the result, including absence, per ancestor and key for that traversal. A local override shields the page from an invalid ancestor value.
@@ -102,6 +104,7 @@ A requested association writes `/AFRelationship` on the same indirect Filespec t
 - Write the new and revised objects outside object streams. When the latest primary xref is a table (including hybrid inputs), append a classic table. The previous table still locates its own companion. When the latest primary xref is a stream, append an xref stream with its own entry. Recompute section-specific keys and offsets. Reject values that cannot fit a classic entry. [ISO 32000-1, §§7.5.4–7.5.8](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=48)
 - Use the filename as the new tree key. Encode printable ASCII directly and other supported names as UTF-16BE with a BOM. For a Unicode filename, retain the original in `/UF` and replace each non-ASCII scalar with an underscore in the `/F` fallback. Point both `/EF` entries at the same stream when both names are present. Compare keys by unsigned PDF string bytes after lexical unescaping. A shorter equal prefix sorts first. Reject an existing identical key with `DuplicateAttachment`. Maintain non-root `/Limits` and preserve sibling name trees, prior associations and unrelated catalog entries.
 - Preserve catalog XMP by default. A caller-supplied complete packet goes into a new `/Type /Metadata`, `/Subtype /XML` stream referenced by the updated catalog. The caller owns the packet’s meaning. Preserve the carrier’s output intents, fonts and page content.
+- In both archival modes, give each page with `/Contents` and inherited resources its own `/Resources` entry. Reuse an existing indirect dictionary or allocate one reference for all siblings that inherit the same direct dictionary. Leave local overrides and page content unchanged. [Page resource checks](../tests/ReaderChecks/PageResourceChecks.cs)
 - With `PdfWriteOptions.Conversion` the caller supplies the complete archival XMP, the relationship and the modification time. The writer updates the shared file specifications, preserves existing embedded payloads and reuses an existing PDF/A output intent or ICC profile before embedding the caller’s fallback sRGB profile. Without a reusable profile or a fallback it refuses the update. Validate the result externally.
 - Preserve the first byte string of a valid trailer `/ID`. If the ID is absent where optional, derive the first 16 bytes from SHA-256 of the original file. For the updated second ID use the first 16 bytes of SHA-256 over the output from offset zero through the last appended non-xref object, inclusive of its terminating line ending. Reject a malformed ID or a carrier missing a profile-required ID. Use invariant formatting, fixed object order, uncompressed new payloads and only caller-supplied timestamps. Identical inputs and options must yield identical bytes on the same library/runtime build.
 - Reject signed inputs for writing, including certification signatures and document timestamps. In each revision check catalog permissions, the AcroForm field tree (including inherited `/FT /Sig` and its value) and page annotations. Each page widget must belong to that revision’s field tree. The first-page and main sections of a linearized file form one revision in this check.

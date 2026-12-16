@@ -148,51 +148,77 @@ internal sealed partial class PdfA3ContentInspector
         }
     }
 
+    internal List<int> PagesToRevise { get; } = [];
+
     internal void CheckPages()
     {
-        var catalog = _objects.Dictionary(_objects.Root);
-        var root = catalog?.Entries.GetValueOrDefault("Pages");
-        if (root is null)
+        foreach (var page in Pages(_objects, _objects.Dictionary(_objects.Root)))
         {
-            return;
+            pageNumber++;
+            Locate(page.Token, PdfPageObjectKind.Page);
+            if (page.InheritedResources is not null && page.Token is PdfRef reference)
+                PagesToRevise.Add(reference.Number);
+            CheckPage(page.Dictionary, page.Resources, pageNumber, page.Owner);
         }
+    }
 
-        var number = 0;
+    internal readonly record struct Page(PdfValue Token, PdfRef Owner, PdfDictionary Dictionary,
+        PdfDictionary? Resources, PdfValue? InheritedResources);
+    private readonly record struct PageResources(PdfValue Source, PdfDictionary Dictionary);
+
+    // Keep the original token as well as the resolved dictionary. Inspection follows the
+    // effective resources, while archival updates can reuse an indirect dictionary as-is.
+    internal static IEnumerable<Page> Pages(PdfInspectionObjects objects, PdfDictionary? catalog)
+    {
+        if (catalog?.Entries.GetValueOrDefault("Pages") is not { } root) yield break;
+
         var visited = new HashSet<PdfRef>();
-        var pending = new Stack<(PdfValue Node, PdfRef Owner, PdfDictionary? Resources, int Depth)>();
-        pending.Push((root, _objects.Root, null, 0));
-        while (pending.Count > 0)
+        var resources = new Dictionary<PdfRef, PageResources?>();
+        var pending = new Stack<(PdfValue Node, PdfRef Owner, PageResources? Resources, int Depth)>();
+        pending.Push((root, objects.Root, null, 0));
+        while (pending.TryPop(out var item))
         {
-            var (token, container, inherited, depth) = pending.Pop();
+            var (token, container, inherited, depth) = item;
+            objects.Syntax.Cancellation.ThrowIfCancellationRequested();
             CheckDepth(depth);
-            if (token is PdfRef reference && !visited.Add(reference))
-            {
-                continue;
-            }
-
-            var node = _objects.Dictionary(token);
-            if (node is null)
-            {
-                continue;
-            }
+            if (token is PdfRef reference && !visited.Add(reference)) continue;
+            if (objects.Dictionary(token) is not { } node) continue;
 
             var owner = token as PdfRef ?? container;
-            var resources = _objects.Dictionary(node.Entries.GetValueOrDefault("Resources")) ?? inherited;
+            var local = ResolveResources(node.Entries.GetValueOrDefault("Resources"));
+            var effective = local ?? inherited;
             var children = node.Entries.GetValueOrDefault("Kids");
-            if (_objects.Resolve(children) is PdfArray kids)
+            if (objects.Resolve(children) is PdfArray kids)
             {
                 for (var i = kids.Items.Count - 1; i >= 0; i--)
-                {
-                    pending.Push((kids.Items[i], children as PdfRef ?? owner, resources, depth + 1));
-                }
-
+                    pending.Push((kids.Items[i], children as PdfRef ?? owner, effective, depth + 1));
                 continue;
             }
 
-            pageNumber = ++number;
-            Locate(token, PdfPageObjectKind.Page);
-            CheckPage(node, resources, number, owner);
+            bool needsResources = local is null && node.Entries.GetValueOrDefault("Contents") is not (null or PdfNull);
+            yield return new Page(token, owner, node, effective?.Dictionary, needsResources ? inherited?.Source : null);
         }
+
+        PageResources? ResolveResources(PdfValue? entry)
+        {
+            if (entry is null or PdfNull) return null;
+            if (entry is PdfDictionary direct) return new(entry, direct);
+            if (entry is not PdfRef reference) throw InvalidResources();
+            // Siblings often share a large resource dictionary. Charge it once per walk.
+            if (!resources.TryGetValue(reference, out var result))
+            {
+                result = objects.Indirect(reference) switch
+                {
+                    { Value: PdfNull } => null,
+                    { Value: PdfDictionary dictionary, StreamOffset: null } => new(reference, dictionary),
+                    _ => throw InvalidResources()
+                };
+                resources.Add(reference, result);
+            }
+            return result;
+        }
+
+        static PdfException InvalidResources() => new(PdfErrorCode.MalformedPdf, "Invalid page resource dictionary.");
     }
 
     private void Locate(PdfValue? token, PdfPageObjectKind kind)

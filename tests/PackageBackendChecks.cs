@@ -33,6 +33,7 @@ internal static class PackageBackendChecks
         HeaderChecks.Run(fixtures);
         IndirectNameChecks.Run();
         PageEvidenceChecks.Run();
+        PageResourceChecks.Run();
         PreflightChecks.Run();
         SignatureChecks.Run(fixtures);
         byte[] carrier = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "carrier.pdf"));

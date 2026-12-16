@@ -75,7 +75,7 @@ The run found one defect. A Flate stream whose zlib header requests a preset dic
 | Seeds 2 to 13, 2,000,000 cases each, with the fix and both regression cases as seeds | 24,000,000 | No defect |
 | Seed 1, cases 0 to 199,999, the default run | 200,000 | No defect |
 
-The default run on 0.6.4 produces this report. About 40% of the cases open, and about 23% reach a successful update that passes the round-trip check. The stricter archival object and stream-boundary checks change inspection results only.
+The default run on 0.6.5 produces this report. About 40% of the cases open, and about 23% reach a successful update that passes the round-trip check. The new page resource and stream checks change only the inspection row in this run.
 
 ```text
 Seeds: 64 files up to 100000 bytes, SHA-256 4199ccaa5d5a234fe4be77dc0140d5f74bdbe04f3cd856a1f5e9c3272d4b027c
@@ -93,7 +93,7 @@ Run seed 1, cases 0 to 199999
 | `TryCopyCatalogXmpTo` | 75248 | 5657 | 10 | 0 | 0 | 0 |
 | `ReadInformation` | 79722 | 1193 | 0 | 0 | 0 | 0 |
 | `ReadPageEvidence` | 65243 | 15660 | 10 | 2 | 0 | 0 |
-| `InspectPdfA3Carrier` | 35077 | 45491 | 329 | 18 | 0 | 0 |
+| `InspectPdfA3Carrier` | 32153 | 45571 | 3172 | 19 | 0 | 0 |
 | `WriteWithAttachment` | 45604 | 9906 | 5913 | 393 | 19099 | 0 |
 
 Decoded attachment bytes: 27612372. Page glyphs read: 13989146.

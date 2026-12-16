@@ -23,6 +23,8 @@ internal sealed record PdfIndirect(PdfRef Reference, PdfValue Value, long? Strea
     internal PdfEmptyPasswordReader? Security { get; init; }
 }
 
+internal enum PdfA3Delimiter { Object, Stream }
+
 internal sealed class PdfSyntax : IDisposable
 {
     internal const int MaxDepth = 64;
@@ -292,7 +294,7 @@ internal sealed class PdfSyntax : IDisposable
         return position;
     }
 
-    public PdfIndirect ReadIndirect(long offset, HashSet<int>? invalidSpacing = null)
+    public PdfIndirect ReadIndirect(long offset, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null)
     {
         Position = offset;
         if (!CanStartInteger(Peek()))
@@ -310,7 +312,7 @@ internal sealed class PdfSyntax : IDisposable
         // objects have no such delimiters. Leave the ordinary PDF grammar unchanged.
         if (invalidSpacing is not null && (generationStart != afterNumber + 1 || position != afterGeneration + 1 + startKeyword.Length ||
             Peek() is not ('\r' or '\n') || !PrecededByEol(offset)))
-            invalidSpacing.Add(reference.Number);
+            invalidSpacing[reference.Number] = PdfA3Delimiter.Object;
         var value = ReadValue();
         if (value is PdfDictionary && TryReadKeyword("stream"))
         {
@@ -320,7 +322,7 @@ internal sealed class PdfSyntax : IDisposable
                 throw Malformed("Expected line feed after stream keyword");
             return new PdfIndirect(reference, value, position);
         }
-        if (!ReadEndObject(invalidSpacing is not null)) invalidSpacing?.Add(reference.Number);
+        if (!ReadEndObject(invalidSpacing is not null)) invalidSpacing?[reference.Number] = PdfA3Delimiter.Object;
         return new PdfIndirect(reference, value, null);
     }
 
@@ -340,7 +342,7 @@ internal sealed class PdfSyntax : IDisposable
         return !checkSpacing || (Peek() is '\r' or '\n' && PrecededByEol(position - endKeyword.Length));
     }
 
-    public bool VerifyStreamEnd(long offset, long encodedLength, bool checkSpacing = false)
+    public PdfA3Delimiter? VerifyStreamEnd(long offset, long encodedLength, bool checkSpacing = false)
     {
         CheckRange(offset, encodedLength);
         long saved = position;
@@ -357,9 +359,13 @@ internal sealed class PdfSyntax : IDisposable
             {
                 Advance();
             }
+            // PDF/A-3 requires an EOL outside /Length, even for an empty stream. The
+            // last data byte can itself be CR or LF and remains part of the payload.
+            bool hasEol = position > offset + encodedLength;
             if (!MatchKeywordHere("endstream"))
                 throw Malformed("Stream length does not lead to endstream");
-            return ReadEndObject(checkSpacing);
+            if (!ReadEndObject(checkSpacing)) return PdfA3Delimiter.Object;
+            return checkSpacing && !hasEol ? PdfA3Delimiter.Stream : null;
         }
         finally
         {

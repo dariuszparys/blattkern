@@ -2,6 +2,8 @@
 
 Blattkern is a .NET 10 library for creating PDF 1.7 pages and for listing, extracting and appending document-level PDF attachments. It uses the .NET runtime libraries and supports Native AOT consumers. [Project roadmap](ROADMAP.md)
 
+Blattkern 0.6.5 makes inherited resource dictionaries explicit on pages with content during PDF/A-3 updates. Inspection and both archival write modes reject retained streams that lack a separate line ending after the declared length. Ordinary reading and attachment extraction are unchanged. [PDF/A-3 checks](tests/repair_conformance.py)
+
 Blattkern 0.6.4 checks the original file header and indirect object delimiters before an incremental PDF/A-3 update. The reader and ordinary attachment writer continue to accept padded version lines. Offsets pointing to a line break and whitespace within an object stream remain supported. [Archival requirements](src/Blattkern/README.md#supported-input) · [Regression checks](tests/repair_conformance.py)
 
 Blattkern 0.6.3 reads whitespace padding in PDF headers, cross-reference entries and object streams. It resolves indirect type names in catalogs, object streams and XMP metadata. [Page evidence](src/Blattkern/README.md#read-page-text-positions) preserves inherited values through null entries and reports malformed rotation and resource values on the affected page. PDF/A-3 inspection accepts literal nulls for catalog `/AA` and form `/XFA`. [Reader compatibility and limits](src/Blattkern/README.md#supported-input)
@@ -126,7 +128,7 @@ dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
 dotnet run --project tests/ReaderFuzz -c Release --no-build -- fixtures
 ```
 
-The corpus check runs 32 redistributable PDFs from independent producers through the public reader API. It compares each result with expectations recorded from qpdf and pypdf and with the published report. Of the 32 files, 24 pass every operation, 3 return documented refusals, and 5 fail at least one operation although qpdf and pypdf read them. [Corpus, provenance and results](fixtures/corpus/README.md)
+The corpus check runs 32 redistributable PDFs from independent producers through the public reader API. It compares each result with expectations recorded from qpdf and pypdf and with the published report. Of the 32 files, 20 pass every operation, 7 return documented refusals, and 5 have known reader mismatches. Four of the seven refusals affect only PDF/A-3 inspection. [Corpus, provenance and results](fixtures/corpus/README.md)
 
 The fuzz run derives 200,000 inputs from a fixed seed and replays the retained regression cases. Any failure other than `PdfException`, a case that exceeds its time or allocation limit, or an update that changes the input bytes fails the run. [Fuzz scope, budget and results](fixtures/fuzz/README.md)
 

@@ -53,11 +53,12 @@ public sealed partial class PdfDocument
 
         // Keep header and protection diagnostics on ineligible carriers. Measure spacing only
         // while walking the effective index, never while checking historical signatures.
-        HashSet<int>? invalidSpacing = validHeader && protection.Count == 0 ? [] : null;
+        Dictionary<int, PdfA3Delimiter>? invalidSpacing = validHeader && protection.Count == 0 ? [] : null;
         var objects = new PdfInspectionObjects(index, syntax, invalidSpacing);
         var check = new PdfA3ContentInspector(objects);
         var findings = check.InspectContent(check.HandledFilespecOwners(), fieldsWithAdditionalActions);
         invalidSpacing?.Remove(index.Root.Number);
+        foreach (int number in check.PagesToRevise) invalidSpacing?.Remove(number);
         if (invalidSpacing is { Count: > 0 })
         {
             var plan = new AttachmentPlan(this, syntax);

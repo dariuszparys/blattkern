@@ -10,8 +10,7 @@ internal static class PdfObjectStreams
         Func<PdfRef, PdfIndirect> resolve)
     {
         if (expected.Generation != 0 || container.Reference.Generation != 0 || container.StreamOffset is not long offset ||
-            container.Value is not PdfDictionary dictionary ||
-            dictionary.Entries.GetValueOrDefault("Type") is not PdfName { Value: "ObjStm" })
+            container.Value is not PdfDictionary dictionary)
             throw Malformed("Invalid object stream or compressed object generation.");
 
         var cached = syntax.CachedContainer;
@@ -24,7 +23,7 @@ internal static class PdfObjectStreams
             if (count > 250_000 || first > PdfStreams.MaxDecodedBytes)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Object stream header exceeds the size limit.");
             using var decoded = new MemoryStream();
-            PdfStreams.CopyDecoded(container, syntax, resolve, decoded);
+            PdfStreams.CopyDecoded(container, syntax, resolve, decoded, requireObjectStream: true);
             if (first >= decoded.Length || count * 4 - 1 > first)
                 throw Malformed("Object stream header exceeds the decoded data.");
 
@@ -40,8 +39,15 @@ internal static class PdfObjectStreams
                 long relative = header.ReadInteger();
                 if (number is <= 0 or > int.MaxValue || number == container.Reference.Number || !seen.Add((int)number))
                     throw Malformed("Invalid object number in object stream header.");
-                if (relative < 0 || relative >= decoded.Length - first || (i == 0 && relative != 0))
+                if (relative < 0 || relative >= decoded.Length - first)
                     throw Malformed("Invalid relative object stream offset.");
+                if (i == 0 && relative != 0)
+                {
+                    // Some producers count the header's final line ending in every relative offset.
+                    using var gap = syntax.DecodedSlice(data, (int)first, (int)relative);
+                    if (gap.SkipWhitespace(0) != relative)
+                        throw Malformed("Unexpected data before first compressed object.");
+                }
                 numbers[i] = (int)number;
                 starts[i] = (int)(first + relative);
                 if (i > 0 && starts[i] <= starts[i - 1])

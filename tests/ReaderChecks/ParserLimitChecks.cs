@@ -77,6 +77,31 @@ internal static class ParserLimitChecks
         ]));
         ExpectLimit(() => shared.InspectPdfA3Carrier(), "nesting limit");
         ExpectLimit(() => shared.RepairPdfA3Carrier(new() { Repairs = PdfCarrierRepairs.Actions }), "nesting limit");
+
+        CheckSharedPageDefaults();
+    }
+
+    private static void CheckSharedPageDefaults()
+    {
+        // The budget covers the tree and its shared defaults once. This includes
+        // finding no CropBox after following the indirect nulls up to the root.
+        string kids = string.Join(" ", Enumerable.Range(7, 16).Select(n => $"{n} 0 R"));
+        const string defaults = "/Rotate 5 0 R /Resources 5 0 R /CropBox 5 0 R";
+        byte[] bytes = TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 16 /Kids [3 0 R] /MediaBox [0 0 300 500] /Rotate 90 /Resources 6 0 R >>",
+            $"<< /Type /Pages /Parent 2 0 R /Count 16 /Kids [4 0 R] {defaults} >>",
+            $"<< /Type /Pages /Parent 3 0 R /Count 16 /Kids [{kids}] {defaults} >>",
+            "null", "<< >>",
+            .. Enumerable.Repeat("<< /Type /Page /Parent 4 0 R >>", 16)
+        ]);
+        using var pdf = PdfDocument.Open(bytes, options: new PdfOpenOptions { MaximumParsedValues = 120 });
+        var pages = pdf.ReadPageEvidence();
+        if (pages.Count != 16 || pages.Any(p => p is not { Error: null, Rotation: 90, CropBox: { Right: 500, Top: 300 } }))
+            throw new InvalidDataException("Lost shared defaults through indirect nulls.");
+
+        using var limited = PdfDocument.Open(bytes, options: new PdfOpenOptions { MaximumParsedValues = 80 });
+        ExpectLimit(() => limited.ReadPageEvidence(), ValueLimit);
     }
 
     private static byte[] Append(PdfDocument pdf, byte[] invoice)

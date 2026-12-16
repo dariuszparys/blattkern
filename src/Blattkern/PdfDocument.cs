@@ -185,6 +185,11 @@ public sealed partial class PdfDocument : IDisposable
     private PdfDictionary Dictionary(PdfValue value, PdfSyntax syntax) =>
         Value(value, syntax) as PdfDictionary ?? throw Malformed("Expected a PDF dictionary.");
 
+    private string? OptionalName(PdfDictionary dict, string key, PdfSyntax syntax) =>
+        dict.Entries.GetValueOrDefault(key) is { } value and not PdfNull
+            ? (Value(value, syntax) as PdfName)?.Value ?? throw Malformed($"Invalid /{key} name.")
+            : null;
+
     private PdfString? OptionalString(PdfDictionary dict, string key, PdfSyntax syntax) =>
         dict.Entries.GetValueOrDefault(key) is { } value && value is not PdfNull
             ? Value(value, syntax) as PdfString ?? throw Malformed("Invalid Filespec filename.")

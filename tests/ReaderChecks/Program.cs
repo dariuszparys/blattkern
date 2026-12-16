@@ -1,5 +1,14 @@
 using Blattkern;
 
+if (args is ["--inspect-carriers", .. var paths])
+{
+    foreach (string inputPath in paths)
+    {
+        using var candidate = PdfDocument.Open(inputPath);
+        Console.WriteLine(string.Join(",", candidate.InspectPdfA3Carrier().Findings.Select(f => f.Kind)));
+    }
+    return;
+}
 if (args is ["--repair-carrier", var carrier, var destination, .. var fonts])
 {
     using var carrierPdf = PdfDocument.Open(carrier);
@@ -15,6 +24,9 @@ if (args is ["--repair-carrier", var carrier, var destination, .. var fonts])
 if (args.Length != 1)
     throw new ArgumentException("Supply the path to the fixtures directory.");
 ParserInputChecks.Run(args[0]);
+OffsetChecks.Run();
+HeaderChecks.Run(args[0]);
+IndirectNameChecks.Run();
 ParserLimitChecks.Run(args[0]);
 CarrierRepairChecks.Run();
 CarrierFontChecks.Run(args[0]);

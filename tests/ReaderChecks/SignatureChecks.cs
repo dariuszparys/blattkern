@@ -29,6 +29,12 @@ internal static class SignatureChecks
             "<< /Parent 4 0 R /V << /Type /DocTimeStamp /SubFilter /ETSI.RFC3161 /Contents <ab> >> >>"]),
             "A form field contains a signature or document timestamp.");
         // A signature in an earlier revision still counts after a later revision removes the value.
+        Signed(Revise(Pdf([form.Replace("/Catalog", "6 0 R"), page, leaf, "<< /FT /Sig /V 5 0 R >>",
+            "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>", "/Catalog"]), 1, catalog),
+            "A form field contains a signature or document timestamp.");
+        // A later type correction must not mask a catalog whose signature status was unknown.
+        Signed(Revise(Pdf([catalog.Replace("/Catalog", "4 0 R"), page, leaf, "/Wrong"]), 4, "/Catalog"),
+            "Cannot establish signature status of the catalog.");
         Signed(Revise(Pdf([form, page, leaf, "<< /FT /Sig /T (approval) /V 5 0 R >>",
             "<< /Type /Sig /ByteRange [0 0 0 0] /Contents <ab> >>"]), 4, "<< /FT /Sig /T (approval) >>"),
             "A form field contains a signature or document timestamp.");

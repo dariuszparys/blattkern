@@ -37,11 +37,8 @@ public sealed partial class PdfDocument
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = CreateSyntax(cancellationToken);
         var objects = new PdfInspectionObjects(index, syntax);
-        var start = syntax.ReadSpan(0, (int)Math.Min(16, syntax.Length));
-        var version = Encoding.ASCII.GetString(start[..8]);
-        int pos = start[8] == 13 && start.Length > 9 && start[9] == 10 ? 10 : 9;
-        bool validHeader = index.HeaderVersion < 20 && pos + 5 <= start.Length && start[pos] == '%' &&
-            start.Slice(pos + 1, 4).IndexOfAnyInRange((byte)0, (byte)127) < 0;
+        var version = Encoding.ASCII.GetString(syntax.ReadSpan(0, 8));
+        bool validHeader = index.HeaderVersion < 20 && syntax.HasBinaryMarker(index.SecondLineOffset, strict: true);
 
         var protection = new List<PdfA3Finding>();
         if (IsEncrypted)

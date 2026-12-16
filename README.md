@@ -2,6 +2,8 @@
 
 Blattkern is a .NET 10 library for creating PDF 1.7 pages and for listing, extracting and appending document-level PDF attachments. It uses the .NET runtime libraries and supports Native AOT consumers. [Project roadmap](ROADMAP.md)
 
+Blattkern 0.6.3 reads whitespace padding in PDF headers, cross-reference entries and object streams. It resolves indirect type names in catalogs, object streams and XMP metadata. [Page evidence](src/Blattkern/README.md#read-page-text-positions) preserves inherited values through null entries and reports malformed rotation and resource values on the affected page. PDF/A-3 inspection accepts literal nulls for catalog `/AA` and form `/XFA`. [Reader compatibility and limits](src/Blattkern/README.md#supported-input)
+
 Blattkern 0.6.2 checks the text in tiling patterns independently of the page's rendering mode. [Carrier inspection and repair](src/Blattkern/README.md#embed-a-supplied-truetype-font) require embedding if a font paints or clips text, even in a pattern selected after invisible OCR text (`3 Tr`). Fonts used only for invisible text remain exempt.
 
 Blattkern 0.6.0 creates smaller PDFs with the same drawing calls. `PdfDocumentBuilder` shares a TrueType subset across pages when the font allows it and compresses streams only when they shrink. In the [sixteen-page invoice benchmark](benchmarks/STREAM-COMPRESSION.md), these changes reduced the finished PDF from 913,685 to 55,267 bytes (93.95%).
@@ -19,10 +21,10 @@ The library also provides archival carrier inspection, incremental PDF/A-3b writ
 ## Install
 
 ```sh
-dotnet add package Blattkern --version 0.6.2
+dotnet add package Blattkern
 ```
 
-The package README covers the library API, supported input and limits. [Blattkern 0.6.2 on NuGet](https://www.nuget.org/packages/Blattkern/0.6.2) · [Package README](src/Blattkern/README.md)
+This installs the latest published version. The package README covers the library API, supported input and limits. [Blattkern on NuGet](https://www.nuget.org/packages/Blattkern) · [Package README](src/Blattkern/README.md)
 
 To test the package of a particular commit, open a successful **Package verification** run for it and download **Blattkern-package** under **Artifacts**. The Windows x64 runner creates the `.nupkg` and `.snupkg` once. Windows x64, Linux x64 and macOS arm64 then verify the SHA-256 and test the package with JIT and Native AOT. Each platform uploads its own consumer report. The artifact includes `SHA256SUMS`; you can compare it with `Get-FileHash *.nupkg -Algorithm SHA256` in PowerShell or run `shasum -a 256 -c SHA256SUMS` on macOS. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
 
@@ -122,7 +124,7 @@ dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
 dotnet run --project tests/ReaderFuzz -c Release --no-build -- fixtures
 ```
 
-The corpus check runs 32 redistributable PDFs from independent producers through the public reader API. It compares each result with expectations recorded from qpdf and pypdf and with the published report. Of the 32 files, 23 pass every operation, 3 return documented refusals, and 6 fail at least one operation although qpdf and pypdf read them. [Corpus, provenance and results](fixtures/corpus/README.md)
+The corpus check runs 32 redistributable PDFs from independent producers through the public reader API. It compares each result with expectations recorded from qpdf and pypdf and with the published report. Of the 32 files, 24 pass every operation, 3 return documented refusals, and 5 fail at least one operation although qpdf and pypdf read them. [Corpus, provenance and results](fixtures/corpus/README.md)
 
 The fuzz run derives 200,000 inputs from a fixed seed and replays the retained regression cases. Any failure other than `PdfException`, a case that exceeds its time or allocation limit, or an update that changes the input bytes fails the run. [Fuzz scope, budget and results](fixtures/fuzz/README.md)
 

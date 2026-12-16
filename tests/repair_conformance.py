@@ -1,4 +1,4 @@
-"""Generate individual carrier violations and validate the managed incremental repairs with veraPDF."""
+"""Validate carrier inspection and incremental repairs against the pinned veraPDF PDF/A-3b profile."""
 import os
 from pathlib import Path
 import re
@@ -88,10 +88,45 @@ def compare_font_rasters(original, fixed, font):
     assert original.with_suffix(".pgm").read_bytes() == fixed.with_suffix(".pgm").read_bytes()
 
 
+def check_null_entries(output, carrier):
+    catalog = dictionary(2)
+    # Literal nulls match omission. An indirect null still triggers the corresponding veraPDF rule.
+    cases = {
+        "base": (None, None),
+        "control": (b"", None),
+        "aa-null": (b"/AA null", None),
+        "aa-indirect-null": (b"/AA 25 0 R", "6.5.2"),
+        "aa-dict": (b"/AA << >>", "6.5.2"),
+        "form-control": (b"/AcroForm << /Fields [] >>", None),
+        "xfa-null": (b"/AcroForm << /Fields [] /XFA null >>", None),
+        "xfa-indirect-null": (b"/AcroForm << /Fields [] /XFA 25 0 R >>", "6.4.2"),
+        "xfa-array": (b"/AcroForm << /Fields [] /XFA [] >>", "6.4.2"),
+    }
+    findings = {None: "", "6.5.2": "ForbiddenAction", "6.4.2": "DigitallySigned,ForbiddenFormSetting"}
+    expected = {}
+    for name, (entry, clause) in cases.items():
+        path = output / f"{name}.pdf"
+        data = carrier
+        if entry is not None:
+            changes = {2: with_entry(catalog, entry)}
+            if b"25 0 R" in entry:
+                changes[25] = b"null"
+            data = append_fixture_objects(carrier, changes)
+        path.write_bytes(data)
+        expected[path.name] = {clause} if clause else set()
+    actual = subprocess.check_output(["dotnet", "run", "--project", ROOT / "tests/ReaderChecks", "-c", "Release",
+                                      "--no-build", "--", "--inspect-carriers", *(output / name for name in expected)],
+                                     text=True).splitlines()
+    assert len(actual) == len(cases), actual
+    for (name, (_, clause)), result in zip(cases.items(), actual):
+        assert result == findings[clause], (name, result)
+    return expected
+
+
 def main(output):
     output.mkdir(parents=True, exist_ok=True)
-    expected = {}
     carrier = CARRIER.read_bytes()
+    expected = check_null_entries(output, carrier)
     for name, (rule, changes) in cases().items():
         original, fixed = (output / f"{name}-{suffix}.pdf" for suffix in ("original", "fixed"))
         original.write_bytes(append_fixture_objects(carrier, changes))

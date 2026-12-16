@@ -75,7 +75,7 @@ The run found one defect. A Flate stream whose zlib header requests a preset dic
 | Seeds 2 to 13, 2,000,000 cases each, with the fix and both regression cases as seeds | 24,000,000 | No defect |
 | Seed 1, cases 0 to 199,999, the default run | 200,000 | No defect |
 
-The default run produces this report. About 39% of the cases open, and about 26% reach a successful update that passes the round-trip check.
+The default run on 0.6.3 produces this report. About 40% of the cases open, and about 23% reach a successful update that passes the round-trip check.
 
 ```text
 Seeds: 64 files up to 100000 bytes, SHA-256 4199ccaa5d5a234fe4be77dc0140d5f74bdbe04f3cd856a1f5e9c3272d4b027c
@@ -84,19 +84,19 @@ Run seed 1, cases 0 to 199999
 
 | Operation | ok | MalformedPdf | UnsupportedFeature | LimitExceeded | ProtectedDocument | DuplicateAttachment |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Open` | 78784 | 111803 | 2288 | 455 | 6670 | 0 |
-| `OpenReadOnlyWithEmptyPassword` | 550 | 930 | 0 | 0 | 5190 | 0 |
-| `ListAttachments` | 53094 | 25751 | 77 | 412 | 0 | 0 |
-| `ReadAttachment + CopyAttachmentTo` | 32172 | 2056 | 788 | 0 | 0 | 0 |
-| `ListFileSpecifications` | 60167 | 18729 | 33 | 405 | 0 | 0 |
-| `ReadEmbeddedFile` | 43718 | 6399 | 723 | 7 | 0 | 0 |
-| `TryCopyCatalogXmpTo` | 73679 | 5645 | 10 | 0 | 0 | 0 |
-| `ReadInformation` | 78229 | 1105 | 0 | 0 | 0 | 0 |
-| `ReadPageEvidence` | 63920 | 15402 | 10 | 2 | 0 | 0 |
-| `InspectPdfA3Carrier` | 37279 | 41835 | 203 | 17 | 0 | 0 |
-| `WriteWithAttachment` | 52064 | 10806 | 7190 | 407 | 8867 | 0 |
+| `Open` | 80363 | 110218 | 2294 | 455 | 6670 | 0 |
+| `OpenReadOnlyWithEmptyPassword` | 552 | 926 | 0 | 0 | 5192 | 0 |
+| `ListAttachments` | 54701 | 25712 | 78 | 424 | 0 | 0 |
+| `ReadAttachment + CopyAttachmentTo` | 32259 | 2058 | 795 | 0 | 0 | 0 |
+| `ListFileSpecifications` | 61771 | 18694 | 33 | 417 | 0 | 0 |
+| `ReadEmbeddedFile` | 43841 | 6391 | 730 | 7 | 0 | 0 |
+| `TryCopyCatalogXmpTo` | 75248 | 5657 | 10 | 0 | 0 | 0 |
+| `ReadInformation` | 79722 | 1193 | 0 | 0 | 0 | 0 |
+| `ReadPageEvidence` | 65243 | 15660 | 10 | 2 | 0 | 0 |
+| `InspectPdfA3Carrier` | 38213 | 42482 | 203 | 17 | 0 | 0 |
+| `WriteWithAttachment` | 45604 | 9906 | 5913 | 393 | 19099 | 0 |
 
-Decoded attachment bytes: 27579935. Page glyphs read: 13977015.
+Decoded attachment bytes: 27612372. Page glyphs read: 13989146.
 Defects: 0
 ```
 

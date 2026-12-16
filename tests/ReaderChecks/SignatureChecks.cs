@@ -1,6 +1,5 @@
-using System.Globalization;
-using System.Text;
 using Blattkern;
+using static TestPdfFile;
 
 // The carrier inspection reports exactly the signed carriers the writer refuses, with the writer's reason.
 internal static class SignatureChecks
@@ -17,6 +16,11 @@ internal static class SignatureChecks
         const string form = "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>";
         const string flagged = "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /SigFlags 1 >> >>";
         const string emptyWidget = "<< /Type /Annot /Subtype /Widget /FT /Sig /T (unsigned) /Rect [0 0 0 0] >>";
+
+        // Header and object padding must never hide an existing signature.
+        foreach (string ending in new[] { "\n", " \n" })
+            Signed(Build([flagged, page, leaf, "<< /FT /Tx >>"], version: "1.7", objectPrefix: " ", headerEnd: ending),
+                "The interactive form declares a signature field but none was found.");
 
         Signed(Pdf([
             "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> >>", page, leaf,
@@ -113,21 +117,5 @@ internal static class SignatureChecks
         using var content = new MemoryStream("x"u8.ToArray());
         using var output = new MemoryStream();
         document.WriteWithAttachment(new PdfAttachmentRequest("new.txt", "text/plain", content, 1), output);
-    }
-
-    // Appends a classic revision that redefines one object of a TestPdfFile carrier.
-    private static byte[] Revise(byte[] carrier, int number, string value)
-    {
-        string original = Encoding.Latin1.GetString(carrier);
-        long prev = long.Parse(original[(original.LastIndexOf("startxref\n", StringComparison.Ordinal) + 10)..].Split('\n')[0],
-            CultureInfo.InvariantCulture);
-        string size = original[(original.LastIndexOf("/Size ", StringComparison.Ordinal) + 6)..].Split(' ')[0];
-        var text = new StringBuilder(original);
-        long offset = text.Length;
-        text.Append(CultureInfo.InvariantCulture, $"{number} 0 obj\n{value}\nendobj\n");
-        long xref = text.Length;
-        text.Append(CultureInfo.InvariantCulture, $"xref\n{number} 1\n{offset:D10} 00000 n \n");
-        text.Append(CultureInfo.InvariantCulture, $"trailer\n<< /Size {size} /Root 1 0 R /Prev {prev} >>\nstartxref\n{xref}\n%%EOF\n");
-        return Encoding.Latin1.GetBytes(text.ToString());
     }
 }

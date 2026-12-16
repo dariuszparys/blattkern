@@ -54,9 +54,18 @@ public sealed partial class PdfDocument
         ValidateRequest(request, options);
         using var syntax = CreateSyntax(cancellationToken);
         PdfWriteProtection.Check(index, syntax);
+        bool archival = options.IsPdfA3 || options.Conversion is not null;
+        if (archival && !index.HasPdfA3Header(syntax))
+            throw Unsupported("PDF/A-3 requires %PDF-1.0 through %PDF-1.7 immediately followed by one line ending and a comment starting with four binary bytes.");
         var content = new byte[(int)request.ContentLength];
         byte[]? checksum = options.Conversion is null ? null : new byte[16];
         var objects = PlanAttachment(request, options, content, syntax, checksum);
+        if (options.IsPdfA3)
+        {
+            var invalidSpacing = new HashSet<int>();
+            index.CheckPdfA3ObjectSpacing(syntax, invalidSpacing);
+            CheckPdfA3ObjectSpacing(invalidSpacing, objects);
+        }
         for (int position = 0; position < content.Length;)
         {
             cancellationToken.ThrowIfCancellationRequested();

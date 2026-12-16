@@ -2,6 +2,8 @@
 
 Blattkern is a .NET 10 library for creating PDF 1.7 pages and for listing, extracting and appending document-level PDF attachments. It uses the .NET runtime libraries and supports Native AOT consumers. [Project roadmap](ROADMAP.md)
 
+Blattkern 0.6.4 checks the original file header and indirect object delimiters before an incremental PDF/A-3 update. The reader and ordinary attachment writer continue to accept padded version lines. Offsets pointing to a line break and whitespace within an object stream remain supported. [Archival requirements](src/Blattkern/README.md#supported-input) · [Regression checks](tests/repair_conformance.py)
+
 Blattkern 0.6.3 reads whitespace padding in PDF headers, cross-reference entries and object streams. It resolves indirect type names in catalogs, object streams and XMP metadata. [Page evidence](src/Blattkern/README.md#read-page-text-positions) preserves inherited values through null entries and reports malformed rotation and resource values on the affected page. PDF/A-3 inspection accepts literal nulls for catalog `/AA` and form `/XFA`. [Reader compatibility and limits](src/Blattkern/README.md#supported-input)
 
 Blattkern 0.6.2 checks the text in tiling patterns independently of the page's rendering mode. [Carrier inspection and repair](src/Blattkern/README.md#embed-a-supplied-truetype-font) require embedding if a font paints or clips text, even in a pattern selected after invisible OCR text (`3 Tr`). Fonts used only for invisible text remain exempt.

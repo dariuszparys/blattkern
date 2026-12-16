@@ -42,10 +42,8 @@ internal static class PdfRevisionWriter
             else Add(EncodeObject(obj.Reference, obj.Value, "\nendobj\n"));
         }
         if (rows.Count == 0) throw new InvalidOperationException("No revised objects were planned.");
-        if ((binary || archival) && !HasBinaryMarker(index, syntax, archival))
-            throw new PdfException(PdfErrorCode.UnsupportedFeature, archival
-                ? "PDF/A-3 requires four binary characters at the start of the header comment."
-                : "A binary revision requires a binary header comment.");
+        if (binary && !archival && !HasBinaryMarker(index, syntax))
+            throw new PdfException(PdfErrorCode.UnsupportedFeature, "A binary revision requires a binary header comment.");
 
         long size = Math.Max(index.Size, (long)rows[^1].Reference.Number + 1);
         long xrefOffset = offset;
@@ -133,12 +131,12 @@ internal static class PdfRevisionWriter
         return false;
     }
 
-    private static bool HasBinaryMarker(PdfIndex index, PdfSyntax syntax, bool pdfA3)
+    private static bool HasBinaryMarker(PdfIndex index, PdfSyntax syntax)
     {
         var catalog = (PdfDictionary)index.Resolve(index.Root, syntax).Value;
         var version = catalog.Entries.GetValueOrDefault("Version");
         if (version is PdfRef reference) version = index.Resolve(reference, syntax).Value;
-        bool strict = pdfA3 || index.HeaderVersion >= 20 || version is PdfName { Value: "2.0" };
+        bool strict = index.HeaderVersion >= 20 || version is PdfName { Value: "2.0" };
         return syntax.HasBinaryMarker(index.SecondLineOffset, strict);
     }
 

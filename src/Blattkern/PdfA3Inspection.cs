@@ -19,6 +19,9 @@ public enum PdfA3FindingKind
 public sealed record PdfA3Finding(PdfA3FindingKind Kind, string Message);
 
 /// <summary>PDF facts relevant to an incremental PDF/A-3b update, in traversal order.</summary>
+/// <param name="Header">The original eight-byte version header.</param>
+/// <param name="HasPdfA3Header">True for PDF 1.0 through 1.7 immediately followed by an EOL and the required binary comment.</param>
+/// <param name="Findings">Existing content and protection issues. Check the header flag separately.</param>
 public sealed record PdfA3Inspection(string Header, bool HasPdfA3Header,
     IReadOnlyList<PdfA3Finding> Findings);
 
@@ -31,14 +34,15 @@ public sealed partial class PdfDocument
     /// Inspects the carrier header, existing files, page resources, drawing operations and indexed objects.
     /// The default output intent for a carrier without a reusable profile is RGB.
     /// </summary>
+    /// <exception cref="PdfException">The carrier cannot be inspected or an indirect object would
+    /// retain incompatible delimiters after conversion (<see cref="PdfErrorCode.UnsupportedFeature"/>).</exception>
     public PdfA3Inspection InspectPdfA3Carrier(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = CreateSyntax(cancellationToken);
-        var objects = new PdfInspectionObjects(index, syntax);
         var version = Encoding.ASCII.GetString(syntax.ReadSpan(0, 8));
-        bool validHeader = index.HeaderVersion < 20 && syntax.HasBinaryMarker(index.SecondLineOffset, strict: true);
+        bool validHeader = index.HasPdfA3Header(syntax);
 
         var protection = new List<PdfA3Finding>();
         if (IsEncrypted)
@@ -47,8 +51,18 @@ public sealed partial class PdfDocument
         if (PdfWriteProtection.FindSignature(index, syntax, fieldsWithAdditionalActions) is { } reason)
             protection.Add(new PdfA3Finding(PdfA3FindingKind.DigitallySigned, SignedMessage + reason));
 
+        // Keep header and protection diagnostics on ineligible carriers. Measure spacing only
+        // while walking the effective index, never while checking historical signatures.
+        HashSet<int>? invalidSpacing = validHeader && protection.Count == 0 ? [] : null;
+        var objects = new PdfInspectionObjects(index, syntax, invalidSpacing);
         var check = new PdfA3ContentInspector(objects);
         var findings = check.InspectContent(check.HandledFilespecOwners(), fieldsWithAdditionalActions);
+        invalidSpacing?.Remove(index.Root.Number);
+        if (invalidSpacing is { Count: > 0 })
+        {
+            var plan = new AttachmentPlan(this, syntax);
+            CheckPdfA3ObjectSpacing(invalidSpacing, plan.ExistingFileRevisions(objects.EmbeddedFileEntries));
+        }
         return new PdfA3Inspection(version, validHeader, protection.Count == 0 ? findings : [.. protection, .. findings]);
     }
 }

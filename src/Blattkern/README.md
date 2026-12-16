@@ -110,9 +110,15 @@ Check `PdfPageEvidence.Error` before using a page. An invalid rotation or resour
 
 ## Supported input
 
-Blattkern 0.6.3 accepts spaces and tabs after the PDF header version. Indexed object offsets may point at PDF whitespace immediately before the object header, and the first offset in an object stream may skip whitespace. The reader still checks object identities and requires exact cross-reference section pointers. Catalog and XMP type names may be indirect. An indirect object stream type must be uncompressed.
+The reader accepts spaces and tabs after the PDF header version. Indexed object offsets may point at PDF whitespace immediately before the object header, and the first offset in an object stream may skip whitespace. The reader still checks object identities and requires exact cross-reference section pointers. Catalog and XMP type names may be indirect. An indirect object stream type must be uncompressed.
+
+Starting with 0.6.4, check both `HasPdfA3Header` and `Findings` on the result of `InspectPdfA3Carrier`. The header must begin at byte zero, use PDF 1.0 through 1.7 and end immediately with CR, LF or CRLF. The next line must start with `%` and at least four bytes above 127. A space or tab before the line ending makes `HasPdfA3Header` false even when the binary comment is correct.
+
+Inspection throws `PdfException` with `UnsupportedFeature` for invalid object spacing that would survive conversion. For example, an offset may point to the LF before an object number, but indenting the number with a space prevents archival use. Both `IsPdfA3` and `Conversion` reject incompatible headers and retained delimiters before writing output. Regenerate an incompatible carrier at its source. Ordinary attachments keep their existing version and binary-comment requirements.
 
 During PDF/A-3 inspection, a literal `null` for catalog `/AA` or AcroForm `/XFA` has the same effect as omitting the entry. A reference to a null object still triggers a finding for either key.
+
+Always validate the finished PDF. For example, page evidence can resolve a named font or image inherited from a parent, while PDF/A-3 requires the page to declare the resources its content uses.
 
 | Area | Supported |
 | --- | --- |

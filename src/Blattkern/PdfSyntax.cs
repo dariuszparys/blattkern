@@ -257,8 +257,7 @@ internal sealed class PdfSyntax : IDisposable
             throw Malformed($"Expected {keyword}");
     }
 
-    // Horizontal padding is allowed after the version. Consume exactly one line ending
-    // so inspection and incremental updates check the same physical second line.
+    // Reading permits horizontal padding. PDF/A-3 checks the original version line separately.
     internal long ReadHeaderEnd()
     {
         Position = 8;
@@ -293,15 +292,25 @@ internal sealed class PdfSyntax : IDisposable
         return position;
     }
 
-    public PdfIndirect ReadIndirect(long offset)
+    public PdfIndirect ReadIndirect(long offset, HashSet<int>? invalidSpacing = null)
     {
         Position = offset;
         if (!CanStartInteger(Peek()))
             throw Malformed("Object offset does not point to an object header");
         long number = ReadInteger();
+        long afterNumber = position;
+        if (invalidSpacing is not null) SkipTrivia();
+        long generationStart = position;
         long generation = ReadInteger();
         var reference = MakeReference(number, generation);
-        RequireKeyword("obj");
+        long afterGeneration = position;
+        const string startKeyword = "obj";
+        RequireKeyword(startKeyword);
+        // ISO 19005-3, 6.1.9. Measure the physical tokens after any xref padding. Compressed
+        // objects have no such delimiters. Leave the ordinary PDF grammar unchanged.
+        if (invalidSpacing is not null && (generationStart != afterNumber + 1 || position != afterGeneration + 1 + startKeyword.Length ||
+            Peek() is not ('\r' or '\n') || !PrecededByEol(offset)))
+            invalidSpacing.Add(reference.Number);
         var value = ReadValue();
         if (value is PdfDictionary && TryReadKeyword("stream"))
         {
@@ -311,11 +320,27 @@ internal sealed class PdfSyntax : IDisposable
                 throw Malformed("Expected line feed after stream keyword");
             return new PdfIndirect(reference, value, position);
         }
-        RequireKeyword("endobj");
+        if (!ReadEndObject(invalidSpacing is not null)) invalidSpacing?.Add(reference.Number);
         return new PdfIndirect(reference, value, null);
     }
 
-    public void VerifyStreamEnd(long offset, long encodedLength)
+    private bool PrecededByEol(long offset)
+    {
+        long saved = position;
+        Position = offset - 1;
+        int previous = Next();
+        position = saved;
+        return previous is '\r' or '\n';
+    }
+
+    private bool ReadEndObject(bool checkSpacing)
+    {
+        const string endKeyword = "endobj";
+        RequireKeyword(endKeyword);
+        return !checkSpacing || (Peek() is '\r' or '\n' && PrecededByEol(position - endKeyword.Length));
+    }
+
+    public bool VerifyStreamEnd(long offset, long encodedLength, bool checkSpacing = false)
     {
         CheckRange(offset, encodedLength);
         long saved = position;
@@ -334,7 +359,7 @@ internal sealed class PdfSyntax : IDisposable
             }
             if (!MatchKeywordHere("endstream"))
                 throw Malformed("Stream length does not lead to endstream");
-            RequireKeyword("endobj");
+            return ReadEndObject(checkSpacing);
         }
         finally
         {

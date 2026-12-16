@@ -163,6 +163,22 @@ internal sealed class PdfIndex
         appendBudget = syntax.Remaining with { SyntaxBytes = syntax.Remaining.SyntaxBytes + finalFooterWork };
     }
 
+    // ISO 19005-3, 6.1.2. A space followed by LF and a CRLF give the same second-line offset.
+    // Only the latter starts the line ending immediately after the version.
+    internal bool HasPdfA3Header(PdfSyntax syntax) =>
+        HeaderVersion < 20 && syntax.ReadSpan(8, 1)[0] is 10 or 13 && syntax.HasBinaryMarker(SecondLineOffset, strict: true);
+
+    internal void CheckPdfA3ObjectSpacing(PdfSyntax syntax, HashSet<int> invalidSpacing)
+    {
+        // An update of an existing PDF/A-3 file has no conversion pass over live objects.
+        foreach (var (number, entry) in entries)
+        {
+            syntax.Cancellation.ThrowIfCancellationRequested();
+            if (entry.Kind == EntryKind.Direct && number != Root.Number)
+                Resolve(new PdfRef(number, entry.Second), syntax, invalidSpacing);
+        }
+    }
+
     internal void CheckAppendCapacity(int addedEntries)
     {
         if (revisionsRead >= MaxRevisions || addedEntries > remainingEntries)
@@ -414,15 +430,26 @@ internal sealed class PdfIndex
             .OrderBy(pair => pair.Key)
             .Select(pair => new PdfRef(pair.Key, pair.Value.Kind == EntryKind.Direct ? pair.Value.Second : 0));
 
-    internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax) => Resolve(reference, syntax, entries);
+    internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, HashSet<int>? invalidSpacing = null) =>
+        Resolve(reference, syntax, entries, invalidSpacing);
 
-    private PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries)
+    private PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries, HashSet<int>? invalidSpacing = null)
     {
         using var guard = syntax.EnterReference(reference);
         if (!entries.TryGetValue(reference.Number, out var entry))
             throw Malformed($"Unavailable object {reference.Number} {reference.Generation}.");
         if (entry.Kind == EntryKind.Direct && entry.Second == reference.Generation)
-            return ReadDirect(reference, entry.First, syntax);
+        {
+            var obj = ReadDirect(reference, entry.First, syntax, invalidSpacing);
+            if (invalidSpacing is not null && obj.StreamOffset is long offset)
+            {
+                // Use the declared stream length, never a search for keywords in the payload.
+                long length = PdfStreams.Integer((PdfDictionary)obj.Value, "Length", target => Resolve(target, syntax, entries));
+                if (!syntax.VerifyStreamEnd(offset, length, checkSpacing: true))
+                    invalidSpacing.Add(reference.Number);
+            }
+            return obj;
+        }
         if (entry.Kind != EntryKind.Compressed || reference.Generation != 0)
             throw Malformed($"Unavailable object {reference.Number} {reference.Generation}.");
 
@@ -433,9 +460,9 @@ internal sealed class PdfIndex
         return PdfObjectStreams.Read(reference, entry.Second, stream, syntax, target => Resolve(target, syntax, entries));
     }
 
-    private PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax)
+    private PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax, HashSet<int>? invalidSpacing = null)
     {
-        var obj = syntax.ReadIndirect(syntax.SkipWhitespace(offset));
+        var obj = syntax.ReadIndirect(syntax.SkipWhitespace(offset), invalidSpacing);
         if (obj.Reference != reference)
             throw Malformed($"Cross-reference identity mismatch for object {reference.Number} {reference.Generation}.");
         return Security?.OpenObject(obj, syntax) ?? obj;

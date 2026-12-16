@@ -6,8 +6,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.6.3</Version>
-    <PackageReleaseNotes>Read PDF headers and indexed objects with whitespace padding. Resolve indirect type names in catalogs, object streams and XMP metadata. Preserve inherited page properties through nulls. ReadPageEvidence now reports malformed rotation and resource values on the affected page. Avoid false PDF/A-3 findings for literal null catalog /AA and form /XFA entries.</PackageReleaseNotes>
+    <Version>0.6.4</Version>
+    <PackageReleaseNotes>Check the file header and indirect object delimiters before PDF/A-3 conversion and attachment updates. Ordinary reading and attachments still accept padded version lines. Cross-reference offsets pointing to a line break and whitespace inside object streams remain supported. The public API is unchanged.</PackageReleaseNotes>
     <Description>Dependency-free .NET 10 library for creating PDF pages with positioned text, embedded TrueType fonts and lines. Reads and updates embedded files, PDF/A-3 associated files and catalog XMP. Supports incremental updates and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>

@@ -1,6 +1,6 @@
 # Blattkern roadmap
 
-Blattkern 0.6.3 improves reader compatibility, page inheritance and PDF/A-3 inspection. The [reader corpus](fixtures/corpus/README.md#results) now passes every operation on 24 of 32 files. The targets below are provisional.
+Blattkern 0.6.4 keeps the reader improvements from 0.6.3 and checks file and object headers before PDF/A-3 attachment updates. The [reader corpus](fixtures/corpus/README.md#results) passes every operation on 24 of 32 files. The targets below are provisional.
 
 Keep the library dependency-free. Within a package version, identical inputs and drawing calls must produce identical bytes across supported JIT and Native AOT hosts.
 

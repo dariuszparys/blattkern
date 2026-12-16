@@ -1,6 +1,8 @@
 # Blattkern — Native AOT PDF Library Technical Specification
 
-**Package** `Blattkern` `0.6.3` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+**Package** `Blattkern` `0.6.4` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+
+Version 0.6.4 separates permissive PDF reading from archival eligibility. An incremental update preserves the input prefix, so it cannot fix a padded version line or invalid spacing on an object that keeps its original definition. See [ISO 19005-3, 6.1.2 and 6.1.9](https://cdn.standards.iteh.ai/samples/57229/c82288be2ba4477380a07c31c3818eef/ISO-19005-3-2012.pdf#page=12).
 
 Version 0.6.3 accepts whitespace padding and indirect type names under the reader rules below. Page evidence inherits properties through nulls. PDF/A-3 inspection treats literal nulls in catalog `/AA` and AcroForm `/XFA` as absent. Indirect nulls still trigger findings for these two entries, as verified against the [pinned veraPDF profile](../tests/repair_conformance.py).
 
@@ -22,7 +24,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### In scope
 
-| Area | Reader and incremental writer in 0.6.3 |
+| Area | Reader and incremental writer in 0.6.4 |
 | --- | --- |
 | Input | Seekable PDFs from memory, a file or a stream. The reader accepts headers for PDF 1.0–1.7 and 2.0. Ordinary attachments require effective PDF 1.4 or newer. Encrypted input only through the opt-in read-only profile below |
 | Structure | Classic cross-reference tables, xref streams, hybrid references, object streams and revision chains |
@@ -34,7 +36,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
 
-**Page-writing features in 0.6.3**
+**Page-writing features in 0.6.4**
 
 | Area | Supported scope |
 | --- | --- |
@@ -48,7 +50,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### Out of scope
 
-Version 0.6.3 excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
+Version 0.6.4 excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
 
 ## 2. Architecture
 
@@ -75,6 +77,8 @@ No global mutable caches. A document instance is disposable and not thread-safe.
 The following compatibility rules apply within the same parser budgets.
 
 - Require `%PDF-` at byte zero. Permit spaces and tabs between the version and one LF, CR or CRLF. Inspect the physical second line for a binary comment.
+- For archival updates only, require the line ending immediately after the 1.0–1.7 version. Check the first four bytes after the second line's percent sign. The version line with CRLF and the same line with space-LF produce the same second-line offset. [Header checks](../tests/ReaderChecks/HeaderChecks.cs)
+- In the effective index, check the actual object number, generation and `obj` token for single white-space separators. Require a line ending before the number, after `obj` and on both sides of `endobj`. Find stream ends by length. Compressed slots have no physical object header. Skip superseded definitions, including the catalog and any objects the attachment plan replaces. Conversion can replace a Filespec missing `/AFRelationship` or a stream missing `/Subtype`. Registration alone preserves these definitions. [Offset and replacement checks](../tests/ReaderChecks/OffsetChecks.cs) · [veraPDF controls](../tests/repair_conformance.py)
 - A direct xref entry may point at PDF whitespace immediately before the matching object header. This includes an xref stream’s own entry. Require exact section pointers for `startxref`, `/Prev` and `/XRefStm`. In an object stream, accept a positive first relative offset only if every byte it skips after `/First` is PDF whitespace. Keep each member at `/First` plus its own offset.
 - Resolve catalog `/Type` in the revision being checked. Permit indirect XMP `/Type` and `/Subtype` names. Object stream `/Type` and `/Length` references must be uncompressed. Xref stream `/Type` remains direct.
 - For page evidence, use the nearest non-null resolved `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate` on the path from the page to the root. Default the crop box to the media box and rotation to zero. Resolve shared defaults on first use and cache the result, including absence, per ancestor and key for that traversal. A local override shields the page from an invalid ancestor value.

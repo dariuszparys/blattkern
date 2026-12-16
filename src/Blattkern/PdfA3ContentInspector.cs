@@ -699,7 +699,7 @@ internal sealed partial class PdfA3ContentInspector
         foreach (var reference in _objects.LiveReferences())
         {
             _objects.Syntax.Cancellation.ThrowIfCancellationRequested();
-            var obj = _objects.Indirect(reference);
+            var obj = _objects.InspectObject(reference);
             if (obj.StreamOffset.HasValue)
                 CheckStream((PdfDictionary)obj.Value, reference);
             else if (!handled.Contains(reference) && ContainsDirectFilespec(obj.Value, 0))

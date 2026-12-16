@@ -12,8 +12,8 @@ Blattkern ships on its own schedule. Applications decide when to adopt a version
    Keep the PDF checks and packed consumers mandatory. Run the fixed-version invoice comparisons
    separately on demand and on a schedule. [Raitung owns its upgrade decision](https://github.com/dariuszparys/raitung/issues/97).
 2. [Check compatibility with the previous release (#71)](https://github.com/dariuszparys/blattkern/issues/71).
-   Start before 1.0 with API comparisons, a previously compiled consumer and fixtures from earlier
-   writers. Check attachment identity, page evidence and archival updates independently.
+   [Package verification](docs/TECHNICAL-SPEC.md#previous-release-compatibility) compares the packed
+   API and runs one consumer compiled against the previous stable version with both libraries.
 
 ## 0.7.0 Reader compatibility and page evidence
 
@@ -27,9 +27,7 @@ Blattkern ships on its own schedule. Applications decide when to adopt a version
 
 ## 1.0.0 Compatibility across releases
 
-Publish the compatibility policy alongside the [supported features](src/Blattkern/README.md). Cover the public .NET API, CLI output and exit codes, error codes, resource limits and deterministic writing. State which changes require a major version.
-
-Before tagging 1.0, verify the policy with the [compatibility checks](#independent-releases) and the [cross-platform package checks](tests/reports/README.md). Publish the performance baseline.
+Before tagging 1.0, review the [compatibility policy](src/Blattkern/README.md#compatibility-across-releases) against the [previous release checks](#independent-releases) and the [cross-platform package checks](tests/reports/README.md). Publish the performance baseline.
 
 ## Completed work
 

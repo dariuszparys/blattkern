@@ -30,11 +30,15 @@ dotnet add package Blattkern
 
 This installs the latest published version. The package README covers the library API, supported input and limits. [Blattkern on NuGet](https://www.nuget.org/packages/Blattkern) · [Package README](src/Blattkern/README.md)
 
+Before upgrading, see [compatibility across releases](src/Blattkern/README.md#compatibility-across-releases). Package verification checks the packed API and runs a consumer compiled against the previous stable release with both libraries. The [compatibility reports](docs/TECHNICAL-SPEC.md#previous-release-compatibility) show what each library read and which updates it accepted.
+
 To test the package of a particular commit, open a successful **Package verification** run for it and download **Blattkern-package** under **Artifacts**. The Windows x64 runner creates the `.nupkg` and `.snupkg` once. Windows x64, Linux x64 and macOS arm64 then verify the SHA-256 and test the package with JIT and Native AOT. Each platform uploads its own consumer report. The artifact includes `SHA256SUMS`; you can compare it with `Get-FileHash *.nupkg -Algorithm SHA256` in PowerShell or run `shasum -a 256 -c SHA256SUMS` on macOS. [Workflow runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml) · [Technical specification](docs/TECHNICAL-SPEC.md)
 
 ## Publish a release
 
-Update `Version` and `PackageReleaseNotes` in `src/Blattkern/Blattkern.csproj`, merge the change, then push a matching `v<version>` tag. The [release workflow](.github/workflows/release.yml) checks the version, runs package verification for that tag and pushes the verified Windows-built package to nuget.org through Trusted Publishing.
+Update `Version` and `PackageReleaseNotes` in `src/Blattkern/Blattkern.csproj`. Explain any intentional changes to results, errors or limits, including the affected inputs and what callers should do. Keep the [comparison baseline](docs/TECHNICAL-SPEC.md#previous-release-compatibility) on the last published stable package until the new stable package is available on NuGet.
+
+Merge the change, then push a matching `v<version>` tag. The [release workflow](.github/workflows/release.yml) checks the version, runs package verification for that tag and pushes the verified Windows-built package to nuget.org through Trusted Publishing.
 
 After the NuGet push succeeds, the workflow publishes a [GitHub release](https://github.com/dariuszparys/blattkern/releases) for the same tag with the package notes, install command, links and GitHub-generated changelog. Prerelease versions such as `v0.6.0-beta.1` leave the latest stable release in place. NuGet indexing can take a few minutes.
 

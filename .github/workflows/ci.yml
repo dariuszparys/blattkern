@@ -82,12 +82,20 @@ jobs:
         run: |
           "$PYTHON" tests/smoke.py "$CLI"
           "$PYTHON" tests/writer_bounds.py "$CLI"
-      - name: Pack and checksum the library
+      - name: Pack the library, compare its public API and generate checksums
         if: runner.os == 'Windows'
         run: |
           dotnet pack src/Blattkern -c Release --no-build -o artifacts/package
           cd artifacts/package
           sha256sum --binary ./*.nupkg ./*.snupkg > SHA256SUMS
+      - name: Run a consumer compiled against the previous release with both packages
+        if: runner.os == 'Windows'
+        run: python tests/compatibility.py artifacts/package artifacts/compatibility
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && runner.os == 'Windows' && hashFiles('artifacts/compatibility/*.json') != ''
+        with:
+          name: Blattkern-compatibility
+          path: artifacts/compatibility/*.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'Windows'
         with:

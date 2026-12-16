@@ -5,6 +5,7 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax)
     private readonly PdfInspectionObjects objects = new(index, syntax);
     private readonly List<PdfPageEvidence> pages = [];
     private readonly Dictionary<PdfRef, PdfGlyphFont> fonts = [];
+    private readonly Dictionary<PdfRef, PdfDictionary> pageResources = [];
     private readonly HashSet<PdfRef> pagesVisited = [];
     private readonly HashSet<PdfRef> activeForms = [];
     private int glyphCount, unicodeLength;
@@ -53,7 +54,12 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax)
         var value = dictionary.Entries.GetValueOrDefault(key);
         if (value is PdfRef reference)
         {
+            // Archival updates can put the same resource reference on every page,
+            // bypassing the ancestor defaults below. Parse that dictionary once per walk.
+            if (key == "Resources" && pageResources.TryGetValue(reference, out var cached)) return new(cached);
             var target = objects.Indirect(reference);
+            if (key == "Resources" && target is { Value: PdfDictionary resources, StreamOffset: null })
+                pageResources.Add(reference, resources);
             if (target.Value is not PdfNull) return new(target.Value, target.StreamOffset != null);
         }
         else if (value is not (null or PdfNull)) return new(value);

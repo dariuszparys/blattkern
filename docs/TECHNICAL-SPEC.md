@@ -176,6 +176,25 @@ For extraction, compare `HybridPdf.Extract(byte[])` with a fresh document that s
 
 The optimized extractor passed both gates on the nine pinned PDFs under Release JIT on macOS arm64. Elapsed time was 30.08% of the pinned baseline and managed allocation on the calling thread was 36.14%, using the geometric means above. The release decision approves the existing opt-in Raitung pilot. [Measured results](../benchmarks/results/2026-12-08-optimized/summary.md) · [Raw samples](../benchmarks/results/2026-12-08-optimized/raw.csv) · [Release decision](../benchmarks/RELEASE-DECISION.md)
 
+### Previous release compatibility
+
+[The compatibility policy](../src/Blattkern/README.md#compatibility-across-releases) covers the public API, errors, resource limits, CLI and PDF results. Package verification compares the candidate with the last stable NuGet release pinned in [Blattkern.csproj](../src/Blattkern/Blattkern.csproj). Run from the repository root with an empty package directory.
+
+```sh
+dotnet build Blattkern.slnx -c Release
+dotnet pack src/Blattkern -c Release --no-build -o artifacts/package
+python3 tests/compatibility.py artifacts/package artifacts/compatibility
+```
+
+1. The SDK restores the exact `PackageValidationBaselineVersion` for development only. During pack it checks the candidate's public API against that archive, including parameter names.
+2. The [runner](../tests/compatibility.py) checks the published archive's SHA-256 and builds a [small consumer](../tests/Compatibility/Program.cs) once from that local package in an isolated restore. The first run writes a two-page PDF with an associated binary file. The second runs the same consumer on the same input after replacing only `Blattkern.dll` with the packed candidate. The runner checks the consumer hash and each process checks its loaded library, even when both package versions match.
+3. Both runs compare attachment registrations, keys, decoded bytes, XMP, glyphs and geometry before and after incremental updates. A separate padded-header PDF has a rotated image page, aliases and two files with the same name. Reading and ordinary appending succeed. Both archival modes refuse it before consuming the new payload or writing output. Synthetic profile and metadata bytes isolate API behavior. The [veraPDF checks](../tests/repair_conformance.py) separately verify conformance.
+4. The reports identify each package, library, consumer and input PDF by SHA-256. Results cover error codes, default and custom parser budgets, and cases at and just beyond the page, attachment and XMP limits. [CLI checks](../tests/smoke.py), [writer limits](../tests/writer_bounds.py), [corpus results](../fixtures/corpus/RESULTS.md) and [cross-platform determinism](../tests/reports/README.md) remain separate checks.
+
+CI prints a unified diff on a mismatch and saves both JSON reports in **Blattkern-compatibility**. Review any change against the supported inputs. For an intentional correction, test the specific old and new outcomes, keep the comparison for unaffected cases and explain the impact in `PackageReleaseNotes`. For example, 0.6.4 retained ordinary access to padded-header files while refusing archival updates.
+
+After a stable release reaches NuGet, advance `PackageValidationBaselineVersion` in [Blattkern.csproj](../src/Blattkern/Blattkern.csproj) and `BASELINE_SHA256` in the runner together. Verify the downloaded `.nupkg` with `dotnet nuget verify --all` and compute SHA-256 on that signed archive. Rerun the comparison before accepting the new baseline.
+
 ### Acceptance checklist
 
 - [x] **Reader.** Cover table, stream and hybrid xrefs, mixed and repeated revisions, a freed object shadowing an older definition, linearization, compressed Filespecs and all supported predictors. Include nested name trees, aliases, AF-only entries, duplicate display names, escaped and Unicode filenames, and a binary payload containing the literal bytes `endstream`. Verify exact decoded hashes. [Fixture and CLI checks](../tests/smoke.py) · [Discovery and handle checks](../tests/ReaderChecks/Program.cs)

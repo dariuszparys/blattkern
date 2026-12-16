@@ -7,6 +7,9 @@
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
     <Version>0.6.5</Version>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>0.6.5</PackageValidationBaselineVersion>
+    <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
     <PackageReleaseNotes>PDF/A-3 updates make inherited resources explicit on pages with content and reject retained streams without a separate line ending after the declared length. Ordinary reading, attachment extraction and the public API are unchanged.</PackageReleaseNotes>
     <Description>Dependency-free .NET 10 library for creating PDF pages with positioned text, embedded TrueType fonts and lines. Reads and updates embedded files, PDF/A-3 associated files and catalog XMP. Supports incremental updates and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>

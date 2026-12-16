@@ -87,6 +87,12 @@ def verify(executable):
     if data.count(reference) != 1:
         raise RuntimeError("Expected fixture Filespec was not found")
     with TemporaryDirectory() as temp_dir:
+        output = Path(temp_dir) / "missing.pdf"
+        expect_failure(run(executable, "list", "--json", output), 1, b"InputOutputError:")
+        expect_failure(run(executable, "append", source, "factur-x.xml", "text/xml", FIXTURES / "factur-x.xml",
+                           output), 3, b"DuplicateAttachment:")
+        if output.exists():
+            raise RuntimeError("A refused append published a file.")
         invalid = Path(temp_dir) / "stale-reference.pdf"
         invalid.write_bytes(data.replace(reference, b"/EF << /F 6 1 R"))
         expect_failure(extract(executable, invalid), 4, b"MalformedPdf:")

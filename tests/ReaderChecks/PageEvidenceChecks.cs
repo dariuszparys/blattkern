@@ -42,6 +42,8 @@ internal static class PageEvidenceChecks
             throw new InvalidDataException("Incorrect evidence for an image-only, unreadable or blank page.");
 
         CheckInheritance();
+        CheckResourceDictionaries();
+        CheckPageDiagnostics();
         CheckUnicodeMappings();
     }
 
@@ -101,6 +103,59 @@ internal static class PageEvidenceChecks
         if (siblings.ReadPageEvidence() is not [{ Error: PdfErrorCode.MalformedPdf },
             { Error: null, Rotation: 90, CropBox: { Right: 400, Top: 200 } }])
             throw new InvalidDataException("A bad inherited reference affected a sibling page.");
+    }
+
+    private static void CheckResourceDictionaries()
+    {
+        const string font = "/Font << /F1 7 0 R >>";
+        const string dictionary = $"<< {font} >>";
+        // A stream header can contain a usable font. Its dictionary alone must not supply page resources.
+        const string stream = $"<< {font} /Length 0 >>\nstream\n\nendstream";
+        foreach (string parent in new[] { dictionary, stream })
+        foreach (string entry in new[] { "", "/Resources null", "/Resources 8 0 R" })
+        {
+            using var pdf = PdfDocument.Open(TestPdfFile.Build([
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /MediaBox [0 0 300 500] /Resources 5 0 R /Kids [3 0 R 4 0 R] /Count 2 >>",
+                $"<< /Type /Page /Parent 2 0 R /Contents 6 0 R {entry} >>",
+                $"<< /Type /Page /Parent 2 0 R /Contents 6 0 R /Resources {dictionary} >>",
+                parent, TestPdfFile.Stream("BT /F1 12 Tf (Invoice) Tj ET"),
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "null"
+            ]));
+            var pages = pdf.ReadPageEvidence();
+            if (pages.Count != 2 || pages[1].Error != null || string.Concat(pages[1].Glyphs.Select(g => g.Unicode)) != "Invoice")
+                throw new InvalidDataException("A valid resource override lost its text.");
+            if (parent == stream)
+            {
+                if (pages[0] is not { Error: PdfErrorCode.MalformedPdf, Glyphs.Count: 0, ImageCount: 0 })
+                    throw new InvalidDataException($"Accepted a stream as inherited page resources for '{entry}'.");
+            }
+            else if (pages[0].Error != null || !pages[0].Glyphs.SequenceEqual(pages[1].Glyphs))
+                throw new InvalidDataException($"Lost a valid indirect resource dictionary for '{entry}'.");
+        }
+    }
+
+    private static void CheckPageDiagnostics()
+    {
+        // Neither the blank page nor the inline image needs a named resource.
+        foreach (string entry in new[] { "/Resources 5", "/Resources 7 0 R", "/Resources 8 0 R",
+            "/Rotate 0.0", "/Rotate 0.5", "/Rotate 8 0 R" })
+        {
+            using var pdf = PdfDocument.Open(TestPdfFile.Build([
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /MediaBox [0 0 300 500] /Rotate 90 /Resources << >> /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+                $"<< /Type /Page /Parent 2 0 R {entry} >>",
+                $"<< /Type /Page /Parent 2 0 R {entry} /Contents 6 0 R >>",
+                "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>",
+                TestPdfFile.Stream("BI /W 1 /H 1 /BPC 8 /CS /G ID x EI"),
+                TestPdfFile.Stream(""), "/Wrong"
+            ]));
+            if (pdf.ReadPageEvidence() is not [
+                { Error: PdfErrorCode.MalformedPdf, Glyphs.Count: 0, ImageCount: 0 },
+                { Error: PdfErrorCode.MalformedPdf, Glyphs.Count: 0, ImageCount: 0 },
+                { Error: null, Rotation: 90, ImageCount: 1 }])
+                throw new InvalidDataException($"Incorrect page diagnostics for {entry}.");
+        }
     }
 
     private static void CheckUnicodeMappings()

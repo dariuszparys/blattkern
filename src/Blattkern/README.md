@@ -100,7 +100,11 @@ Refusals distinguish unavailable bytes, prohibited embedding, unsupported fonts,
 
 ## Read page text positions
 
-Starting with 0.6.3, a literal null or a reference to null in `/Resources`, `/MediaBox`, `/CropBox` or `/Rotate` inherits the nearest non-null value in the page tree. Without a crop box, the media box defines the visible area.
+Starting with 0.6.3, a literal null or a reference to null in `/Resources`, `/MediaBox`, `/CropBox` or `/Rotate` inherits the nearest non-null value in the page tree. Without a crop box, the media box defines the visible area. Missing rotation defaults to zero.
+
+`ReadPageEvidence` also checks non-null values more strictly in 0.6.3. A supplied `/Rotate` must be an integer multiple of 90. For example, `/Rotate 0` is valid and `/Rotate 0.0` is a real number that fails the check. A supplied `/Resources` must resolve to a dictionary. A stream is invalid even if its header contains fonts. These checks also apply to blank pages and inline images that use no named resources.
+
+Check `PdfPageEvidence.Error` before using a page. An invalid rotation or resource value sets `MalformedPdf` on that page, with an empty glyph list, zero images and default geometry. Other pages remain available. A document-wide parser limit still causes `ReadPageEvidence` to throw `PdfException` with `LimitExceeded`.
 
 `ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. If an Identity-H code lacks a ToUnicode entry or a simple font uses an unrecognized glyph name, the reader substitutes U+FFFD and sets `HasUnicodeMapping` to false. Its position and dimensions are still available. It reports glyph positions, not lines or reading order.
 

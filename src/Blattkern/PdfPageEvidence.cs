@@ -20,13 +20,17 @@ public readonly record struct PdfPageGlyph(string Unicode, PdfPagePoint Start, P
     public bool HasUnicodeMapping { get; init; } = true;
 }
 
-/// <summary>Owned page evidence. A failed page has an empty glyph list and its own diagnostic.</summary>
+/// <summary>Owned page evidence. Check Error before using the page. A failed page has a diagnostic,
+/// default geometry, an empty glyph list and an image count of zero.</summary>
 public sealed record PdfPageEvidence(int Number, PdfPageBounds CropBox, int Rotation, IReadOnlyList<PdfPageGlyph> Glyphs,
     int ImageCount, PdfErrorCode? Error, string? ErrorMessage = null);
 
 public sealed partial class PdfDocument
 {
     /// <summary>Reads glyphs and image occurrences in painting order without rasterizing images or performing OCR.</summary>
+    /// <remarks>Page properties inherit through literal and indirect nulls. A supplied rotation must be an
+    /// integer multiple of 90 and page resources must be a dictionary. Invalid values produce a MalformedPdf
+    /// diagnostic on the affected page, even when it uses no named resources.</remarks>
     public IReadOnlyList<PdfPageEvidence> ReadPageEvidence(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);

@@ -13,14 +13,14 @@ ROOT = Path(__file__).resolve().parents[1]
 CARRIER = ROOT / "pilot/fixtures/carrier.pdf"
 
 
-def append_fixture_objects(data, objects):
+def append_fixture_objects(data, objects, prefix=b""):
     """Append to the pinned pilot carrier. Preserve its catalog, information and document ID."""
     previous = int(re.findall(rb"startxref\s+(\d+)", data)[-1])
     output = bytearray(data + b"\n")
     offsets = {}
     for number, body in sorted(objects.items()):
         offsets[number] = len(output)
-        output.extend(f"{number} 0 obj\n".encode() + body + b"\nendobj\n")
+        output.extend(prefix + f"{number} 0 obj\n".encode() + body + b"\nendobj\n")
     xref = len(output)
     output.extend(b"xref\n")
     for number, offset in offsets.items():
@@ -88,7 +88,7 @@ def compare_font_rasters(original, fixed, font):
     assert original.with_suffix(".pgm").read_bytes() == fixed.with_suffix(".pgm").read_bytes()
 
 
-def check_null_entries(output, carrier):
+def check_inspection(output, carrier):
     catalog = dictionary(2)
     # Literal nulls match omission. An indirect null still triggers the corresponding veraPDF rule.
     cases = {
@@ -102,7 +102,8 @@ def check_null_entries(output, carrier):
         "xfa-indirect-null": (b"/AcroForm << /Fields [] /XFA 25 0 R >>", "6.4.2"),
         "xfa-array": (b"/AcroForm << /Fields [] /XFA [] >>", "6.4.2"),
     }
-    findings = {None: "", "6.5.2": "ForbiddenAction", "6.4.2": "DigitallySigned,ForbiddenFormSetting"}
+    findings = {None: "", "6.5.2": "ForbiddenAction", "6.4.2": "DigitallySigned,ForbiddenFormSetting",
+                "6.1.2": "UnsupportedHeader", "6.1.9": "UnsupportedFeature"}
     expected = {}
     for name, (entry, clause) in cases.items():
         path = output / f"{name}.pdf"
@@ -114,19 +115,48 @@ def check_null_entries(output, carrier):
             data = append_fixture_objects(carrier, changes)
         path.write_bytes(data)
         expected[path.name] = {clause} if clause else set()
+
+    # QDF puts a comment and a blank line after the binary marker. Use one byte of that
+    # blank line for CRLF so every object offset stays fixed across all three headers.
+    qdf = subprocess.check_output(["qpdf", "--qdf", "--object-streams=disable", "--stream-data=preserve", CARRIER, "-"])
+    assert qdf.startswith(b"%PDF-1.7\n%") and b"\n%QDF-1.0\n\n" in qdf[:32]
+    tail = qdf[9:].replace(b"\n%QDF-1.0\n\n", b"\n%QDF-1.0\n", 1)
+    for label, ending in (("crlf", b"\r\n"), ("space", b" \n"), ("tab", b"\t\n")):
+        path = output / f"header-{label}.pdf"
+        path.write_bytes(qdf[:8] + ending + tail)
+        expected[path.name] = set() if label == "crlf" else {"6.1.2"}
+
+    # Keep offsets fixed. The row can point to the LF before an object. Its number must
+    # start a line, and the token separators and both delimiters have their own rules.
+    control = append_fixture_objects(carrier, {25: stream(b"<< >>", b"q Q"), 26: b"<< >>"}, b"\n")
+    for label, original, replacement, valid in (
+        ("lf", b"\n25 0 obj\n", b"\n25 0 obj\n", True),
+        ("tabs", b"\n25 0 obj\n", b"\n25\t0\tobj\n", True),
+        ("space", b"\n25 0 obj\n", b" 25 0 obj\n", False),
+        ("number", b"\n25 0 obj\n", b"25  0 obj\n", False),
+        ("generation", b"\n25 0 obj\n", b"25 0  obj\n", False),
+        ("after-obj", b"\n25 0 obj\n", b"\n25 0 obj ", False),
+        ("before-endobj", b"endstream\nendobj\n\n26", b"endstream endobj\n\n26", False),
+        ("after-endobj", b"endstream\nendobj\n\n26", b"endstream\nendobj \n26", False),
+    ):
+        assert control.count(original) == 1 and len(original) == len(replacement)
+        path = output / f"object-{label}.pdf"
+        path.write_bytes(control.replace(original, replacement))
+        expected[path.name] = set() if valid else {"6.1.9"}
+
     actual = subprocess.check_output(["dotnet", "run", "--project", ROOT / "tests/ReaderChecks", "-c", "Release",
                                       "--no-build", "--", "--inspect-carriers", *(output / name for name in expected)],
                                      text=True).splitlines()
-    assert len(actual) == len(cases), actual
-    for (name, (_, clause)), result in zip(cases.items(), actual):
-        assert result == findings[clause], (name, result)
+    assert len(actual) == len(expected), actual
+    for (name, clauses), result in zip(expected.items(), actual):
+        assert result == findings[next(iter(clauses), None)], (name, result)
     return expected
 
 
 def main(output):
     output.mkdir(parents=True, exist_ok=True)
     carrier = CARRIER.read_bytes()
-    expected = check_null_entries(output, carrier)
+    expected = check_inspection(output, carrier)
     for name, (rule, changes) in cases().items():
         original, fixed = (output / f"{name}-{suffix}.pdf" for suffix in ("original", "fixed"))
         original.write_bytes(append_fixture_objects(carrier, changes))
@@ -158,7 +188,10 @@ def main(output):
         clauses = expected.pop(name)
         validation = job.find("validationReport")
         assert validation is not None and validation.get("isCompliant") == ("false" if clauses else "true"), name
+        assert validation.get("jobEndStatus") == "normal" and validation.get("profileName") == "PDF/A-3b validation profile", name
         assert {rule.get("clause") for rule in validation.findall(".//rule")} == clauses, name
+        if clauses & {"6.1.2", "6.1.9"}:
+            assert {rule.get("testNumber") for rule in validation.findall(".//rule")} == {"1"}, name
     assert not expected, expected
 
 

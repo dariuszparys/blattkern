@@ -5,7 +5,16 @@ if (args is ["--inspect-carriers", .. var paths])
     foreach (string inputPath in paths)
     {
         using var candidate = PdfDocument.Open(inputPath);
-        Console.WriteLine(string.Join(",", candidate.InspectPdfA3Carrier().Findings.Select(f => f.Kind)));
+        try
+        {
+            var report = candidate.InspectPdfA3Carrier();
+            Console.WriteLine(report.HasPdfA3Header ? string.Join(",", report.Findings.Select(f => f.Kind)) : "UnsupportedHeader");
+        }
+        catch (PdfException error) when (error.Code == PdfErrorCode.UnsupportedFeature &&
+            error.Message.Contains("6.1.9", StringComparison.Ordinal))
+        {
+            Console.WriteLine(error.Code);
+        }
     }
     return;
 }

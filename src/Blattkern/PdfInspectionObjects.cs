@@ -1,12 +1,28 @@
 namespace Blattkern;
 
 // All lookups and stream decodes in one inspection share the same operation budget.
-internal sealed class PdfInspectionObjects(PdfIndex index, PdfSyntax syntax)
+internal sealed class PdfInspectionObjects(PdfIndex index, PdfSyntax syntax, HashSet<int>? invalidSpacing = null)
 {
     internal PdfRef Root => index.Root;
     internal PdfSyntax Syntax => syntax;
     internal IEnumerable<PdfRef> LiveReferences() => index.LiveReferences();
     internal PdfIndirect Indirect(PdfRef reference) => index.Resolve(reference, syntax);
+    internal List<PdfValue> EmbeddedFileEntries { get; } = [];
+
+    internal PdfIndirect InspectObject(PdfRef reference)
+    {
+        var obj = index.Resolve(reference, syntax, invalidSpacing);
+        // Conversion supplies missing relationships even on standalone Filespecs. Remember
+        // just /EF for stream normalization, without rereading the file's other metadata.
+        if (invalidSpacing is not null && obj.StreamOffset is null && obj.Value is PdfDictionary dictionary &&
+            dictionary.Entries.GetValueOrDefault("EF") is { } files and not PdfNull)
+        {
+            if (dictionary.Entries.GetValueOrDefault("AFRelationship") is null or PdfNull)
+                invalidSpacing.Remove(reference.Number);
+            EmbeddedFileEntries.Add(files);
+        }
+        return obj;
+    }
 
     internal PdfValue? Resolve(PdfValue? value) =>
         value is PdfRef reference ? Indirect(reference).Value : value;

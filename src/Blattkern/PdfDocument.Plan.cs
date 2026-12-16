@@ -66,16 +66,16 @@ public sealed partial class PdfDocument
             unicodeName = new PdfString(bytes);
         }
 
-        var plan = new AttachmentPlan(this, syntax, ascii ? fileName : unicodeName!);
-        return plan.Build(catalog, fileName, unicodeName, request, options, content, checksum);
+        var plan = new AttachmentPlan(this, syntax);
+        return plan.Build(catalog, ascii ? fileName : unicodeName!, fileName, unicodeName, request, options, content, checksum);
     }
 
-    private sealed partial class AttachmentPlan(PdfDocument document, PdfSyntax syntax, PdfString key)
+    private sealed partial class AttachmentPlan(PdfDocument document, PdfSyntax syntax)
     {
         private readonly List<PdfWriteObject> objects = [];
         private long nextNumber = document.index.Size;
 
-        public IReadOnlyList<PdfWriteObject> Build(PdfDictionary catalog, PdfString fileName, PdfString? unicodeName,
+        public IReadOnlyList<PdfWriteObject> Build(PdfDictionary catalog, PdfString key, PdfString fileName, PdfString? unicodeName,
             PdfAttachmentRequest request, PdfWriteOptions options, ReadOnlyMemory<byte> content, byte[]? checksum)
         {
             var stream = new Dictionary<string, PdfValue>
@@ -120,7 +120,7 @@ public sealed partial class PdfDocument
             var fileRef = Add(new PdfDictionary(file));
 
             if (options.Conversion is { } conversion)
-                return ConvertCarrier(catalog, fileRef, conversion, options.ReplacementXmp!.Value);
+                return ConvertCarrier(catalog, key, fileRef, conversion, options.ReplacementXmp!.Value);
 
             var originalNames = Entry(catalog, "Names");
             var names = originalNames == null ? new PdfDictionary(new Dictionary<string, PdfValue>()) : document.Dictionary(originalNames, syntax);
@@ -133,7 +133,7 @@ public sealed partial class PdfDocument
             else
             {
                 new AttachmentDiscovery(document, syntax, syntax.Cancellation).ValidateTree(originalTree);
-                updatedTree = Insert(originalTree, fileRef, root: true);
+                updatedTree = Insert(originalTree, key, fileRef, root: true);
             }
 
             var changedCatalog = new Dictionary<string, PdfValue>(catalog.Entries);
@@ -167,7 +167,7 @@ public sealed partial class PdfDocument
 
         // Copy the chosen branch so other uses of shared indirect dictionaries and
         // arrays still see their original contents. Sibling references stay intact.
-        private PdfValue Insert(PdfValue original, PdfRef fileRef, bool root)
+        private PdfValue Insert(PdfValue original, PdfString key, PdfRef fileRef, bool root)
         {
             syntax.Cancellation.ThrowIfCancellationRequested();
             var node = document.Dictionary(original, syntax);
@@ -189,7 +189,7 @@ public sealed partial class PdfDocument
                     if (Compare(key, high) <= 0) last = middle;
                     else first = middle + 1;
                 }
-                children[first] = Insert(children[first], fileRef, root: false);
+                children[first] = Insert(children[first], key, fileRef, root: false);
                 changed["Kids"] = CopyOnWrite(kids, new PdfArray(children));
             }
             else

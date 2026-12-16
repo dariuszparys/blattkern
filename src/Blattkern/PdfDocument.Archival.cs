@@ -4,55 +4,30 @@ namespace Blattkern;
 
 public sealed partial class PdfDocument
 {
+    private void CheckPdfA3ObjectSpacing(HashSet<int> invalidSpacing, IReadOnlyList<PdfWriteObject> revisions)
+    {
+        // Both attachment paths replace the catalog. Only definitions that survive the update matter.
+        invalidSpacing.Remove(index.Root.Number);
+        if (invalidSpacing.Count == 0) return;
+        foreach (var obj in revisions) invalidSpacing.Remove(obj.Reference.Number);
+        if (invalidSpacing.Count != 0)
+            throw Unsupported(FormattableString.Invariant($"Object number {invalidSpacing.Min()} has spacing around its delimiters that PDF/A-3 forbids (6.1.9)."));
+    }
+
     private sealed partial class AttachmentPlan
     {
-        private IReadOnlyList<PdfWriteObject> ConvertCarrier(PdfDictionary catalog, PdfRef addition,
+        private IReadOnlyList<PdfWriteObject> ConvertCarrier(PdfDictionary catalog, PdfString key, PdfRef addition,
             PdfA3ConversionOptions conversion, ReadOnlyMemory<byte> packet)
         {
             var changed = new Dictionary<string, PdfValue>(catalog.Entries);
-            var fixedSpecs = new HashSet<PdfRef>();
-            var fixedStreams = new HashSet<PdfRef>();
-            var treeNodes = new HashSet<PdfRef>();
-            var pairs = new List<(PdfString Key, PdfValue File)>();
             long availableForCopies = PdfIndex.MaxPdfBytes - syntax.Length - packet.Length -
                 objects.Sum(obj => (long)(obj.Data?.Length ?? 0));
+            var invalidSpacing = new HashSet<int>();
+            var (associated, pairs, names) = NormalizeExistingFiles(catalog, availableForCopies, invalidSpacing);
+            document.CheckPdfA3ObjectSpacing(invalidSpacing, objects);
             var oldAf = Entry(catalog, "AF");
-            List<PdfValue> associated = oldAf is null ? [] : Array(oldAf).Items.ToList();
-            var registered = associated.OfType<PdfRef>().ToHashSet();
-
-            bool promotedAssociation = false;
-            for (int i = 0; i < associated.Count; i++)
-            {
-                if (associated[i] is PdfDictionary direct && Entry(direct, "EF") is not null)
-                {
-                    associated[i] = Add(Normalize(direct));
-                    promotedAssociation = true;
-                }
-            }
-            if (promotedAssociation && oldAf is PdfRef afReference)
-                objects.Add(new PdfWriteObject(afReference, new PdfArray(associated.ToArray())));
-
             var oldNames = Entry(catalog, "Names");
-            var names = oldNames is null ? new PdfDictionary(new Dictionary<string, PdfValue>()) : document.Dictionary(oldNames, syntax);
             var tree = Entry(names, "EmbeddedFiles");
-            if (tree is not null)
-            {
-                var normalized = VisitTree(tree, 1);
-                if (!ReferenceEquals(normalized, tree) && oldNames is PdfRef namesReference)
-                    objects.Add(new PdfWriteObject(namesReference, Set(names, "EmbeddedFiles", normalized)));
-            }
-
-            // Include Filespecs reachable through annotations and standalone Filespecs. PDF/A validators
-            // also inspect live objects which the catalog no longer references.
-            foreach (var reference in document.index.LiveReferences())
-            {
-                syntax.Cancellation.ThrowIfCancellationRequested();
-                if (fixedSpecs.Contains(reference)) continue;
-                var obj = document.index.Resolve(reference, syntax);
-                if (obj.StreamOffset is null && obj.Value is PdfDictionary spec && Entry(spec, "EF") is not null)
-                    Associate(Fix(reference, spec));
-            }
-
             pairs.Add((key, addition));
             pairs.Sort((a, b) => Compare(a.Key, b.Key));
             var sorted = new List<PdfValue>(checked(2 * pairs.Count));
@@ -85,6 +60,67 @@ public sealed partial class PdfDocument
                 changed["Version"] = new PdfName("1.7");
             objects.Add(new PdfWriteObject(document.index.Root, new PdfDictionary(changed)));
             return objects;
+        }
+
+        public IReadOnlyList<PdfWriteObject> ExistingFileRevisions(IEnumerable<PdfValue> fileEntries)
+        {
+            NormalizeExistingFiles(document.Dictionary(document.index.Root, syntax), 0, preview: fileEntries);
+            return objects;
+        }
+
+        private (List<PdfValue> Associated, List<(PdfString Key, PdfValue File)> Pairs, PdfDictionary Names)
+            NormalizeExistingFiles(PdfDictionary catalog, long availableForCopies, HashSet<int>? invalidSpacing = null,
+                IEnumerable<PdfValue>? preview = null)
+        {
+            var fixedSpecs = new HashSet<PdfRef>();
+            var fixedStreams = new HashSet<PdfRef>();
+            var treeNodes = new HashSet<PdfRef>();
+            var pairs = new List<(PdfString Key, PdfValue File)>();
+            var oldAf = Entry(catalog, "AF");
+            List<PdfValue> associated = oldAf is null ? [] : Array(oldAf).Items.ToList();
+            var registered = associated.OfType<PdfRef>().ToHashSet();
+
+            bool promotedAssociation = false;
+            for (int i = 0; i < associated.Count; i++)
+            {
+                if (associated[i] is PdfDictionary direct && Entry(direct, "EF") is not null)
+                {
+                    associated[i] = Add(Normalize(direct));
+                    promotedAssociation = true;
+                }
+            }
+            if (promotedAssociation && oldAf is PdfRef afReference)
+                objects.Add(new PdfWriteObject(afReference, new PdfArray(associated.ToArray())));
+
+            var oldNames = Entry(catalog, "Names");
+            var names = oldNames is null ? new PdfDictionary(new Dictionary<string, PdfValue>()) : document.Dictionary(oldNames, syntax);
+            var tree = Entry(names, "EmbeddedFiles");
+            if (tree is not null)
+            {
+                var normalized = VisitTree(tree, 1);
+                if (!ReferenceEquals(normalized, tree) && oldNames is PdfRef namesReference)
+                    objects.Add(new PdfWriteObject(namesReference, Set(names, "EmbeddedFiles", normalized)));
+            }
+
+            // Inspection has already visited every indirect file specification. Reuse its /EF entries.
+            if (preview is not null)
+            {
+                foreach (var entry in preview) NormalizeStreams(entry);
+            }
+            else
+            {
+                // Include Filespecs reachable through annotations and standalone Filespecs.
+                foreach (var reference in document.index.LiveReferences())
+                {
+                    syntax.Cancellation.ThrowIfCancellationRequested();
+                    if (fixedSpecs.Contains(reference)) continue;
+                    var obj = document.index.Resolve(reference, syntax, invalidSpacing);
+                    if (obj.StreamOffset is null && obj.Value is PdfDictionary spec && Entry(spec, "EF") is not null)
+                        Associate(Fix(reference, spec));
+                }
+            }
+
+            return (associated, pairs, names);
 
             void Associate(PdfRef reference)
             {
@@ -103,15 +139,30 @@ public sealed partial class PdfDocument
 
             PdfDictionary Normalize(PdfDictionary spec)
             {
-                var files = document.Dictionary(Entry(spec, "EF")!, syntax);
+                NormalizeStreams(Entry(spec, "EF")!);
+                return Entry(spec, "AFRelationship") is null ? Set(spec, "AFRelationship", new PdfName("Unspecified")) : spec;
+            }
+
+            void NormalizeStreams(PdfValue entry)
+            {
+                syntax.Cancellation.ThrowIfCancellationRequested();
+                var files = document.Dictionary(entry, syntax);
                 foreach (var stream in files.Entries.Values.OfType<PdfRef>())
                 {
+                    syntax.Cancellation.ThrowIfCancellationRequested();
                     if (!fixedStreams.Add(stream)) continue;
                     var obj = document.index.Resolve(stream, syntax);
                     if (obj.StreamOffset is not { } offset || obj.Value is not PdfDictionary header)
                         throw Malformed("An embedded file is not a stream.");
                     if (Entry(header, "F") is not null) throw Unsupported("External embedded-file data is unsupported.");
                     if (Entry(header, "Subtype") is not null) continue;
+                    var replacement = Set(header, "Subtype", new PdfName("application/octet-stream"));
+                    if (preview is not null)
+                    {
+                        // Inspection needs the object number only. Never copy embedded data for a preview.
+                        objects.Add(new PdfWriteObject(stream, replacement));
+                        continue;
+                    }
                     long size = PdfStreams.Integer(header, "Length", r => document.index.Resolve(r, syntax));
                     if (size < 0) throw Malformed("Negative embedded stream length.");
                     if (size > PdfStreams.MaxDecodedBytes || size > availableForCopies)
@@ -122,10 +173,8 @@ public sealed partial class PdfDocument
                     var encoded = document.input is ReadOnlyPdfMemory borrowed
                         ? borrowed.Bytes.Slice(checked((int)offset), (int)size)
                         : syntax.ReadBytes(offset, (int)size);
-                    objects.Add(new PdfWriteObject(stream, Set(header, "Subtype", new PdfName("application/octet-stream")),
-                        encoded));
+                    objects.Add(new PdfWriteObject(stream, replacement, encoded));
                 }
-                return Entry(spec, "AFRelationship") is null ? Set(spec, "AFRelationship", new PdfName("Unspecified")) : spec;
             }
 
             PdfValue VisitTree(PdfValue token, int depth)
@@ -183,7 +232,8 @@ public sealed partial class PdfDocument
                         throw new PdfException(PdfErrorCode.LimitExceeded, "Flattened EmbeddedFiles tree exceeds the object item limit.");
                     if (items[i] is not PdfString name) throw Malformed("Expected an EmbeddedFiles key string.");
                     var file = items[i + 1];
-                    var spec = document.Dictionary(file, syntax);
+                    if (preview is not null && file is PdfRef) continue;
+                    var spec = document.Dictionary(file, syntax, invalidSpacing);
                     if (Entry(spec, "EF") is not null)
                     {
                         var shared = file is PdfRef existing ? Fix(existing, spec) : Add(Normalize(spec));

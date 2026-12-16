@@ -174,16 +174,16 @@ public sealed partial class PdfDocument : IDisposable
         if (!leaveOpen) input.Dispose();
     }
 
-    private PdfValue Value(PdfValue value, PdfSyntax syntax)
+    private PdfValue Value(PdfValue value, PdfSyntax syntax, HashSet<int>? invalidSpacing = null)
     {
         if (value is not PdfRef reference) return value;
-        var obj = index.Resolve(reference, syntax);
+        var obj = index.Resolve(reference, syntax, invalidSpacing);
         if (obj.StreamOffset.HasValue) throw Malformed("Unexpected stream object.");
         return obj.Value;
     }
 
-    private PdfDictionary Dictionary(PdfValue value, PdfSyntax syntax) =>
-        Value(value, syntax) as PdfDictionary ?? throw Malformed("Expected a PDF dictionary.");
+    private PdfDictionary Dictionary(PdfValue value, PdfSyntax syntax, HashSet<int>? invalidSpacing = null) =>
+        Value(value, syntax, invalidSpacing) as PdfDictionary ?? throw Malformed("Expected a PDF dictionary.");
 
     private string? OptionalName(PdfDictionary dict, string key, PdfSyntax syntax) =>
         dict.Entries.GetValueOrDefault(key) is { } value and not PdfNull

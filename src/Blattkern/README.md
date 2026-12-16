@@ -118,7 +118,11 @@ Inspection throws `PdfException` with `UnsupportedFeature` for invalid object sp
 
 During PDF/A-3 inspection, a literal `null` for catalog `/AA` or AcroForm `/XFA` has the same effect as omitting the entry. A reference to a null object still triggers a finding for either key.
 
-Always validate the finished PDF. For example, page evidence can resolve a named font or image inherited from a parent, while PDF/A-3 requires the page to declare the resources its content uses.
+Starting with 0.6.5, both `Conversion` and `IsPdfA3` give pages with content an explicit reference to their nearest inherited `/Resources` dictionary. This covers missing entries, literal nulls and references to null. Pages that already supply their own resources keep them. The update preserves the page content streams. Inspection uses the same inheritance rules, so an inherited resource alone produces no finding.
+
+PDF/A-3 requires CR, LF or CRLF between the declared stream data and `endstream`. For example, `q Q\nendstream` needs `/Length 3`. A length of 4 includes the only line ending. Inspection and both archival modes throw `PdfException` with `UnsupportedFeature` if such a stream would survive the update. Conversion can supply a new delimiter when it already has to rewrite an embedded stream with a missing `/Subtype`. It preserves every declared byte.
+
+Always validate the finished PDF.
 
 | Area | Supported |
 | --- | --- |

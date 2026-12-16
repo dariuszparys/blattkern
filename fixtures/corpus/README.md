@@ -4,7 +4,7 @@ This corpus holds 32 PDFs written by independent producers, including pdfTeX, Li
 
 ## Results
 
-Of the 32 fixtures, 24 pass every reader operation and 3 return only documented refusals. The other 5 produce an unexpected result. [Results by fixture and operation](RESULTS.md)
+Of the 32 fixtures, 20 pass every reader operation and 7 return only documented refusals. The other 5 produce an unexpected result. [Results by fixture and operation](RESULTS.md)
 
 Each unexpected result is a `MalformedPdf` error for a file that qpdf and pypdf read. The results are published as observed. The manifest keeps the independent expectation.
 
@@ -34,7 +34,7 @@ The check opens each fixture from a path, from memory and from a stream, and run
 | XMP | `TryCopyCatalogXmpTo` | Byte length and SHA-256 of the catalog packet, or no packet |
 | Information | `ReadInformation` | Title, author, subject, keywords, creator and producer |
 | Pages | `ReadPageEvidence` | Page count, no page diagnostics, and the glyphs of selected pages spell a known phrase |
-| Inspection | `InspectPdfA3Carrier` | The inspection completes. The finding kinds are listed as observations. |
+| Inspection | `InspectPdfA3Carrier` | Inspection completes or returns a documented refusal. The finding kinds are listed as observations. |
 | Inputs | `PdfDocument.Open` from memory and from a stream | Every operation gives the same outcome as from a path. |
 | Empty password | `OpenReadOnlyWithEmptyPassword` | Runs for the two encrypted fixtures, which are outside the supported profile. |
 
@@ -50,7 +50,9 @@ The expected results come from qpdf and pypdf, not from Blattkern. They were rec
 
 The verifier walks the EmbeddedFiles name tree in stored order, then the catalog `/AF` array. Multiple references to the same indirect file specification count once. When a specification has no embedded payload, the verifier also records the full ordered `fileSpecifications` list and sets that specification's `sha256` to null.
 
-A refusal counts as documented only when the manifest names the error code and quotes the documentation that announces it. The corpus has three such inputs: two encrypted PDFs and one PDF that starts 656 bytes into the file. Everything else that differs from the expectation is reported as unexpected.
+A refusal counts as documented only when the manifest names the error code and quotes the documentation that announces it. Two encrypted PDFs and one PDF that starts 656 bytes into the file are refused at open.
+
+Four other files remain readable but fail PDF/A-3 inspection. The pinned veraPDF 3b profile confirms clause 6.1.7.1 test 1 on `qpdf-attach-example`, `qpdf-duplicate-names` and `qpdf-unicode-filename` because stream lengths include the final line ending. In `reportlab-inline-image` there is no line ending before `endstream` (test 2). The manifest retains all original reading and extraction expectations.
 
 To recompute the expectations, install both tools and run the verification script from the repository root. The script prints each value that differs from the manifest.
 

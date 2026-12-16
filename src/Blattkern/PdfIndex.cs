@@ -168,7 +168,7 @@ internal sealed class PdfIndex
     internal bool HasPdfA3Header(PdfSyntax syntax) =>
         HeaderVersion < 20 && syntax.ReadSpan(8, 1)[0] is 10 or 13 && syntax.HasBinaryMarker(SecondLineOffset, strict: true);
 
-    internal void CheckPdfA3ObjectSpacing(PdfSyntax syntax, HashSet<int> invalidSpacing)
+    internal void CheckPdfA3ObjectSpacing(PdfSyntax syntax, Dictionary<int, PdfA3Delimiter> invalidSpacing)
     {
         // An update of an existing PDF/A-3 file has no conversion pass over live objects.
         foreach (var (number, entry) in entries)
@@ -430,10 +430,10 @@ internal sealed class PdfIndex
             .OrderBy(pair => pair.Key)
             .Select(pair => new PdfRef(pair.Key, pair.Value.Kind == EntryKind.Direct ? pair.Value.Second : 0));
 
-    internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, HashSet<int>? invalidSpacing = null) =>
+    internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null) =>
         Resolve(reference, syntax, entries, invalidSpacing);
 
-    private PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries, HashSet<int>? invalidSpacing = null)
+    private PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null)
     {
         using var guard = syntax.EnterReference(reference);
         if (!entries.TryGetValue(reference.Number, out var entry))
@@ -445,8 +445,8 @@ internal sealed class PdfIndex
             {
                 // Use the declared stream length, never a search for keywords in the payload.
                 long length = PdfStreams.Integer((PdfDictionary)obj.Value, "Length", target => Resolve(target, syntax, entries));
-                if (!syntax.VerifyStreamEnd(offset, length, checkSpacing: true))
-                    invalidSpacing.Add(reference.Number);
+                if (syntax.VerifyStreamEnd(offset, length, checkSpacing: true) is { } delimiter)
+                    invalidSpacing[reference.Number] = delimiter;
             }
             return obj;
         }
@@ -460,7 +460,7 @@ internal sealed class PdfIndex
         return PdfObjectStreams.Read(reference, entry.Second, stream, syntax, target => Resolve(target, syntax, entries));
     }
 
-    private PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax, HashSet<int>? invalidSpacing = null)
+    private PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null)
     {
         var obj = syntax.ReadIndirect(syntax.SkipWhitespace(offset), invalidSpacing);
         if (obj.Reference != reference)

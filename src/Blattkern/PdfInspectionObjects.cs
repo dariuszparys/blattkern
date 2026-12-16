@@ -1,7 +1,7 @@
 namespace Blattkern;
 
 // All lookups and stream decodes in one inspection share the same operation budget.
-internal sealed class PdfInspectionObjects(PdfIndex index, PdfSyntax syntax, HashSet<int>? invalidSpacing = null)
+internal sealed class PdfInspectionObjects(PdfIndex index, PdfSyntax syntax, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null)
 {
     internal PdfRef Root => index.Root;
     internal PdfSyntax Syntax => syntax;

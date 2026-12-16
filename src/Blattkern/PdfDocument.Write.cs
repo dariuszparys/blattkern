@@ -62,7 +62,7 @@ public sealed partial class PdfDocument
         var objects = PlanAttachment(request, options, content, syntax, checksum);
         if (options.IsPdfA3)
         {
-            var invalidSpacing = new HashSet<int>();
+            var invalidSpacing = new Dictionary<int, PdfA3Delimiter>();
             index.CheckPdfA3ObjectSpacing(syntax, invalidSpacing);
             CheckPdfA3ObjectSpacing(invalidSpacing, objects);
         }

@@ -628,6 +628,12 @@
           "1": "Here is an attachment.",
           "2": "Potato"
         }
+      },
+      "refusals": {
+        "inspection": {
+          "code": "UnsupportedFeature",
+          "documented": "[PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The declared length includes the final line ending."
+        }
       }
     },
     {
@@ -704,6 +710,12 @@
         ],
         "text": {
           "1": "Potato"
+        }
+      },
+      "refusals": {
+        "inspection": {
+          "code": "UnsupportedFeature",
+          "documented": "[PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The declared length includes the final line ending."
         }
       }
     },
@@ -864,6 +876,12 @@
         "text": {
           "1": "Potato"
         }
+      },
+      "refusals": {
+        "inspection": {
+          "code": "UnsupportedFeature",
+          "documented": "[PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The declared length includes the final line ending."
+        }
       }
     },
     {
@@ -921,6 +939,12 @@
         "attachments": [],
         "text": {
           "1": "Test"
+        }
+      },
+      "refusals": {
+        "inspection": {
+          "code": "UnsupportedFeature",
+          "documented": "[PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The stream data runs directly into `endstream`."
         }
       }
     },

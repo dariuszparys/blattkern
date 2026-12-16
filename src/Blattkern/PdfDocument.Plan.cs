@@ -67,6 +67,7 @@ public sealed partial class PdfDocument
         }
 
         var plan = new AttachmentPlan(this, syntax);
+        if (archival) plan.LocalizePageResources(catalog);
         return plan.Build(catalog, ascii ? fileName : unicodeName!, fileName, unicodeName, request, options, content, checksum);
     }
 

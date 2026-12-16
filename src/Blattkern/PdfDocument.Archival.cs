@@ -4,25 +4,51 @@ namespace Blattkern;
 
 public sealed partial class PdfDocument
 {
-    private void CheckPdfA3ObjectSpacing(HashSet<int> invalidSpacing, IReadOnlyList<PdfWriteObject> revisions)
+    private void CheckPdfA3ObjectSpacing(Dictionary<int, PdfA3Delimiter> invalidSpacing, IReadOnlyList<PdfWriteObject> revisions)
     {
         // Both attachment paths replace the catalog. Only definitions that survive the update matter.
         invalidSpacing.Remove(index.Root.Number);
         if (invalidSpacing.Count == 0) return;
         foreach (var obj in revisions) invalidSpacing.Remove(obj.Reference.Number);
-        if (invalidSpacing.Count != 0)
-            throw Unsupported(FormattableString.Invariant($"Object number {invalidSpacing.Min()} has spacing around its delimiters that PDF/A-3 forbids (6.1.9)."));
+        if (invalidSpacing.Count == 0) return;
+        int number = invalidSpacing.Keys.Min();
+        if (invalidSpacing[number] == PdfA3Delimiter.Stream)
+            throw Unsupported(FormattableString.Invariant($"Stream {number} requires an end-of-line after its declared /Length and before endstream for PDF/A-3 (6.1.7.1)."));
+        throw Unsupported(FormattableString.Invariant($"Object number {number} has spacing around its delimiters that PDF/A-3 forbids (6.1.9)."));
     }
 
     private sealed partial class AttachmentPlan
     {
+        public void LocalizePageResources(PdfDictionary catalog)
+        {
+            // PDF/A-3 §6.2.2. Make the nearest inherited dictionary explicit without
+            // decoding page content or duplicating a direct dictionary for every sibling.
+            var shared = new Dictionary<PdfDictionary, PdfRef>(ReferenceEqualityComparer.Instance);
+            var reader = new PdfInspectionObjects(document.index, syntax);
+            foreach (var page in PdfA3ContentInspector.Pages(reader, catalog))
+            {
+                if (page.InheritedResources is not { } resources) continue;
+                if (page.Token is not PdfRef pageRef) throw Malformed("Expected an indirect page.");
+                if (resources is PdfDictionary direct)
+                {
+                    if (!shared.TryGetValue(direct, out var reference))
+                    {
+                        reference = Add(direct);
+                        shared.Add(direct, reference);
+                    }
+                    resources = reference;
+                }
+                objects.Add(new PdfWriteObject(pageRef, Set(page.Dictionary, "Resources", resources)));
+            }
+        }
+
         private IReadOnlyList<PdfWriteObject> ConvertCarrier(PdfDictionary catalog, PdfString key, PdfRef addition,
             PdfA3ConversionOptions conversion, ReadOnlyMemory<byte> packet)
         {
             var changed = new Dictionary<string, PdfValue>(catalog.Entries);
             long availableForCopies = PdfIndex.MaxPdfBytes - syntax.Length - packet.Length -
                 objects.Sum(obj => (long)(obj.Data?.Length ?? 0));
-            var invalidSpacing = new HashSet<int>();
+            var invalidSpacing = new Dictionary<int, PdfA3Delimiter>();
             var (associated, pairs, names) = NormalizeExistingFiles(catalog, availableForCopies, invalidSpacing);
             document.CheckPdfA3ObjectSpacing(invalidSpacing, objects);
             var oldAf = Entry(catalog, "AF");
@@ -69,7 +95,7 @@ public sealed partial class PdfDocument
         }
 
         private (List<PdfValue> Associated, List<(PdfString Key, PdfValue File)> Pairs, PdfDictionary Names)
-            NormalizeExistingFiles(PdfDictionary catalog, long availableForCopies, HashSet<int>? invalidSpacing = null,
+            NormalizeExistingFiles(PdfDictionary catalog, long availableForCopies, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null,
                 IEnumerable<PdfValue>? preview = null)
         {
             var fixedSpecs = new HashSet<PdfRef>();

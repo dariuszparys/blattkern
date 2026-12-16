@@ -11,10 +11,23 @@ if (args is ["--inspect-carriers", .. var paths])
             Console.WriteLine(report.HasPdfA3Header ? string.Join(",", report.Findings.Select(f => f.Kind)) : "UnsupportedHeader");
         }
         catch (PdfException error) when (error.Code == PdfErrorCode.UnsupportedFeature &&
-            error.Message.Contains("6.1.9", StringComparison.Ordinal))
+            (error.Message.Contains("6.1.9", StringComparison.Ordinal) || error.Message.Contains("6.1.7.1", StringComparison.Ordinal)))
         {
             Console.WriteLine(error.Code);
         }
+    }
+    return;
+}
+if (args is ["--convert-carriers", .. var inputs])
+{
+    foreach (string path in inputs)
+    {
+        using var candidate = PdfDocument.Open(path);
+        using var packet = new MemoryStream();
+        if (candidate.InspectPdfA3Carrier().Findings.Count != 0 || !candidate.TryCopyCatalogXmpTo(packet))
+            throw new InvalidDataException($"Unexpected preflight result for {path}.");
+        File.WriteAllBytes(Path.ChangeExtension(path, "converted.pdf"), PageResourceChecks.Append(candidate,
+            new PdfWriteOptions { Conversion = new(), ReplacementXmp = packet.ToArray() }));
     }
     return;
 }
@@ -41,6 +54,7 @@ CarrierRepairChecks.Run();
 CarrierFontChecks.Run(args[0]);
 OwnedAttachmentChecks.Run(args[0]);
 PageEvidenceChecks.Run();
+PageResourceChecks.Run();
 AttachmentFilterChecks.Run();
 PreflightChecks.Run();
 SignatureChecks.Run(args[0]);

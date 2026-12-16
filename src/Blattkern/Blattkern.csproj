@@ -6,8 +6,8 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.6.4</Version>
-    <PackageReleaseNotes>Check the file header and indirect object delimiters before PDF/A-3 conversion and attachment updates. Ordinary reading and attachments still accept padded version lines. Cross-reference offsets pointing to a line break and whitespace inside object streams remain supported. The public API is unchanged.</PackageReleaseNotes>
+    <Version>0.6.5</Version>
+    <PackageReleaseNotes>PDF/A-3 updates make inherited resources explicit on pages with content and reject retained streams without a separate line ending after the declared length. Ordinary reading, attachment extraction and the public API are unchanged.</PackageReleaseNotes>
     <Description>Dependency-free .NET 10 library for creating PDF pages with positioned text, embedded TrueType fonts and lines. Reads and updates embedded files, PDF/A-3 associated files and catalog XMP. Supports incremental updates and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>

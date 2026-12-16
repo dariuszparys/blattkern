@@ -48,7 +48,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Compression | Fresh page content, `FontFile2`, `CIDToGIDMap` and `ToUnicode` use FlateDecode when the complete stream object shrinks. The [managed encoder](../src/Blattkern/PdfFlate.cs) uses a fixed Huffman block and a bounded search in a 32 KiB window. |
 | Scripts | Horizontal left-to-right text from the supported Latin repertoire, including precomposed German letters, nonbreaking space and €. One glyph per scalar, up to 4,096 scalars per run and 250,000 drawn per document. [Complete character ranges and font restrictions](PAGE-WRITING.md#fonts-and-text) |
 | Measurements | Baseline advance, ascent and signed descent in points. Measurement uses the same widths as drawing. [Two-page example](PAGE-WRITING.md#write-two-invoice-pages) |
-| Invoice handoff | Separate processes exchange an ordinary PDF. Raitung.Pdf 1.2.0 opens it with released Blattkern 0.3.0 and adds the invoice XML and archival metadata. The gate checks the final hybrid with veraPDF and Mustang. [Reproduce the handoff](PAGE-WRITING.md#verify-the-released-raitung-handoff) |
+| Invoice handoff | Separate processes exchange an ordinary PDF. Raitung.Pdf 1.2.0 opens it with released Blattkern 0.3.0 and adds the invoice XML and archival metadata. The independent [interoperability workflow](../.github/workflows/interop.yml) checks the final hybrid with veraPDF and Mustang. [Reproduce the handoff](PAGE-WRITING.md#verify-the-released-raitung-handoff) |
 
 ### Out of scope
 

@@ -1,0 +1,27 @@
+# Instructions for coding agents
+
+Blattkern is a standalone .NET PDF library. Its [technical specification](docs/TECHNICAL-SPEC.md)
+and [supported inputs](src/Blattkern/README.md) describe the PDF operations and limits.
+
+## Release independence
+
+- Finish Blattkern work against its own PDF contract. A new version alone is no reason to
+  propose a Raitung update, run downstream tests, change another repository or coordinate releases.
+- Mention downstream work only for a concrete impact on a supported workflow, a security fix,
+  a capability a consumer needs or an explicit request. Explain the affected case. The consumer
+  decides whether and when to adopt a release.
+- Reproduce PDF failures with a small synthetic document and a Blattkern operation. Keep invoice
+  selection, Factur-X metadata policy, business rules and layout in the application. When the PDF
+  operation returns the expected evidence, leave the invoice decision to the caller.
+- The [Raitung handoff](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff) checks whether
+  an older consumer can read a new file. Keep its historical pins for comparison. It does not
+  test replacing the engine inside Raitung.
+
+## Verification
+
+Keep the library dependency-free, deterministic and compatible with Native AOT. Use synthetic
+or redistributable fixtures. Follow [SECURITY.md](SECURITY.md) for private reports.
+
+Build with `dotnet build Blattkern.slnx -c Release`. Run the relevant reader, writer and corpus
+checks from [package verification](.github/workflows/ci.yml). Keep the independent PDF/A,
+rendering, resource limit and packed consumer checks in the release workflow.

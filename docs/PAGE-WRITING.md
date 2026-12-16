@@ -187,4 +187,6 @@ Each run requires `HybridPdf.Check` to return no findings for the ordinary carri
 
 Each output directory contains `carrier.pdf`, the final `invoice.pdf`, the producer identity in `producer.json`, and the consumer’s package versions, hashes and field matches in `handoff.json`. Check `verapdf.xml` for the final invoice’s PDF/A-3b verdict and `mustang.xml` for its PDF and embedded XML validation results. [Handoff runner](../tests/raitung_handoff.py)
 
-The package workflow compares the managed and packed carriers and final invoices byte for byte. Download its `raitung-handoff` artifact for both sets of results. [Package verification runs](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml)
+[Raitung interoperability](https://github.com/dariuszparys/blattkern/actions/workflows/interop.yml) runs weekly and on demand. It calls package verification, checks the downloaded package checksum and compares the managed and packed carriers and final invoices byte for byte. Download `raitung-handoff` for both sets of results and the [page-writing benchmark](../benchmarks/PAGE-WRITING.md). The benchmark uses its own pinned Raitung.Pdf 1.5.0 and Blattkern 0.5.1 for attachment.
+
+The release workflow calls package verification directly. The invoice comparisons cannot block publication. They test files with historical consumers. Raitung qualifies an engine upgrade separately against its own invoice corpus.

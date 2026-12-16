@@ -20,7 +20,7 @@ Blattkern 0.4.0 introduced `PdfDocumentBuilder` for creating pages with searchab
 
 For existing PDFs, Blattkern reads classic cross-reference tables, xref streams, hybrid references, object streams and incremental revisions. Since 0.3.0, you can select an attachment even when several share a filename. Use `list --json` to see each attachment’s zero-based index, then `extract --index` to select it. All three library extraction APIs decode the same attachment filters. [0.3.0 release notes](https://github.com/dariuszparys/blattkern/releases/tag/v0.3.0)
 
-The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. The release checks pass a two-page PDF from the package under test to Raitung.Pdf 1.2.0, which uses its pinned Blattkern 0.3.0 backend to attach invoice XML. [Reproduce the Raitung handoff](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff)
+The library also provides archival carrier inspection, incremental PDF/A-3b writing and positioned page glyphs. A separate [interoperability workflow](.github/workflows/interop.yml) passes a two-page PDF to Raitung.Pdf 1.2.0, which uses its pinned Blattkern 0.3.0 backend to attach invoice XML. It runs weekly and on demand, independently of publication. [Reproduce the Raitung handoff](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff)
 
 ## Install
 

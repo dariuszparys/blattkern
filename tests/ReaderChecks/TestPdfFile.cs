@@ -31,7 +31,7 @@ internal static class TestPdfFile
         string original = Encoding.Latin1.GetString(carrier);
         long prev = long.Parse(original[(original.LastIndexOf("startxref\n", StringComparison.Ordinal) + 10)..].Split('\n')[0],
             CultureInfo.InvariantCulture);
-        string size = original[(original.LastIndexOf("/Size ", StringComparison.Ordinal) + 6)..].Split(' ')[0];
+        string size = original[(original.LastIndexOf("/Size ", StringComparison.Ordinal) + 6)..].Split((char[]?)null, 2)[0];
         var text = new StringBuilder(original);
         long offset = text.Length;
         text.Append(CultureInfo.InvariantCulture, $"{number} 0 obj\n{value}\nendobj\n");

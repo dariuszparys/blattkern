@@ -17,6 +17,19 @@ and [supported inputs](src/Blattkern/README.md) describe the PDF operations and 
   an older consumer can read a new file. Keep its historical pins for comparison. It does not
   test replacing the engine inside Raitung.
 
+## Roadmap
+
+- Use [ROADMAP.md](ROADMAP.md) to describe what people should be able to do with Blattkern
+  and why it matters. Use examples that make sense without any particular consumer.
+- Revisit it when priorities change, a major goal is reached or a standards change affects
+  the direction of the library. Routine issue changes, pull request merges and releases
+  do not call for a roadmap edit.
+- Keep tasks in GitHub issues, release scope in milestones and shipped changes in release
+  notes. Link to the milestones and releases pages. Leave individual issue links, version
+  plans and release summaries out of the roadmap.
+- Keep the current PDF contract and limits in the technical specification and package
+  README. A roadmap goal describes an intention and does not establish support.
+
 ## Verification
 
 Keep the library dependency-free, deterministic and compatible with Native AOT. Use synthetic

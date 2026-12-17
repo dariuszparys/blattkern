@@ -132,7 +132,7 @@ dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
 dotnet run --project tests/ReaderFuzz -c Release --no-build -- fixtures
 ```
 
-The corpus check runs 32 redistributable PDFs from independent producers through the public reader API. It compares each result with expectations recorded from qpdf and pypdf and with the published report. Of the 32 files, 25 pass every operation and 7 return documented refusals. Four of the seven refusals affect only PDF/A-3 inspection. [Corpus, provenance and results](fixtures/corpus/README.md)
+The corpus check runs 36 PDFs from independent producers and four synthetic controls through the public API from a path, memory and a stream. All 36 readable inputs return page evidence without a diagnostic. All 28 eligible carriers pass append and reopen checks. The other 12 files have documented open or write refusals. [Corpus, provenance and results](fixtures/corpus/README.md)
 
 The fuzz run derives 200,000 inputs from a fixed seed and replays the retained regression cases. Any failure other than `PdfException`, a case that exceeds its time or allocation limit, or an update that changes the input bytes fails the run. [Fuzz scope, budget and results](fixtures/fuzz/README.md)
 

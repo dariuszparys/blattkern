@@ -89,7 +89,7 @@ The following compatibility rules apply within the same parser budgets.
 - For inline images, use unfiltered row geometry or the first filter’s end marker. With `/Fl` or `/FlateDecode` first, inflate a single zlib member through its checksum under the shared budgets. Require whitespace and a delimited `EI`. Discard decoded pixels. For filters without a recognized terminator reject ambiguous boundaries. [Page and inspection checks](../tests/ReaderChecks/InlineImageChecks.cs)
 - A non-null `/Rotate` must be an integer multiple of 90. A non-null `/Resources` must resolve to a dictionary. Reject streams even when the stream header contains usable resource entries. Validate both properties even for blank pages and inline images. An invalid value yields a per-page `MalformedPdf` diagnostic with no glyphs or images. Operation limits still propagate as `LimitExceeded`. [Page evidence checks](../tests/ReaderChecks/PageEvidenceChecks.cs) · [Parser limit checks](../tests/ReaderChecks/ParserLimitChecks.cs)
 
-The reader corpus records how these rules hold on 32 PDFs from independent producers. All outcomes match the published expectations. [Corpus results](../fixtures/corpus/README.md)
+The reader corpus records how these rules hold on 36 PDFs from independent producers and four synthetic controls. All outcomes match the published expectations. [Corpus results](../fixtures/corpus/README.md)
 
 ### Incremental writer rules
 

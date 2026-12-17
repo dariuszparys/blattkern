@@ -96,6 +96,13 @@ internal static class CorpusRun
         catch (PdfException) when (output.Length != 0) { return Mismatch("a refused append wrote output"); }
         var result = output.GetBuffer().AsMemory(0, (int)output.Length);
         if (!result.Span.StartsWith(original)) return Mismatch("append changed the original prefix");
+        // A refusal is expected only from the writer. A bad revision is always a failure.
+        try { return CheckRevision(pdf, result, expected, key); }
+        catch (PdfException error) { return Mismatch($"reopening the update failed with {error.Code}: {error.Message}"); }
+    }
+
+    private static Check CheckRevision(PdfDocument pdf, ReadOnlyMemory<byte> result, JsonElement expected, string key)
+    {
         using var reopened = PdfDocument.Open(result);
         var files = reopened.ListAttachments();
         var added = files.Single(file => file.NameTreeKeys.Any(k => k.Text == key));
@@ -106,8 +113,9 @@ internal static class CorpusRun
         var before = pdf.ReadPageEvidence();
         var after = reopened.ReadPageEvidence();
         if (before.Count != after.Count || before.Zip(after).Any(pair =>
-            pair.First with { Glyphs = pair.Second.Glyphs } != pair.Second ||
-            !pair.First.Glyphs.SequenceEqual(pair.Second.Glyphs)))
+            pair.First.Number != pair.Second.Number || pair.Second.Error != null ||
+            pair.First.CropBox != pair.Second.CropBox || pair.First.Rotation != pair.Second.Rotation ||
+            pair.First.ImageCount != pair.Second.ImageCount || !pair.First.Glyphs.SequenceEqual(pair.Second.Glyphs)))
             return Mismatch("append changed page evidence");
         // Difference also compares this digest across the three input routes.
         return Observed(Convert.ToHexStringLower(SHA256.HashData(result.Span)));

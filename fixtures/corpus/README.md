@@ -1,10 +1,17 @@
 # Reader corpus
 
-This corpus holds 32 PDFs written by independent producers, including pdfTeX, LibreOffice, Skia, WeasyPrint, Ghostscript, Qt, ImageMagick, ReportLab, FPDF2, pypdf, PyMuPDF, qpdf, Mustang and the veraPDF test builder. It shows how the reader behaves on files that Blattkern did not generate. The synthetic fixtures in the parent directory cover the structural edge cases. [Corpus manifest](manifest.json) · [Published results](RESULTS.md)
+The 40 PDFs include 32 upstream examples, four outputs from Poppler and LibTIFF, and four synthetic controls. The controls isolate specific byte layouts, including those from FreeSpire.PDF and Microsoft Print to PDF. [Manifest](manifest.json) · [Results by operation](RESULTS.md) · [Producer versions and reproduction](PRODUCERS.md)
 
 ## Results
 
-Of the 32 fixtures, 25 pass every reader operation and 7 return only documented refusals. No unexpected results remain. [Results by fixture and operation](RESULTS.md)
+All three input routes agree on every operation. There are **28 full passes, 12 files with documented refusals and no unexpected results**. All 36 readable files return page evidence without a page diagnostic.
+
+| Stage | Result |
+| --- | --- |
+| Open | 36 pass. Two encrypted inputs, a file with a 656-byte prefix and the inconsistent `pdfunite` trailer are refused. |
+| Read attachments, file specifications, metadata and pages | All 36 readable files match the independent expectations. |
+| Inspect for PDF/A-3 | 32 complete. Four have incompatible stream delimiters. |
+| Append and reopen | 28 pass. Seven carriers are older than PDF 1.4, including the four with incompatible delimiters. The interactive form in `pypdf2-overlay` has uncertain signature status. |
 
 The five codes that WeasyPrint maps to empty strings occur six times in the Arabic fixture. All 13 glyphs keep their positions. The mapped text includes “habibi”. The horizontal extents of the two runs match Poppler 26.12.0 `pdftotext -bbox` to 0.001 point. [Glyph checks](../../tests/ReaderChecks/PageEvidenceChecks.cs)
 
@@ -21,16 +28,17 @@ dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
 
 The check opens each fixture from a path, from memory and from a stream, and runs the operations in the following table. It then compares the generated report with `RESULTS.md` and exits with code 1 when they differ. CI runs the same command on Windows and Linux.
 
-| Column in the results | Reader operations | Expectation |
+| Column in the results | Operations | Expectation |
 | --- | --- | --- |
 | Open | `PdfDocument.Open` | The file opens. |
 | Attachments | `ListAttachments`, `ReadAttachment`, `CopyAttachmentTo` | Order, display name, media type, relationship, declared size, byte length and SHA-256 of each payload |
 | File specifications | `ListFileSpecifications`, `ReadEmbeddedFile` | Display name, relationship and payload SHA-256 |
 | XMP | `TryCopyCatalogXmpTo` | Byte length and SHA-256 of the catalog packet, or no packet |
 | Information | `ReadInformation` | Title, author, subject, keywords, creator and producer |
-| Pages | `ReadPageEvidence` | Page count, no page diagnostics, and the glyphs of selected pages spell a known phrase |
+| Pages | `ReadPageEvidence` | Page count, no page diagnostics, selected text and image counts where recorded |
 | Inspection | `InspectPdfA3Carrier` | Inspection completes or returns a documented refusal. The finding kinds are listed as observations. |
-| Inputs | `PdfDocument.Open` from memory and from a stream | Every operation gives the same outcome as from a path. |
+| Append | `WriteWithAttachment`, then reopen | Exact input prefix, new `0-test.txt` payload, original attachments in order with metadata and hashes, unchanged page geometry, glyphs and images |
+| Inputs | `PdfDocument.Open` from memory and from a stream | Every operation matches the path outcome, including the SHA-256 of each successful update. |
 | Empty password | `OpenReadOnlyWithEmptyPassword` | Runs for the two encrypted fixtures, which are outside the supported profile. |
 
 A change in reader behavior changes the report. Review the difference, then write the new report:
@@ -41,28 +49,32 @@ dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
 
 ## Expected results
 
-The expected results come from qpdf and pypdf, not from Blattkern. They were recorded with pikepdf 10.18.4 (qpdf 12.4.2) and pypdf 7.3.1 before the reader ran on the corpus. pikepdf supplies the page count, the information fields, the XMP packet and the attachment list with payload hashes. Each expected phrase is a substring of the page text that pypdf extracts, compared without white space.
+The independent reader expectations use pikepdf 10.18.4 (qpdf 12.4.2) and pypdf 7.3.1. pikepdf supplies the page count, the information fields, the XMP packet and the attachment list with payload hashes. Each expected phrase is a substring of the page text that pypdf extracts, compared without white space.
 
 The verifier walks the EmbeddedFiles name tree in stored order, then the catalog `/AF` array. Multiple references to the same indirect file specification count once. When a specification has no embedded payload, the verifier also records the full ordered `fileSpecifications` list and sets that specification's `sha256` to null.
 
-A refusal counts as documented only when the manifest names the error code and quotes the documentation that announces it. Two encrypted PDFs and one PDF that starts 656 bytes into the file are refused at open.
+The independent CLI check uses qpdf 12.4.3 with recovery disabled and the recorded fixture passwords where needed. It checks for a clean exit on 35 inputs and a warning with the recorded reason on five. Two linearized files have hint or ordering warnings. Two xref streams omit their own rows. The last warning covers `pdfunite` reporting `/Size 4` with an entry for object 5. Both independent readers find two pages there. Blattkern deliberately rejects that inconsistent index. The manifest keeps the independent page count and records the refusal separately.
 
-Four other files remain readable but fail PDF/A-3 inspection. The pinned veraPDF 3b profile confirms clause 6.1.7.1 test 1 on `qpdf-attach-example`, `qpdf-duplicate-names` and `qpdf-unicode-filename` because stream lengths include the final line ending. In `reportlab-inline-image` there is no line ending before `endstream` (test 2). The manifest retains all original reading and extraction expectations.
+Poppler 26.12.0 `pdfimages -list` supplies the image counts for all eight additions. A refusal counts as documented only when the manifest records the error code and links the relevant rule.
 
-To recompute the expectations, install both tools and run the verification script from the repository root. The script prints each value that differs from the manifest.
+Four files remain readable but fail PDF/A-3 inspection. The pinned veraPDF 3b profile confirms clause 6.1.7.1 test 1 on `qpdf-attach-example`, `qpdf-duplicate-names` and `qpdf-unicode-filename` because stream lengths include the final line ending. In `reportlab-inline-image` there is no line ending before `endstream` (test 2). The manifest retains all original reading and extraction expectations.
+
+To recompute the expectations, put qpdf and Poppler on the path and run the verification script from the repository root. The script prints each value that differs from the manifest.
 
 ```sh
 python3 -m venv /tmp/blattkern-corpus-tools
 /tmp/blattkern-corpus-tools/bin/python -m pip install pikepdf==10.18.4 pypdf==7.3.1 cryptography
 /tmp/blattkern-corpus-tools/bin/python fixtures/corpus/verify.py expectations
+python3 fixtures/corpus/verify.py tools
 ```
 
 ## Provenance and redistribution terms
 
-Every file is an unmodified copy of a file in a public repository, pinned to a commit. The manifest records the upstream path, byte length and SHA-256 of each file, and the producer with the evidence for it. The invoices from Mustang name fictitious parties. The corpus contains no customer documents.
+The 32 upstream files are unmodified copies pinned to public repository commits. The [eight local examples](PRODUCERS.md) are generated from synthetic inputs. The manifest records the upstream path, byte length and SHA-256 of each file, and the producer with the evidence for it. The invoices from Mustang name fictitious parties. The corpus contains no customer documents.
 
 | Source and pinned commit | Fixtures | Terms | Attribution |
 | --- | --- | --- | --- |
+| [Blattkern generator](producers.py) | 8 files named `poppler-*`, `libtiff-*` and `control-*` | [Apache-2.0](../../LICENSE) | Blattkern contributors |
 | [py-pdf/sample-files](https://github.com/py-pdf/sample-files/tree/ef81aaf7595f8662f063375a9cd5cb6671ffb295) | 16: `pdftex-*`, `libreoffice-*`, `imagemagick-lzw`, `reportlab-inline-image`, `skia-google-docs`, `weasyprint-arabic`, `ghostscript-pdfa`, `qt-wkhtmltopdf`, `fpdf2-annotations`, `pypdf-attachment`, `pypdf2-overlay`, `pymupdf-xmp`, `script-tagged-2.0` | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The repository README places every PDF under this license. | py-pdf sample-files contributors |
 | [pdf-association/pdf20examples](https://github.com/pdf-association/pdf20examples/tree/c20f2c17bfcc4baab7cfe62e70fae64caf14d5fa) | 4: `pdfa-*` | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), stated in the repository's `LICENSE.md` | PDF Association |
 | [veraPDF/veraPDF-corpus](https://github.com/veraPDF/veraPDF-corpus/tree/bb75f4f0073d9350dfd058c0162a367e6fadf25e) | 5: `verapdf-*` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated in the repository README | veraPDF Consortium |
@@ -75,7 +87,7 @@ The qpdf collection includes `qpdf-encrypted-attachments`, which Adobe Acrobat X
 
 These terms apply to the files in `files/` only. The Blattkern NuGet package does not include them. Samples whose terms could not be established for the individual file, such as copies of the FeRD and FNFE invoice examples in other repositories, were left out.
 
-To confirm that the checked-in files still equal their pinned upstream copies, run the following command. It downloads each file from GitHub and compares the SHA-256. Without `sources`, the script checks the local files against the manifest and needs no network.
+The following command compares the 32 upstream files with their pinned GitHub copies. Without `sources`, the script checks all 40 local files against the manifest and regenerates the four synthetic controls offline.
 
 ```sh
 python3 fixtures/corpus/verify.py sources
@@ -93,4 +105,5 @@ python3 fixtures/corpus/verify.py sources
 
    Replace `NAME` with the fixture name.
 4. Add an entry to `manifest.json` with the source, upstream path, producer, structure, byte length, SHA-256 and the printed facts as `expected`. Replace `pypdfText` with a `text` entry that maps a page number to a phrase from that page. Add a `refusals` entry only for an error code that the documentation announces.
-5. Run the corpus check with `--write` and review the new rows in `RESULTS.md`.
+5. Run the corpus check with `--write` and review the new rows in `RESULTS.md`. Record any qpdf warning and check the independent readings with `verify.py expectations` and `verify.py tools`.
+6. Rerun the [default fuzz check](../fuzz/README.md) and refresh its published digest and counts when the seed set changes.

@@ -56,6 +56,7 @@ CarrierRepairChecks.Run();
 CarrierFontChecks.Run(args[0]);
 OwnedAttachmentChecks.Run(args[0]);
 PageEvidenceChecks.Run(args[0]);
+InlineImageChecks.Run();
 PageResourceChecks.Run();
 AttachmentFilterChecks.Run();
 PreflightChecks.Run();

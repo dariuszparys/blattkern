@@ -25,7 +25,7 @@ internal static class PdfContentScanner
             operation(token, operands);
             if (token == "ID")
             {
-                int end = InlineImageEnd(bytes.Span, checked((int)tokens.Position), operands, syntax.Cancellation);
+                int end = InlineImageEnd(bytes, checked((int)tokens.Position), operands, syntax);
                 tokens.Position = end;
                 tokens.RequireKeyword("EI");
                 operands.Clear();
@@ -35,9 +35,11 @@ internal static class PdfContentScanner
         }
     }
 
-    private static int InlineImageEnd(ReadOnlySpan<byte> bytes, int start, IReadOnlyList<PdfValue> entries,
-        CancellationToken cancellation)
+    private static int InlineImageEnd(ReadOnlyMemory<byte> content, int start, IReadOnlyList<PdfValue> entries,
+        PdfSyntax syntax)
     {
+        var bytes = content.Span;
+        var cancellation = syntax.Cancellation;
         if (start >= bytes.Length || !IsSpace(bytes[start])) throw MalformedInlineImage();
         if (bytes[start++] == '\r' && start < bytes.Length && bytes[start] == '\n') start++;
         // For unfiltered images the geometry determines the end, even if the pixels contain " EI ".
@@ -48,6 +50,8 @@ internal static class PdfContentScanner
             fields.GetValueOrDefault(shortName) ?? fields.GetValueOrDefault(longName);
         var filters = Field("F", "Filter");
         var firstFilter = filters is PdfArray { Items.Count: > 0 } chain ? chain.Items[0] : filters;
+        if (firstFilter is PdfName { Value: "FlateDecode" or "Fl" })
+            return start + PdfStreams.InlineFlateEnd(content[start..], syntax);
         // The two ASCII transports have unambiguous end markers, including when wrapping other filters.
         if (firstFilter is PdfName { Value: "ASCIIHexDecode" or "AHx" or "ASCII85Decode" or "A85" } transport)
         {
@@ -80,21 +84,26 @@ internal static class PdfContentScanner
             }
         }
 
-        // Filtered inline data has no declared length. PDF readers recognize the delimited EI marker.
-        // Fail closed on ambiguous boundaries rather than interpreting image bytes as page instructions.
-        int match = -1;
-        for (int i = start + 1; i + 1 < bytes.Length; i++)
+        // Without a known length or filter terminator, require a unique delimited EI.
+        int match = FindImageMarker(bytes, start + 1, cancellation);
+        if (match < 0) throw MalformedInlineImage();
+        if (FindImageMarker(bytes, match + 2, cancellation) >= 0)
+            throw new PdfException(PdfErrorCode.UnsupportedFeature, "Ambiguous filtered inline image boundary.");
+        return match;
+    }
+
+    internal static int FindImageMarker(ReadOnlySpan<byte> bytes, int first, CancellationToken cancellation)
+    {
+        for (int i = first; i + 1 < bytes.Length; i++)
         {
             if ((i & 8191) == 0) cancellation.ThrowIfCancellationRequested();
             if (bytes[i] != 'E' || bytes[i + 1] != 'I' || !IsSpace(bytes[i - 1]) ||
                 (i + 2 < bytes.Length && !IsSpace(bytes[i + 2]))) continue;
-            if (match >= 0)
-                throw new PdfException(PdfErrorCode.UnsupportedFeature, "Ambiguous filtered inline image boundary.");
-            match = i;
+            return i;
         }
-        return match >= 0 ? match : throw MalformedInlineImage();
+        return -1;
     }
 
-    private static bool IsSpace(byte value) => value is 0 or 9 or 10 or 12 or 13 or 32;
+    internal static bool IsSpace(byte value) => value is 0 or 9 or 10 or 12 or 13 or 32;
     private static PdfException MalformedInlineImage() => new(PdfErrorCode.MalformedPdf, "Invalid inline image data.");
 }

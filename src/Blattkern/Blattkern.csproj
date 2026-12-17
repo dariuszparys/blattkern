@@ -22,6 +22,7 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <PackageTags>pdf;pdf-a;pdf-a-3;attachments;embedded-files;xmp;incremental-update;factur-x;zugferd;native-aot</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>blattkern-icon.png</PackageIcon>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
@@ -31,6 +32,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="WriterChecks" />
     <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../../assets/blattkern-icon.png" Pack="true" PackagePath="/" />
     <None Include="../../LICENSE;../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../pilot/fixtures/Apache-2.0.txt" Pack="true" PackagePath="third-party/Raitung/" />
     <None Include="../../pilot/fixtures/Raitung-NOTICE.txt" Pack="true" PackagePath="third-party/Raitung/" />

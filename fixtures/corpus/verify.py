@@ -3,6 +3,7 @@
     python3 fixtures/corpus/verify.py                 local bytes and SHA-256 (standard library)
     python3 fixtures/corpus/verify.py sources         download every pinned upstream file and compare
     python3 fixtures/corpus/verify.py expectations    recompute the expected results with pikepdf and pypdf
+    python3 fixtures/corpus/verify.py tools           check qpdf warnings and Poppler image counts
     python3 fixtures/corpus/verify.py describe a.pdf  print the independent facts for a new manifest entry
 
 Blattkern is not involved here. `expectations` needs the pikepdf and pypdf versions named in the manifest.
@@ -10,6 +11,7 @@ Blattkern is not involved here. `expectations` needs the pikepdf and pypdf versi
 
 import hashlib
 import json
+import subprocess
 import sys
 import urllib.parse
 import urllib.request
@@ -106,11 +108,18 @@ def describe(path, password=None):
 
 
 def check_local(manifest):
+    from producers import controls
+
     failures = []
+    generated = dict(controls())
     for fixture in manifest["fixtures"]:
         data = (ROOT / fixture["file"]).read_bytes()
         if len(data) != fixture["bytes"] or sha256(data) != fixture["sha256"]:
             failures.append(f"{fixture['id']}: the checked-in bytes differ from the manifest")
+        if fixture["source"] == "control" and data != generated.pop(fixture["id"], None):
+            failures.append(f"{fixture['id']}: the generated control differs from the checked-in bytes")
+    if generated:
+        failures.append(f"Unregistered controls: {sorted(generated)}")
     return failures
 
 
@@ -118,6 +127,8 @@ def check_sources(manifest):
     failures = []
     for fixture in manifest["fixtures"]:
         source = manifest["sources"][fixture["source"]]
+        if "generator" in source:
+            continue
         repository = source["repository"].removeprefix("https://github.com/")
         url = (f"https://raw.githubusercontent.com/{repository}/{source['commit']}/"
                + urllib.parse.quote(fixture["upstreamPath"]))
@@ -125,6 +136,22 @@ def check_sources(manifest):
             upstream = response.read()
         if sha256(upstream) != fixture["sha256"]:
             failures.append(f"{fixture['id']}: {url} no longer matches the manifest")
+    return failures
+
+
+def check_tools(manifest):
+    failures = []
+    for fixture in manifest["fixtures"]:
+        path = ROOT / fixture["file"]
+        password = ["--password=" + fixture["userPassword"]] if "userPassword" in fixture else []
+        result = subprocess.run(["qpdf", "--suppress-recovery", "--check", *password, path], capture_output=True)
+        warning = fixture.get("qpdfWarning")
+        if result.returncode != (3 if warning else 0) or (warning and warning.encode() not in result.stderr):
+            failures.append(f"{fixture['id']}: unexpected qpdf status {result.returncode} or warning")
+        if "images" in fixture["expected"]:
+            rows = subprocess.check_output(["pdfimages", "-list", path]).splitlines()[2:]
+            if len(rows) != fixture["expected"]["images"]:
+                failures.append(f"{fixture['id']}: Poppler counted {len(rows)} images")
     return failures
 
 
@@ -142,7 +169,7 @@ def check_expectations(manifest):
         text = facts.pop("pypdfText", [])
         if "userPassword" in fixture and describe(ROOT / fixture["file"])["open"] != "password required":
             failures.append(f"{fixture['id']}: opens without the recorded password")
-        for key in sorted((set(expected) - {"text"}) | set(facts)):
+        for key in sorted((set(expected) - {"text", "images"}) | set(facts)):
             if key not in facts:
                 failures.append(f"{fixture['id']}: {key} is absent")
             elif key not in expected or expected[key] != facts[key]:
@@ -164,6 +191,8 @@ def main(arguments):
         failures += check_sources(manifest)
     elif arguments == ["expectations"]:
         failures += check_expectations(manifest)
+    elif arguments == ["tools"]:
+        failures += check_tools(manifest)
     elif arguments:
         print(__doc__)
         return 2

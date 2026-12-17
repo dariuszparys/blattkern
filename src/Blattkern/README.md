@@ -1,12 +1,61 @@
 # Blattkern
 
-Blattkern is a .NET 10 library for creating PDF pages and working with document-level attachments. It can also read and replace the catalog XMP packet and write PDF/A-3 associated files. Updates to existing PDFs append an incremental revision and preserve the original bytes. The package has no dependencies beyond the .NET runtime and works in Native AOT and trimmed applications.
+Create searchable PDFs, attach the files behind a report and recover the original data. Blattkern can also read glyph positions, inspect an existing PDF for archival use and generate PDF/A-3b metadata. It uses only the .NET 10 runtime libraries and supports trimming and Native AOT.
 
-[Repository](https://github.com/dariuszparys/blattkern) · [Technical specification](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md)
+[Repository](https://github.com/dariuszparys/blattkern) · [Technical specification](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md) · [Release notes](https://github.com/dariuszparys/blattkern/releases)
+
+## Create a PDF/A-3b report with source data
+
+This .NET 10 console app draws a one-page test report, embeds the measurements as a CSV and generates the XMP metadata. It then reopens the PDF and compares the embedded CSV with the original file byte for byte.
+
+Run `dotnet add package Blattkern` in a new console project. Save [Lato-Regular.ttf](https://github.com/dariuszparys/blattkern/blob/main/fixtures/fonts/Lato-Regular.ttf), [flow.csv](https://github.com/dariuszparys/blattkern/blob/main/fixtures/report/flow.csv) and [sRGB-v2-magic.icc](https://github.com/dariuszparys/blattkern/blob/main/fixtures/report/sRGB-v2-magic.icc) in the project directory. Put this code in `Program.cs` and run `dotnet run` there. Choose a new output path for each run.
+
+```csharp
+using Blattkern;
+
+var document = new PdfDocumentBuilder();
+var font = document.RegisterFont(File.ReadAllBytes("Lato-Regular.ttf"));
+var page = document.AddPage(595, 842);
+page.DrawText(font, 16, "Flow test", x: 48, baselineY: 790);
+page.DrawText(font, 12, "Average flow: 1.000 L/min", x: 48, baselineY: 760);
+
+var measured = new DateTimeOffset(2026, 5, 14, 9, 30, 0, TimeSpan.FromHours(2));
+var profile = File.ReadAllBytes("sRGB-v2-magic.icc");
+using var pdf = PdfDocument.Open(document.Finish());
+using var csv = File.OpenRead("flow.csv");
+var data = new PdfAttachmentRequest("flow.csv", "text/csv", csv, csv.Length)
+{
+    Relationship = "Data",
+    ModificationTime = measured
+};
+pdf.WriteWithAttachment(data, "report.pdf", new PdfWriteOptions
+{
+    Conversion = new PdfA3ConversionOptions(profile)
+    {
+        Metadata = new PdfA3Metadata
+        {
+            Title = "Flow test", Author = "Lab", CreationTime = measured
+        }
+    }
+});
+
+using var report = PdfDocument.Open("report.pdf");
+var file = report.ListAttachments().Single(a => a.DisplayName == "flow.csv");
+var recovered = report.ReadAttachment(file.Handle);
+Console.WriteLine(recovered.Span.SequenceEqual(File.ReadAllBytes("flow.csv")));
+```
+
+The example prints `True` when the CSV matches. Check PDF/A-3b conformance separately with `verapdf --flavour 3b --format text report.pdf`. The [full example](https://github.com/dariuszparys/blattkern/tree/main/examples/FlowReport) calculates the displayed rate from the three measurements, adds the test procedure as a supplement and includes validation commands for both revisions.
+
+### Choose how to supply metadata
+
+- **New pages.** Set `PdfA3ConversionOptions.Metadata` to generate standard XMP. Blattkern inspects the PDF first and refuses existing catalog XMP or a document information dictionary. `PdfA3Metadata.CreateXmp()` also returns the packet separately. Null properties are omitted. Creation and modification dates keep their supplied offsets. The encoded UTF-8 packet may contain up to 4 MiB after escaping.
+- **Existing or custom metadata.** Inspect the PDF and supply a complete `PdfWriteOptions.ReplacementXmp` packet with `Conversion`. Include any properties you want to keep. Leave `Metadata` unset.
+- **Already validated PDF/A-3 documents.** Use `IsPdfA3 = true` without `Conversion` to add an associated file with a relationship and modification time. Omit `ReplacementXmp` to preserve the existing packet. Validate the result again.
 
 ## Create pages with searchable text
 
-`PdfDocumentBuilder` creates ordinary PDF 1.7 pages. Starting with 0.6.0, it subsets TrueType fonts when permitted and compresses streams when doing so saves space. This .NET 10 console example takes the path to a static TrueType font as its first argument and writes `carrier.pdf` in the current directory. The repository includes an embeddable Lato Regular font at `fixtures/fonts/Lato-Regular.ttf`.
+`PdfDocumentBuilder` creates ordinary PDF 1.7 pages. It subsets TrueType fonts when permitted and compresses streams when doing so saves space. This .NET 10 console example takes the path to a static TrueType font as its first argument and writes `carrier.pdf` in the current directory. The repository includes an embeddable Lato Regular font at `fixtures/fonts/Lato-Regular.ttf`.
 
 ```csharp
 using System.IO;
@@ -26,7 +75,7 @@ second.DrawText(font, 11, amount, x: 540 - metrics.Advance, baselineY: 735);
 File.WriteAllBytes("carrier.pdf", document.Finish());
 ```
 
-The amount ends at 540 pt because measurement and drawing use the same glyph advances. Both pages share one embedded font. The result is an ordinary PDF 1.7. For hybrid invoices, Raitung accepts the carrier as input and adds the invoice XML, output intent and archival metadata. [Page-writing guide and Raitung handoff](https://github.com/dariuszparys/blattkern/blob/main/docs/PAGE-WRITING.md)
+The amount ends at 540 pt because measurement and drawing use the same glyph advances. Both pages share one embedded font. See the [page-writing guide](https://github.com/dariuszparys/blattkern/blob/main/docs/PAGE-WRITING.md) for coordinates, pagination and font handling.
 
 ### Page-writing feature matrix
 
@@ -35,35 +84,11 @@ The amount ends at 540 pt because measurement and drawing use the same glyph adv
 | Pages | 1–256 unrotated pages per document. Width and height are 3–14,400 pt. Coordinates start at the lower left and can extend outside the page, where drawing is clipped. |
 | Drawing | Positioned, horizontal, left-to-right black text and solid black line segments with flat ends. Supply each baseline, stroke width and page break. Up to 4,096 nonempty runs and segments combined per document. |
 | Fonts | Caller-supplied, static, single-face TrueType fonts with embeddable `glyf` outlines, a supported Unicode `cmap` and horizontal metrics. Up to 8 registrations, 8 MiB each and 32 MiB total before subsetting. Collections, variable fonts, CFF and web fonts are unsupported. |
-| Embedding | `Finish()` shares one subset per used handle across all pages, including nested composite components. If the font permits embedding but forbids subsetting, the full program is preserved. Earlier releases through 0.5.2 always embed the full program. |
+| Embedding | `Finish()` shares one subset per used handle across all pages, including nested composite components. If the font permits embedding but forbids subsetting, the full program is preserved. |
 | Compression | For each page, font program, glyph map and Unicode map, `Finish()` uses lossless FlateDecode only when it reduces the complete stream object size. Incremental updates preserve all original bytes. |
 | Scripts and characters | Printable ASCII, U+00A0–U+00FF except soft hyphen, capital ẞ, selected dashes and quotation marks, ellipsis and €. Each scalar needs a glyph in the registered font. Use precomposed Latin letters. Text shaping, combining marks, bidirectional layout, kerning and font fallback are unsupported. |
 | Measurement and extraction | `MeasureText` returns advance, ascent and signed descent in points. A run can contain up to 4,096 Unicode scalars, with up to 250,000 drawn per document. Searchable text preserves the original scalars, including nonbreaking spaces. |
 | Output | `Finish()` returns an owned PDF snapshot of up to 32 MiB, including embedded fonts. |
-
-## Create a PDF/A-3b report with source data
-
-The [runnable flow test](https://github.com/dariuszparys/blattkern/tree/main/examples/FlowReport) includes a font, sRGB profile, CSV, test procedure and veraPDF validation commands. Start with the ordinary pages from `Finish()`. Supply an sRGB ICC profile and standard metadata when attaching the data.
-
-```csharp
-using var pdf = PdfDocument.Open(document.Finish());
-using var csv = File.OpenRead("flow.csv");
-var measured = new DateTimeOffset(2026, 5, 14, 9, 30, 0, TimeSpan.FromHours(2));
-pdf.WriteWithAttachment(new PdfAttachmentRequest("flow.csv", "text/csv", csv, csv.Length)
-{
-    Relationship = "Data", ModificationTime = measured
-}, "data.pdf", new PdfWriteOptions
-{
-    Conversion = new PdfA3ConversionOptions(File.ReadAllBytes("sRGB-v2-magic.icc"))
-    {
-        Metadata = new PdfA3Metadata { Title = "Flow test", Author = "Lab", CreationTime = measured }
-    }
-});
-```
-
-Null properties are omitted. Dates retain their supplied offsets. The generated UTF-8 packet may contain up to 4 MiB after escaping. Generation inspects the carrier and refuses existing catalog XMP or document information. To preserve custom properties, inspect the carrier and supply a complete `ReplacementXmp` instead of `Metadata`.
-
-Validate `data.pdf` independently. To append a procedure to the validated report, reopen it and use `IsPdfA3 = true` with a `Supplement` relationship and modification time. Omit `ReplacementXmp` to keep the first packet. Validate the final PDF again.
 
 ## Extract an attachment
 
@@ -116,11 +141,9 @@ Each report entry identifies the object number, generation and first observed pa
 
 Set `Repairs = PdfCarrierRepairs.EmbedTrueTypeFonts` and supply a `FontResolver` on the same options. The resolver receives the exact PDF `BaseFont` name and returns the font bytes or null. Each distinct name is resolved once. Inspect `result.Fonts` for the status of each missing indirect font used to draw text.
 
-Starting with 0.6.1, a font used exclusively for invisible text (`3 Tr`) needs no embedded program. Inspection and repair leave the searchable OCR layer intact and skip the resolver for that font. If the same font paints text or defines a clipping path anywhere in the document, the first such page is reported. Repair checks character codes from all uses of that font, including invisible text.
+A font used exclusively for invisible text (`3 Tr`) needs no embedded program. Inspection and repair leave the searchable OCR layer intact and skip the resolver for that font. If the same font paints text or defines a clipping path anywhere in the document, the first such page is reported. Repair checks character codes from all uses of that font, including invisible text.
 
-Starting with 0.6.2, tiling patterns start in fill mode even when the page uses invisible text. A pattern can select its own rendering mode without changing the page's text state.
-
-**Upgrading to 0.7.0.** If your code handles `IncompatibleMapping`, also handle `NameMismatch` and `UnsupportedEncoding`. Through 0.6.5, a wrong name and a custom encoding both returned `IncompatibleMapping`. That status now covers character mapping failures.
+Tiling patterns start in fill mode even when the page uses invisible text. A pattern can select its own rendering mode without changing the page's text state.
 
 Blattkern first checks for an exact PostScript name. It also accepts a case-sensitive family name for Regular or the family followed by `,Bold` for Bold when the supplied font's English or language-neutral names and style metadata agree. A PDF may omit ordinary spaces in the family name. For example, `NorthWind,Bold` can identify the Bold face of `North Wind`. The existing descriptor's name must agree on both paths. For aliases, its style must also agree.
 
@@ -142,9 +165,9 @@ Byte-identical programs share one embedded stream across different names. Each r
 
 ## Read page text positions
 
-Starting with 0.6.3, a literal null or a reference to null in `/Resources`, `/MediaBox`, `/CropBox` or `/Rotate` inherits the nearest non-null value in the page tree. Without a crop box, the media box defines the visible area. Missing rotation defaults to zero.
+A literal null or a reference to null in `/Resources`, `/MediaBox`, `/CropBox` or `/Rotate` inherits the nearest non-null value in the page tree. Without a crop box, the media box defines the visible area. Missing rotation defaults to zero.
 
-`ReadPageEvidence` also checks non-null values more strictly in 0.6.3. A supplied `/Rotate` must be an integer multiple of 90. For example, `/Rotate 0` is valid and `/Rotate 0.0` is a real number that fails the check. A supplied `/Resources` must resolve to a dictionary. A stream is invalid even if its header contains fonts. These checks also apply to blank pages and inline images that use no named resources.
+A supplied `/Rotate` must be an integer multiple of 90. For example, `/Rotate 0` is valid and `/Rotate 0.0` is a real number that fails the check. A supplied `/Resources` must resolve to a dictionary. A stream is invalid even if its header contains fonts. These checks also apply to blank pages and inline images that use no named resources.
 
 Check `PdfPageEvidence.Error` before using a page. An invalid rotation or resource value sets `MalformedPdf` on that page, with an empty glyph list, zero images and default geometry. Other pages remain available. A document-wide parser limit still causes `ReadPageEvidence` to throw `PdfException` with `LimitExceeded`.
 
@@ -158,13 +181,13 @@ Initial classic tables can split their rows across subsections and omit unused n
 
 Page evidence and carrier inspection use the zlib checksum to locate the end of a Flate inline image. An `EI` inside the compressed data, in a later image, in text or in a comment cannot change the image boundary. This check counts decoded image bytes against the stream and operation limits. It does not render the pixels.
 
-Starting with 0.6.4, check both `HasPdfA3Header` and `Findings` on the result of `InspectPdfA3Carrier`. The header must begin at byte zero, use PDF 1.0 through 1.7 and end immediately with CR, LF or CRLF. The next line must start with `%` and at least four bytes above 127. A space or tab before the line ending makes `HasPdfA3Header` false even when the binary comment is correct.
+Check both `HasPdfA3Header` and `Findings` on the result of `InspectPdfA3Carrier`. The header must begin at byte zero, use PDF 1.0 through 1.7 and end immediately with CR, LF or CRLF. The next line must start with `%` and at least four bytes above 127. A space or tab before the line ending makes `HasPdfA3Header` false even when the binary comment is correct.
 
 Inspection throws `PdfException` with `UnsupportedFeature` for invalid object spacing that would survive conversion. For example, an offset may point to the LF before an object number, but indenting the number with a space prevents archival use. Both `IsPdfA3` and `Conversion` reject incompatible headers and retained delimiters before writing output. Regenerate an incompatible carrier at its source. Ordinary attachments keep their existing version and binary-comment requirements.
 
 During PDF/A-3 inspection, a literal `null` for catalog `/AA` or AcroForm `/XFA` has the same effect as omitting the entry. A reference to a null object still triggers a finding for either key.
 
-Starting with 0.6.5, both `Conversion` and `IsPdfA3` give pages with content an explicit reference to their nearest inherited `/Resources` dictionary. This covers missing entries, literal nulls and references to null. Pages that already supply their own resources keep them. The update preserves the page content streams. Inspection uses the same inheritance rules, so an inherited resource alone produces no finding.
+Both `Conversion` and `IsPdfA3` give pages with content an explicit reference to their nearest inherited `/Resources` dictionary. This covers missing entries, literal nulls and references to null. Pages that already supply their own resources keep them. The update preserves the page content streams. Inspection uses the same inheritance rules, so an inherited resource alone produces no finding.
 
 PDF/A-3 requires CR, LF or CRLF between the declared stream data and `endstream`. For example, `q Q\nendstream` needs `/Length 3`. A length of 4 includes the only line ending. Inspection and both archival modes throw `PdfException` with `UnsupportedFeature` if such a stream would survive the update. Conversion can supply a new delimiter when it already has to rewrite an embedded stream with a missing `/Subtype`. It preserves every declared byte.
 
@@ -190,7 +213,7 @@ using var pdf = PdfDocument.Open("carrier.pdf", options: options);
 var inspection = pdf.InspectPdfA3Carrier();
 ```
 
-Blattkern enforces independent byte, depth and object limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. A repeatable fuzz run checks the reader on every build. [Fuzz scope and results](https://github.com/dariuszparys/blattkern/blob/main/fixtures/fuzz/README.md) It accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB. Each filter stage can produce up to 64 MiB and counts toward that total. ASCIIHex, ASCII85, LZW and multi-filter attachments also have a 64 MiB encoded-input limit. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
+Blattkern enforces independent byte, depth and object limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. A [repeatable fuzz run](https://github.com/dariuszparys/blattkern/blob/main/fixtures/fuzz/README.md) checks the reader on every build. The reader accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB. Each filter stage can produce up to 64 MiB and counts toward that total. ASCIIHex, ASCII85, LZW and multi-filter attachments also have a 64 MiB encoded-input limit. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
 
 PDF processing failures raise `PdfException`. Its `Code` is `MalformedPdf`, `UnsupportedFeature`, `LimitExceeded`, `ProtectedDocument` or `DuplicateAttachment`. Reader and incremental writer operations accept a `CancellationToken`. When measuring or drawing text, `PdfTextException` identifies an unsupported scalar, missing glyph or malformed UTF-16 sequence and gives its UTF-16 index.
 

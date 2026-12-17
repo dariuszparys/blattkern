@@ -1,6 +1,8 @@
 # Blattkern — Native AOT PDF Library Technical Specification
 
-**Package** `Blattkern` `0.7.0` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+**Package** `Blattkern` `0.8.0` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+
+[Create a PDF/A-3b report](#create-a-report-from-new-pages) with searchable pages, [generated XMP](#standard-pdfa-3b-metadata) and associated source files. The [flow report example](../examples/FlowReport/README.md) includes sample inputs and independent validation commands.
 
 Version 0.7.0 reads direct file specifications, sparse and split initial tables, PyMuPDF’s object-zero variant and unambiguous missing xref stream self-entries. Page evidence preserves empty Unicode mappings and handles Flate inline images before other uses of `EI`. [Reader rules](#reader-rules) · [Independent results](../fixtures/corpus/RESULTS.md) · [TrueType repair changes](#truetype-carrier-repair-in-070)
 
@@ -28,7 +30,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### In scope
 
-| Area | Reader and incremental writer in 0.7.0 |
+| Area | Reader and incremental writer |
 | --- | --- |
 | Input | Seekable PDFs from memory, a file or a stream. The reader accepts headers for PDF 1.0–1.7 and 2.0. Ordinary attachments require effective PDF 1.4 or newer. Encrypted input only through the opt-in read-only profile below |
 | Structure | Classic cross-reference tables, xref streams, hybrid references, object streams and revision chains |
@@ -40,7 +42,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
 
-**Page-writing features in 0.7.0**
+**Page-writing features**
 
 | Area | Supported scope |
 | --- | --- |
@@ -54,7 +56,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### Out of scope
 
-Version 0.7.0 excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
+Blattkern excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
 
 ## 2. Architecture
 

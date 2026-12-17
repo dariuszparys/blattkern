@@ -52,6 +52,18 @@ internal sealed partial class TrueTypeFont
         return start == end ? [] : glyf.Slice(start, 10);
     }
 
+    // The page writer uses the escaped spelling. Incremental revisions serialize PdfName values themselves.
+    internal string UnescapedPostScriptName => Descriptor.PostScriptName.Replace("#23", "#", StringComparison.Ordinal);
+
+    // Windows encodings 3–5 store names in code pages whose printable ASCII
+    // subset is unchanged. The other defined Windows encodings use UTF-16BE.
+    private static int NameCharacterSize(int platform, int encoding) => (platform, encoding) switch
+    {
+        (0, _) or (3, 0 or 1 or 2 or 6 or 10) => 2,
+        (1, 0) or (3, 3 or 4 or 5) => 1,
+        _ => 0
+    };
+
     // Name ID 6 uses printable PostScript name characters on all platforms. Return
     // the PDF name spelling, escaping the one extra delimiter used by PDF (#).
     private static string ReadPostScriptName(ReadOnlySpan<byte> name, ReadOnlySpan<byte> program)
@@ -64,15 +76,7 @@ internal sealed partial class TrueTypeFont
             int offset = storage + U16(record, 10), length = U16(record, 8);
             if (offset > name.Length - length) throw Bad("Invalid name string offset or length.");
 
-            int platform = U16(record, 0), encoding = U16(record, 2);
-            // Windows encodings 3–5 store names in code pages whose printable ASCII
-            // subset is unchanged. The other defined Windows encodings use UTF-16BE.
-            int characterSize = (platform, encoding) switch
-            {
-                (0, _) or (3, 0 or 1 or 2 or 6 or 10) => 2,
-                (1, 0) or (3, 3 or 4 or 5) => 1,
-                _ => 0
-            };
+            int characterSize = NameCharacterSize(U16(record, 0), U16(record, 2));
             if (characterSize == 0) continue;
             if (length == 0 || length > 63 * characterSize || length % characterSize != 0) continue;
             var data = name.Slice(offset, length);

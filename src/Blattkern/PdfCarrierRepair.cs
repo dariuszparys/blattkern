@@ -32,9 +32,14 @@ public sealed record PdfCarrierRepairResult(ReadOnlyMemory<byte> Pdf, IReadOnlyL
 
 public enum PdfFontEmbeddingStatus
 {
-    Embedded, Unavailable, EmbeddingForbidden, UnsupportedFont, IncompatibleMapping, IncompatibleMetrics
+    Embedded, Unavailable, EmbeddingForbidden, UnsupportedFont, IncompatibleMapping, IncompatibleMetrics,
+    /// <summary>The supplied program does not establish the requested font name and style.</summary>
+    NameMismatch,
+    /// <summary>The PDF encoding is missing, unsupported or contains Differences.</summary>
+    UnsupportedEncoding
 }
 
+/// <summary>Embedding result for one font. BaseFont is the original carrier name, including any style suffix.</summary>
 public sealed record PdfFontEmbeddingResult(string BaseFont, int ObjectNumber, int Generation, int Page,
     PdfFontEmbeddingStatus Status);
 

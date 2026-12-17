@@ -94,9 +94,25 @@ Starting with 0.6.1, a font used exclusively for invisible text (`3 Tr`) needs n
 
 Starting with 0.6.2, tiling patterns start in fill mode even when the page uses invisible text. A pattern can select its own rendering mode without changing the page's text state.
 
-This operation supports static, nonsymbolic TrueType fonts with an explicit WinAnsi or MacRoman encoding and a Windows Unicode BMP cmap. It checks the PostScript name, Unicode mapping and advance width for the codes used in text. Widths may differ by up to half a thousandth of an em to allow integer rounding. A matching program gets a private descriptor and a full embedded font stream. Identical uses of the same program share the stream.
+**Unreleased changes since 0.6.5.** If your code handles `IncompatibleMapping`, also handle `NameMismatch` and `UnsupportedEncoding`. Through 0.6.5, a wrong name and a custom encoding both returned `IncompatibleMapping`. That status now covers character mapping failures.
 
-Refusals distinguish unavailable bytes, prohibited embedding, unsupported fonts, incompatible mappings and incompatible metrics. Custom encoding differences, CID fonts, and Type 1 substitution are outside this operation’s supported profile. The resolver supplies up to 8 MiB per font and 32 MiB in total.
+Blattkern first checks for an exact PostScript name. It also accepts a case-sensitive family name for Regular or the family followed by `,Bold` for Bold when the supplied font's English or language-neutral names and style metadata agree. A PDF may omit ordinary spaces in the family name. For example, `NorthWind,Bold` can identify the Bold face of `North Wind`. The existing descriptor's name must agree on both paths. For aliases, its style must also agree.
+
+When a resolver returns Lato Bold for `Lato,Bold`, the report keeps `Lato,Bold`. The revised font's `/BaseFont` and private descriptor's `/FontName` both become `Lato-Bold`. Blattkern never searches system fonts or synthesizes a style.
+
+This operation supports static, nonsymbolic TrueType fonts with explicit WinAnsi or MacRoman encoding and a Windows Unicode BMP cmap. CID fonts and Type 1 substitution are outside its scope. It checks the Unicode mapping and advance width for the codes used in text. Widths may differ by up to half a thousandth of an em to allow integer rounding.
+
+Byte-identical programs share one embedded stream across different names. Each resolver response may contain up to 8 MiB. A repair can parse up to 32 MiB of font data. Reusing an already parsed program costs no additional parsing bytes. All resolver responses together, including repeats, are limited to 96 MiB.
+
+| `PdfFontEmbeddingStatus` | Reason for refusal |
+| --- | --- |
+| `Unavailable` | The resolver supplied no bytes. |
+| `EmbeddingForbidden` | The program's permissions prohibit full outline embedding. |
+| `UnsupportedFont` | The PDF font or supplied program is outside the supported TrueType profile. |
+| `NameMismatch` | The name or style differs, or the metadata cannot establish the alias unambiguously. |
+| `UnsupportedEncoding` | The encoding is missing, unsupported or contains `/Differences`. |
+| `IncompatibleMapping` | A used code lacks a matching character or glyph. |
+| `IncompatibleMetrics` | Widths are missing, malformed or outside the rounding tolerance. |
 
 ## Read page text positions
 

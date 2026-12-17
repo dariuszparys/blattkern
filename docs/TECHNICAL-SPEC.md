@@ -112,6 +112,20 @@ A requested association writes `/AFRelationship` on the same indirect Filespec t
 - Earlier revisions remain readable, which rules out deletion and redaction by this writer.
 - Append to a linearized input like any other. Its final `startxref` points to the first-page section, so the new section’s `/Prev` is that offset, and `/Size` covers every section. Leave the linearization dictionary untouched. Readers detect the stale `/L`, so the result is a valid PDF that is no longer effectively linearized. PDF/A-3 does not require linearization.
 
+### TrueType carrier repair (unreleased changes since 0.6.5)
+
+`RepairPdfA3Carrier` resolves each eligible font by its original `/BaseFont` and retains that name in `PdfFontEmbeddingResult`. An exact PostScript match takes precedence. On both paths, an existing descriptor name must match the carrier name or the supplied PostScript name.
+
+For a family alias, require a consistent [OpenType family and subfamily pair](https://learn.microsoft.com/en-us/typography/opentype/spec/name) (IDs 1 and 2) in the same English or language-neutral locale and encoding. Typographic names (IDs 16 and 17) must agree when present, including spaces. Compare the carrier family ordinally against the verified family or that family with U+0020 removed ([ISO 32000-1 §9.6.3](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=265)). Require a real, unambiguous PostScript name (ID 6). Never strip a subset prefix or infer a family from a PostScript suffix.
+
+Accept `Family` for an upright Regular face of weight 400 and `Family,Bold` for an upright Bold face of weight 700. Check [OS/2 selection flags](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fsselection), `head.macStyle` and the italic angle. Refuse aliases with an italic descriptor flag, nonzero `/ItalicAngle` or conflicting `/FontWeight`. Preserve the [ForceBold rendering flag](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=292) for Bold and refuse it for Regular.
+
+After permission, mapping and advance checks, write the program's PostScript name to both the revised `/BaseFont` and its private descriptor's `/FontName`. Drop unverified family, stretch, x-height and width estimates from an alias descriptor. Every used code must have a verified explicit width. Preserve the original content streams.
+
+Resolve each name once and check each font dictionary independently. Compare program bytes against owned snapshots and share a single `/FontFile2` stream for identical bytes. Limit each response to 8 MiB and parsing to 32 MiB, including unsuccessful parses. Bound all resolver responses to 96 MiB to accommodate the PostScript, spaced and compact spellings while limiting repeated comparisons.
+
+Through 0.6.5, incorrect names and unsupported encodings both returned `IncompatibleMapping`. Callers should now check `NameMismatch` for name or style conflicts and `UnsupportedEncoding` for missing or unsupported encodings, including custom `/Differences`. Character mapping and width failures retain `IncompatibleMapping` and `IncompatibleMetrics` respectively. [Reader checks](../tests/ReaderChecks/CarrierFontChecks.cs) · [Independent PDF/A, text and raster checks](../tests/repair_conformance.py)
+
 ## 3. Public API
 
 Use `PdfDocumentBuilder` to create a fresh PDF. Register fonts, add pages and draw at explicit coordinates, then call `Finish()` for the complete file bytes. [Page-writing API and examples](PAGE-WRITING.md#document-and-page-operations)

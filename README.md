@@ -1,4 +1,11 @@
-# Blattkern
+<h1 align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/blattkern-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/blattkern-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/blattkern-dark.gif">
+    <img alt="Blattkern" src="assets/blattkern-light.gif" width="640">
+  </picture>
+</h1>
 
 Blattkern is a .NET 10 library for creating PDF 1.7 pages and for listing, extracting and appending document-level PDF attachments. It uses the .NET runtime libraries and supports Native AOT consumers. [Project roadmap](ROADMAP.md)
 

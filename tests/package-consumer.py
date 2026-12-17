@@ -32,6 +32,7 @@ def sole_package(directory):
 
 
 def prepare_package(work, feed, supplied):
+    icon = ROOT / "assets/blattkern-icon.png"
     if supplied is None:
         source = ROOT / "src/Blattkern"
         copied = work / "src/Blattkern"
@@ -40,6 +41,8 @@ def prepare_package(work, feed, supplied):
             shutil.copy2(path, copied)
         for name in ("LICENSE", "NOTICE"):
             shutil.copy2(ROOT / name, work)
+        (work / "assets").mkdir()
+        shutil.copy2(icon, work / "assets")
         notices = work / "pilot/fixtures"
         notices.mkdir(parents=True)
         for name in ("Raitung-NOTICE.txt", "Apache-2.0.txt"):
@@ -55,6 +58,8 @@ def prepare_package(work, feed, supplied):
         metadata = ET.fromstring(archive.read(spec)).find("{*}metadata")
         if metadata is None or metadata.findtext("{*}id") != "Blattkern" or metadata.findall(".//{*}dependency"):
             raise ValueError("Expected the Blattkern package without runtime dependencies.")
+        if metadata.findtext("{*}icon") != icon.name or archive.read(icon.name) != icon.read_bytes():
+            raise ValueError("The package must reference and embed the Blattkern icon.")
         version = metadata.findtext("{*}version")
         if not version:
             raise ValueError("Package version is missing.")

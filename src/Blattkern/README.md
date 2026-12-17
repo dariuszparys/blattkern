@@ -124,7 +124,7 @@ Starting with 0.6.3, a literal null or a reference to null in `/Resources`, `/Me
 
 Check `PdfPageEvidence.Error` before using a page. An invalid rotation or resource value sets `MalformedPdf` on that page, with an empty glyph list, zero images and default geometry. Other pages remain available. A document-wide parser limit still causes `ReadPageEvidence` to throw `PdfException` with `LimitExceeded`.
 
-`ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. If an Identity-H code lacks a ToUnicode entry or a simple font uses an unrecognized glyph name, the reader substitutes U+FFFD and sets `HasUnicodeMapping` to false. Its position and dimensions are still available. It reports glyph positions, not lines or reading order.
+`ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. If an Identity-H code lacks a ToUnicode entry or a simple font uses an unrecognized glyph name, the reader substitutes U+FFFD and sets `HasUnicodeMapping` to false. An explicit empty ToUnicode destination produces a glyph with `Unicode` equal to `""` and `HasUnicodeMapping` set to true. Concatenating the glyphs adds no character for this code. In both cases the reader preserves the glyph’s position and advance. Page evidence does not infer lines or reading order.
 
 ## Supported input
 

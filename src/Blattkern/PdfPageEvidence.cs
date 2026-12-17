@@ -12,11 +12,13 @@ public enum PdfGlyphOrientation { Horizontal, Rotate90, Rotate180, Rotate270, Ot
 /// <summary>The PDF text rendering modes (the operand of Tr).</summary>
 public enum PdfTextRenderingMode { Fill, Stroke, FillStroke, Neither, FillClip, StrokeClip, FillStrokeClip, NeitherClip }
 
-/// <summary>A glyph in painting order. Unicode can contain several characters, for instance a ligature.</summary>
+/// <summary>A glyph in painting order. Unicode can contain several characters, for instance a ligature,
+/// or be empty for an explicit empty ToUnicode mapping. Both retain their position and advance.</summary>
 public readonly record struct PdfPageGlyph(string Unicode, PdfPagePoint Start, PdfPagePoint End, double PointSize,
     PdfTextRenderingMode RenderingMode, PdfGlyphOrientation Orientation, int Sequence)
 {
-    /// <summary>False when the font does not supply a supported Unicode mapping and the reader substitutes U+FFFD.</summary>
+    /// <summary>True for an explicit mapping, including an empty one.
+    /// False when the reader substitutes U+FFFD for a missing mapping.</summary>
     public bool HasUnicodeMapping { get; init; } = true;
 }
 

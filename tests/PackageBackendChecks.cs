@@ -32,7 +32,9 @@ internal static class PackageBackendChecks
         OffsetChecks.Run();
         HeaderChecks.Run(fixtures);
         IndirectNameChecks.Run();
-        PageEvidenceChecks.Run();
+        CrossReferenceChecks.Run(fixtures);
+        DirectAttachmentChecks.Run(fixtures);
+        PageEvidenceChecks.Run(fixtures);
         PageResourceChecks.Run();
         PreflightChecks.Run();
         SignatureChecks.Run(fixtures);

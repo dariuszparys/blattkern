@@ -8,6 +8,7 @@ namespace Blattkern;
 // overrides the character mapping in both cases. Avoid expanding a CID width range per glyph.
 internal sealed class PdfGlyphFont
 {
+    private static readonly UnicodeEncoding StrictUtf16Be = new(true, false, true);
     private readonly Dictionary<int, string> unicode = [];
     private readonly List<WidthRange> widths = [];
     private readonly bool composite;
@@ -142,16 +143,22 @@ internal sealed class PdfGlyphFont
                         if (list.Items.Count != length) throw Bad("Invalid ToUnicode destination array.");
                         for (int j = 0; j < length; j++) unicode[first + j] = Destination(list.Items[j]);
                     }
+                    else if (length == 1)
+                    {
+                        // An explicit empty string consumes one glyph without adding searchable text.
+                        // Keep the entry so a simple font cannot fall back to its base encoding.
+                        unicode[first] = Destination(dst);
+                    }
                     else
                     {
                         if (dst is not PdfString { Bytes.Length: > 0 and <= 256 } s || (s.Bytes.Length & 1) != 0)
                             throw Bad("Invalid ToUnicode destination string.");
                         // PDF increments the final byte(s) in big-endian order for successive source codes.
-                        if (length > 1 && s.Bytes.Length > 4) throw Unsupported("Long sequential ToUnicode range.");
+                        if (s.Bytes.Length > 4) throw Unsupported("Long sequential ToUnicode range.");
                         for (int code = first; code <= last; code++)
                         {
                             if ((code & 255) == 0) shared.Cancellation.ThrowIfCancellationRequested();
-                            unicode[code] = Encoding.BigEndianUnicode.GetString(s.Bytes);
+                            unicode[code] = Destination(s);
                             if (code != last) Increment(s.Bytes);
                         }
                     }
@@ -174,8 +181,13 @@ internal sealed class PdfGlyphFont
         PdfString { Bytes.Length: 2 } s => BinaryPrimitives.ReadUInt16BigEndian(s.Bytes),
         _ => throw Unsupported("Unsupported ToUnicode source code width.")
     };
-    private static string Destination(PdfValue value) => value is PdfString { Bytes.Length: > 0 and <= 256 } s && (s.Bytes.Length & 1) == 0 ?
-        Encoding.BigEndianUnicode.GetString(s.Bytes) : throw Bad("Invalid ToUnicode destination string.");
+    private static string Destination(PdfValue value)
+    {
+        if (value is not PdfString { Bytes.Length: <= 256 } s || (s.Bytes.Length & 1) != 0)
+            throw Bad("Invalid ToUnicode destination string.");
+        try { return StrictUtf16Be.GetString(s.Bytes); }
+        catch (DecoderFallbackException) { throw Bad("Invalid UTF-16BE in ToUnicode destination."); }
+    }
 
     private string? SimpleCharacter(int code)
     {

@@ -4,7 +4,9 @@ This corpus holds 32 PDFs written by independent producers, including pdfTeX, Li
 
 ## Results
 
-Of the 32 fixtures, 24 pass every reader operation and 7 return only documented refusals. The remaining fixture, `weasyprint-arabic`, has five empty ToUnicode destinations. `ReadPageEvidence` reports a page diagnostic. [Results by fixture and operation](RESULTS.md)
+Of the 32 fixtures, 25 pass every reader operation and 7 return only documented refusals. No unexpected results remain. [Results by fixture and operation](RESULTS.md)
+
+The five codes that WeasyPrint maps to empty strings occur six times in the Arabic fixture. All 13 glyphs keep their positions. The mapped text includes “habibi”. The horizontal extents of the two runs match Poppler 26.12.0 `pdftotext -bbox` to 0.001 point. [Glyph checks](../../tests/ReaderChecks/PageEvidenceChecks.cs)
 
 With recovery disabled, qpdf 12.4.3 reads `pymupdf-xmp` cleanly. It warns that the xref stream’s own entry is missing in both `verapdf-a4e-five-files` and `verapdf-a4f-two-files`. Blattkern uses the exact section pointer for the omitted final row. Both sets of payload hashes match the manifest. The ordinary writer can append to these PDF 2.0 files. The PDF/A-3 writer still requires a PDF 1.x header.
 

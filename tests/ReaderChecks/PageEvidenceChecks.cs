@@ -2,7 +2,7 @@ using Blattkern;
 
 internal static class PageEvidenceChecks
 {
-    internal static void Run()
+    internal static void Run(string fixtures)
     {
         // Four pages share inherited resources. The first page splits Tf across two content streams.
         var bytes = TestPdfFile.Build([
@@ -45,6 +45,7 @@ internal static class PageEvidenceChecks
         CheckResourceDictionaries();
         CheckPageDiagnostics();
         CheckUnicodeMappings();
+        CheckEmptyMappings(fixtures);
     }
 
     private static void CheckInheritance()
@@ -156,6 +157,51 @@ internal static class PageEvidenceChecks
                 { Error: null, Rotation: 90, ImageCount: 1 }])
                 throw new InvalidDataException($"Incorrect page diagnostics for {entry}.");
         }
+    }
+
+    private static void CheckEmptyMappings(string fixtures)
+    {
+        using var sample = PdfDocument.Open(Path.Combine(fixtures, "corpus", "files", "weasyprint-arabic.pdf"));
+        var page = sample.ReadPageEvidence().Single();
+        var glyphs = page.Glyphs;
+        // Poppler's pdftotext -bbox reports these horizontal bounds. One of the
+        // five source codes with empty destinations occurs twice.
+        if (page.Error != null || glyphs.Count != 13 || glyphs.Count(g => g.Unicode == "") != 6 ||
+            glyphs.Any(g => !g.HasUnicodeMapping) ||
+            !string.Concat(glyphs.Select(g => g.Unicode)).Contains("habibi", StringComparison.Ordinal) ||
+            Math.Abs(glyphs[0].Start.X - 62.25) > 0.001 || Math.Abs(glyphs[5].End.X - 100.146) > 0.001 ||
+            Math.Abs(glyphs[^1].Start.X - 118.995) > 0.001 || Math.Abs(glyphs[^1].End.X - 125.343) > 0.001)
+            throw new InvalidDataException("Incorrect WeasyPrint text or glyph positions.");
+
+        static PdfPageEvidence Read(string map)
+        {
+            using var pdf = PdfDocument.Open(TestPdfFile.Build([
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /MediaBox [0 0 300 500] /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F 5 0 R >> >> /Contents 4 0 R >>",
+                TestPdfFile.Stream("BT /F 10 Tf (ABC) Tj ET"),
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding /ToUnicode 6 0 R >>",
+                TestPdfFile.Stream(map)
+            ]));
+            return pdf.ReadPageEvidence().Single();
+        }
+
+        foreach (string map in new[] { "1 beginbfchar <42> <> endbfchar",
+            "1 beginbfrange <41> <43> [<0041> <> <0043>] endbfrange", "1 beginbfrange <42> <42> <> endbfrange" })
+            if (Read(map).Glyphs is not [{ Unicode: "A" }, { Unicode: "", HasUnicodeMapping: true, Sequence: 1 } empty,
+                { Unicode: "C" } next] || empty.Start.X != 6 || empty.End.X != 12 || next.Start != empty.End)
+                throw new InvalidDataException("An empty mapping must override the encoding and retain its advance.");
+
+        foreach (string map in new[] { "1 beginbfchar <42> <00> endbfchar", "1 beginbfchar <42> <D800> endbfchar",
+            "1 beginbfrange <41> <42> <> endbfrange", "1 beginbfrange <42> <41> <> endbfrange",
+            "1 beginbfrange <41> <42> [<>] endbfrange", "1 beginbfrange <41> <42> [<> <01>] endbfrange",
+            "1 beginbfrange <41> <42> <FFFF> endbfrange" })
+            if (Read(map) is not { Error: PdfErrorCode.MalformedPdf, Glyphs.Count: 0 })
+                throw new InvalidDataException("Accepted an invalid ToUnicode mapping.");
+
+        try { Read("1 beginbfchar <42> <> endbfchar 1 beginbfrange <0000> <FFFF> <0000> endbfrange"); }
+        catch (PdfException error) when (error.Code == PdfErrorCode.LimitExceeded) { return; }
+        throw new InvalidDataException("Empty destinations must count against the mapping limit.");
     }
 
     private static void CheckUnicodeMappings()

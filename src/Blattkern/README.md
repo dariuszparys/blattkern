@@ -124,13 +124,15 @@ Starting with 0.6.3, a literal null or a reference to null in `/Resources`, `/Me
 
 Check `PdfPageEvidence.Error` before using a page. An invalid rotation or resource value sets `MalformedPdf` on that page, with an empty glyph list, zero images and default geometry. Other pages remain available. A document-wide parser limit still causes `ReadPageEvidence` to throw `PdfException` with `LimitExceeded`.
 
-`ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. If an Identity-H code lacks a ToUnicode entry or a simple font uses an unrecognized glyph name, the reader substitutes U+FFFD and sets `HasUnicodeMapping` to false. Its position and dimensions are still available. It reports glyph positions, not lines or reading order.
+`ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. If an Identity-H code lacks a ToUnicode entry or a simple font uses an unrecognized glyph name, the reader substitutes U+FFFD and sets `HasUnicodeMapping` to false. An explicit empty ToUnicode destination produces a glyph with `Unicode` equal to `""` and `HasUnicodeMapping` set to true. Concatenating the glyphs adds no character for this code. In both cases the reader preserves the glyph’s position and advance. Page evidence does not infer lines or reading order.
 
 ## Supported input
 
 The reader accepts spaces and tabs after the PDF header version. Indexed object offsets may point at PDF whitespace immediately before the object header, and the first offset in an object stream may skip whitespace. The reader still checks object identities and requires exact cross-reference section pointers. Catalog and XMP type names may be indirect. An indirect object stream type must be uncompressed.
 
 Initial classic tables can split their rows across subsections and omit unused numbers. The reader accepts PyMuPDF’s free object-zero row with offset 0 and generation 65536. For an initial xref stream, it accepts a missing final row when the exact section pointer identifies that stream as object `N 0`, with `/Index [0 N]` and `/Size` equal to N + 1. Inconsistent trailer sizes still produce `MalformedPdf`. Ordinary attachment updates preserve the original index in the input prefix.
+
+Page evidence and carrier inspection use the zlib checksum to locate the end of a Flate inline image. An `EI` inside the compressed data, in a later image, in text or in a comment cannot change the image boundary. This check counts decoded image bytes against the stream and operation limits. It does not render the pixels.
 
 Starting with 0.6.4, check both `HasPdfA3Header` and `Findings` on the result of `InspectPdfA3Carrier`. The header must begin at byte zero, use PDF 1.0 through 1.7 and end immediately with CR, LF or CRLF. The next line must start with `%` and at least four bytes above 127. A space or tab before the line ending makes `HasPdfA3Header` false even when the binary comment is correct.
 

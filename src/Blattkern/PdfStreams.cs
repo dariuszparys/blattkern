@@ -189,6 +189,14 @@ internal static partial class PdfStreams
     private static ReadOnlyMemory<byte> Inflate(PdfSyntax syntax, Encoding encoding, Stream? destination, int? expectedBytes)
     {
         using var source = new FlateInput(syntax, encoding.Offset, encoding.Length);
+        var result = Inflate(syntax, source, destination, expectedBytes);
+        if (source.Position != encoding.Length)
+            throw Malformed("Unexpected bytes after the FlateDecode data.");
+        return result;
+    }
+
+    private static ReadOnlyMemory<byte> Inflate(PdfSyntax syntax, Stream source, Stream? destination, int? expectedBytes)
+    {
         using var decoder = new ZLibStream(source, CompressionMode.Decompress);
         const int chunkSize = 8192;
         byte[] chunk = ArrayPool<byte>.Shared.Rent(chunkSize);
@@ -219,12 +227,57 @@ internal static partial class PdfStreams
         {
             ArrayPool<byte>.Shared.Return(chunk, clearArray: true);
         }
-        if (source.Position != encoding.Length)
-            throw Malformed("Unexpected bytes after the FlateDecode data.");
         if (expectedBytes.HasValue && total != expectedBytes.Value)
             throw Malformed("Truncated cross-reference stream records.");
         syntax.Cancellation.ThrowIfCancellationRequested();
         return destination == null ? owned.AsMemory(0, total) : default;
+    }
+
+    internal static int InlineFlateEnd(ReadOnlyMemory<byte> data, PdfSyntax syntax)
+    {
+        using var source = new InlineFlateInput(data, syntax);
+        Inflate(syntax, source, Stream.Null, null);
+        return source.EndMarker;
+    }
+
+    // ZLibStream can read ahead past the checksum. Feed it up to each possible
+    // separator, never through it. If the decoder needs more, that EI was part of
+    // the image. Each byte is fed at most once, including any false markers.
+    private sealed class InlineFlateInput(ReadOnlyMemory<byte> data, PdfSyntax syntax) : DecoderInput
+    {
+        private int position, separator, nonSpaceEnd;
+
+        public int EndMarker => position >= nonSpaceEnd ? separator + 1 :
+            throw Malformed("Unexpected bytes after inline FlateDecode data.");
+
+        public override int Read(Span<byte> buffer)
+        {
+            syntax.Cancellation.ThrowIfCancellationRequested();
+            if (buffer.IsEmpty) return 0;
+            var bytes = data.Span;
+            if (position == separator)
+            {
+                int marker = PdfContentScanner.FindImageMarker(bytes, position + 2, syntax.Cancellation);
+                if (marker < 0) throw Malformed("Missing inline FlateDecode image terminator.");
+                separator = marker - 1;
+                nonSpaceEnd = separator;
+                while (nonSpaceEnd > position && PdfContentScanner.IsSpace(bytes[nonSpaceEnd - 1]))
+                {
+                    if ((nonSpaceEnd & 8191) == 0) syntax.Cancellation.ThrowIfCancellationRequested();
+                    nonSpaceEnd--;
+                }
+            }
+            // Deliver the last non-space byte separately. This exposes trailing junk
+            // and allows both whitespace in the checksum and a multi-byte separator.
+            int remaining = position < nonSpaceEnd ? nonSpaceEnd - position : separator - position;
+            int count = Math.Min(buffer.Length, remaining > 1 ? remaining - 1 : 1);
+            syntax.ChargeEncoded(count);
+            var chunk = bytes.Slice(position, count);
+            RejectPresetDictionary(chunk, position);
+            chunk.CopyTo(buffer);
+            position += count;
+            return count;
+        }
     }
 
     private static void AppendOwned(ref byte[] owned, int offset, ReadOnlySpan<byte> chunk)

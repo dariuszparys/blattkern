@@ -8,7 +8,7 @@
     <Deterministic>true</Deterministic>
     <Version>0.7.0</Version>
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>0.6.5</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion>0.7.0</PackageValidationBaselineVersion>
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
     <PackageReleaseNotes>Read direct embedded files, sparse and split cross-reference tables, PyMuPDF’s free object-zero row and veraPDF’s omitted xref stream entry. Page evidence preserves glyph advances for explicit empty ToUnicode mappings (empty Unicode, HasUnicodeMapping true). Flate inline images can precede later images or text containing EI. Invalid UTF-16BE destinations and corrupt Flate images produce diagnostics. Carrier repair accepts verified Regular and Bold TrueType family aliases and shares identical embedded programs. Callers handling IncompatibleMapping in 0.6.5 should also handle NameMismatch for name or style conflicts and UnsupportedEncoding for unsupported encodings, including Differences.</PackageReleaseNotes>
     <Description>Dependency-free .NET 10 library for creating PDF pages with positioned text, embedded TrueType fonts and lines. Reads and updates embedded files, PDF/A-3 associated files and catalog XMP. Supports incremental updates and Native AOT.</Description>

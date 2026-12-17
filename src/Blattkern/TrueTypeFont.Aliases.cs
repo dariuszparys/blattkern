@@ -4,21 +4,22 @@ namespace Blattkern;
 
 internal sealed partial class TrueTypeFont
 {
+    internal int WeightClass => U16(Table("OS/2").Span, 4);
+
     // Called only for a supplied simple font after an exact PostScript match failed.
     internal bool MatchesFamilyAlias(string name)
     {
         const string boldSuffix = ",Bold";
         bool bold = name.EndsWith(boldSuffix, StringComparison.Ordinal);
         var family = bold ? name.AsSpan(..^boldSuffix.Length) : name.AsSpan();
-        if (family.IsEmpty || family.Contains(',') || HasSubsetTag(family)) return false;
+        if (family.IsEmpty || !family.ContainsAnyExcept(' ') || family.Contains(',') || HasSubsetTag(family)) return false;
 
-        var os2 = Table("OS/2").Span;
-        int selection = U16(os2, 62);
+        int selection = U16(Table("OS/2").Span, 62);
         const int italic = 1, emboldened = 32, regular = 64, oblique = 512;
         // REGULAR is optional for an upright face, but cannot coexist with BOLD.
         if ((selection & (italic | oblique)) != 0 || Descriptor.ItalicAngle != 0 ||
             (selection & emboldened) != (bold ? emboldened : 0) || (bold && (selection & regular) != 0) ||
-            U16(os2, 4) != (bold ? 700 : 400) || (U16(Table("head").Span, 44) & 3) != (bold ? 1 : 0))
+            WeightClass != (bold ? 700 : 400) || (U16(Table("head").Span, 44) & 3) != (bold ? 1 : 0))
             return false;
 
         string postScriptName = UnescapedPostScriptName;
@@ -35,6 +36,7 @@ internal sealed partial class TrueTypeFont
         // Name records can reuse the same storage. Bound the total string work to one font's worth of bytes.
         int remaining = Program.Length;
         bool hasPostScriptName = false;
+        string? recordedFamily = null;
         var pairs = new Dictionary<(int Platform, int Encoding, int Language), int>();
         for (int i = 0; i < count; i++)
         {
@@ -51,20 +53,20 @@ internal sealed partial class TrueTypeFont
                 if (relevant is null) return false;
                 if (relevant == false) continue;
             }
-            ReadOnlySpan<char> expected = id switch
-            {
-                1 or 16 => family,
-                2 or 17 => style,
-                _ => postScriptName
-            };
             int offset = storage + U16(record, 10), length = U16(record, 8);
-            if (offset > names.Length - length || length != expected.Length * size || length > remaining) return false;
+            if (offset > names.Length - length || length % size != 0 || length > remaining) return false;
             remaining -= length;
-            for (int j = 0; j < expected.Length; j++)
+            var data = names.Slice(offset, length);
+            if (size == 1 && data.ContainsAnyInRange((byte)128, byte.MaxValue)) return false;
+            string value = (size == 2 ? Encoding.BigEndianUnicode : Encoding.ASCII).GetString(data);
+            if (id is 1 or 16)
             {
-                int value = size == 2 ? U16(names, offset + 2 * j) : names[offset + j];
-                if (value != expected[j] || (size == 1 && value > 127)) return false;
+                // PDF 9.6.3 omits U+0020 from derived names. The original family records
+                // must still agree with one another before allowing that spelling.
+                recordedFamily ??= value;
+                if (value != recordedFamily) return false;
             }
+            else if (value != (id == 6 ? postScriptName : style)) return false;
 
             if (id == 6) hasPostScriptName = true;
             if (id is 1 or 2)
@@ -74,7 +76,8 @@ internal sealed partial class TrueTypeFont
             }
         }
         // Do not assemble a pair from unrelated records or rely on the writer's generated name.
-        return hasPostScriptName && pairs.ContainsValue(1 | 2);
+        return hasPostScriptName && pairs.ContainsValue(1 | 2) && recordedFamily is not null &&
+            (family.SequenceEqual(recordedFamily) || family.SequenceEqual(recordedFamily.Replace(" ", "", StringComparison.Ordinal)));
     }
 
     private static bool? EnglishOrNeutral(ReadOnlySpan<byte> names, int platform, int language, ref int remaining)

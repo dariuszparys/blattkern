@@ -15,6 +15,9 @@ internal static class CarrierFontChecks
         const string font = "<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Regular /FirstChar 65 /LastChar 66 /Widths [677 999] /Encoding /WinAnsiEncoding >>";
         CheckAliases(lato, bold, options);
         CheckIdentity(lato, options);
+        CheckFamilySpaces(lato, bold, options);
+        CheckDescriptorStyle(bold, options);
+        CheckProgramSharing(lato, options);
         CheckRenderingModes(font, options);
         byte[] original = Carrier(font, "BT /F 12 Tf [(A) 10 (A)] TJ ET");
         using var pdf = PdfDocument.Open(original);
@@ -114,6 +117,109 @@ internal static class CarrierFontChecks
             PdfFontEmbeddingStatus.UnsupportedEncoding);
     }
 
+    private static void CheckFamilySpaces(byte[] regular, byte[] bold, PdfCarrierRepairOptions options)
+    {
+        const string text = "BT /F 12 Tf (A) Tj ET";
+        foreach (bool isBold in new[] { false, true })
+        {
+            string style = isBold ? "Bold" : "Regular", suffix = isBold ? ",Bold" : "";
+            string width = isBold ? "694.5" : "677";
+            byte[] Program(string family) => WithNames(isBold ? bold : regular,
+                (1, family), (2, style), (6, "NorthWind-" + style), (16, family), (17, style));
+            byte[] spaced = Program("North Wind");
+            foreach (string spelling in new[] { "NorthWind", "North#20Wind" })
+            {
+                string requested = spelling.Replace("#20", " ") + suffix;
+                using var pdf = PdfDocument.Open(Carrier(Face(spelling + suffix, width), text));
+                var result = pdf.RepairPdfA3Carrier(options with { FontResolver = name =>
+                    name == requested ? spaced : throw new InvalidDataException("Rewrote a resolver key.") });
+                if (result.Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded } font] || font.BaseFont != requested)
+                    throw new InvalidDataException($"Failed to embed the family alias {requested}.");
+            }
+            byte[] carrier = Carrier(Face("NorthWind" + suffix, width), text);
+            foreach (string family in new[] { "North-Wind", "north Wind", "North\u00a0Wind", "North\tWind" })
+                CheckRefusal(carrier, options with { FontResolver = _ => Program(family) }, PdfFontEmbeddingStatus.NameMismatch);
+            byte[] ambiguous = WithNames(isBold ? bold : regular, (1, "North Wind"), (2, style),
+                (6, "NorthWind-" + style), (16, "Nor thWind"), (17, style));
+            CheckRefusal(carrier, options with { FontResolver = _ => ambiguous }, PdfFontEmbeddingStatus.NameMismatch);
+        }
+    }
+
+    private static void CheckDescriptorStyle(byte[] bold, PdfCarrierRepairOptions options)
+    {
+        const string text = "BT /F 12 Tf (A) Tj ET";
+        void Reject(string face, PdfCarrierRepairOptions resolve) =>
+            CheckRefusal(Carrier(face, text), resolve, PdfFontEmbeddingStatus.NameMismatch);
+
+        Reject(Face("Lato-Regular", "677").Replace("/FontName /Lato-Regular", "/FontName /Lato-Bold"), options);
+        foreach (bool isBold in new[] { false, true })
+        {
+            string face = isBold ? Face("Lato,Bold", "694.5") : Face("Lato", "677");
+            var resolve = isBold ? options with { FontResolver = _ => bold } : options;
+            foreach (string entry in new[] { "/Flags 96", "/Flags 32 /ItalicAngle -12.5", "/Flags 32 /ItalicAngle 1",
+                isBold ? "/Flags 32 /FontWeight 400" : "/Flags 32 /FontWeight 700.0" })
+                Reject(face.Replace("/Flags 32", entry), resolve);
+            if (!isBold) Reject(face.Replace("/Flags 32", "/Flags 262176"), resolve);
+
+            string consistent = face.Replace("/Flags 32", isBold
+                ? "/Flags 262176 /ItalicAngle 0 /FontWeight 700.0"
+                : "/Flags 32 /ItalicAngle 0.0 /FontWeight 400");
+            using var pdf = PdfDocument.Open(Carrier(consistent, text));
+            if (pdf.RepairPdfA3Carrier(resolve).Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded }])
+                throw new InvalidDataException("Rejected consistent font descriptor style.");
+        }
+    }
+
+    private static void CheckProgramSharing(byte[] regular, PdfCarrierRepairOptions options)
+    {
+        static byte[] CarrierWith(params string[] names) => TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << " +
+                string.Join(" ", names.Select((_, i) => $"/F{i} {5 + i} 0 R")) + " >> >> /Contents 4 0 R >>",
+            TestPdfFile.Stream("BT " + string.Join(" ", names.Select((_, i) => $"/F{i} 12 Tf (A) Tj")) + " ET"),
+            .. names.Select(name => Face(name, "677"))
+        ], version: "1.7");
+        using var shared = PdfDocument.Open(CarrierWith("Lato", "Lato-Regular"));
+        var result = shared.RepairPdfA3Carrier(options with { FontResolver = _ => regular.ToArray() });
+        if (result.AppliedRepairs.Count != 2 || result.Pdf.Span.Count(regular.AsSpan()) != 1)
+            throw new InvalidDataException("Two spellings of the same program must share a single FontFile2 stream.");
+
+        // Same PostScript name and length with different bytes must not merge. The resolver reuses its buffer.
+        byte[] buffer = [.. regular, 0];
+        ReadOnlyMemory<byte>? Supply(string name)
+        {
+            buffer[^1] = (byte)name.Length;
+            return buffer;
+        }
+        result = shared.RepairPdfA3Carrier(options with { FontResolver = Supply });
+        foreach (string name in new[] { "Lato", "Lato-Regular" })
+            if (result.Pdf.Span.IndexOf(Supply(name)!.Value.Span) < 0)
+                throw new InvalidDataException("Combined distinct programs or retained mutable resolver storage.");
+
+        const int max = 8 << 20;
+        byte[] padded = new byte[max + 1];
+        regular.CopyTo(padded, 0);
+        using var five = PdfDocument.Open(CarrierWith("Other1", "Other2", "Other3", "Lato", "Lato-Regular"));
+        result = five.RepairPdfA3Carrier(options with { FontResolver = _ => padded.AsMemory(0, max) });
+        if (result.Fonts.Take(3).Any(f => f.Status != PdfFontEmbeddingStatus.NameMismatch) ||
+            result.AppliedRepairs.Count != 2 || result.Pdf.Span.Count(regular.AsSpan()) != 1)
+            throw new InvalidDataException("Repeated program bytes consumed the distinct program budget or bypassed identity checks.");
+
+        void Limit(PdfDocument pdf, Func<string, ReadOnlyMemory<byte>?> resolver)
+        {
+            try { pdf.RepairPdfA3Carrier(options with { FontResolver = resolver }); }
+            catch (PdfException error) when (error.Code == PdfErrorCode.LimitExceeded) { return; }
+            throw new InvalidDataException("Missing supplied font byte limit.");
+        }
+        Limit(shared, _ => padded);
+        Limit(five, _ => { padded[max - 1]++; return padded.AsMemory(0, max); });
+        // Even repeated bytes are bounded. The thirteenth resolution would exceed 96 MiB.
+        using var repeated = PdfDocument.Open(CarrierWith(Enumerable.Range(1, 13).Select(i => $"Other{i}").ToArray()));
+        int calls = 0;
+        Limit(repeated, _ => { calls++; return padded.AsMemory(0, max); });
+        if (calls != 13) throw new InvalidDataException("Unexpected resolver byte limit.");
+    }
+
     private static void CheckIdentity(byte[] lato, PdfCarrierRepairOptions options)
     {
         const string text = "BT /F 12 Tf (A) Tj ET";
@@ -128,26 +234,7 @@ internal static class CarrierFontChecks
         Refuse(Edit(lato, f => Put16(f, Table(f, "head") + 44, 2)));
         Refuse(Edit(lato, f => Put32(f, Table(f, "post") + 4, 65536)));
 
-        // Synthetic Windows English names isolate identity from Lato's glyphs and metrics.
-        // Leave room for one optional format 1 language tag after the name records.
-        byte[] Names(params (int Id, string Value)[] records) => Edit(lato, f =>
-        {
-            int table = Table(f, "name"), storage = 6 + 12 * records.Length + 6, offset = 0;
-            Put16(f, table + 2, records.Length);
-            Put16(f, table + 4, storage);
-            for (int i = 0; i < records.Length; i++)
-            {
-                int record = table + 6 + 12 * i;
-                Put16(f, record, 3);
-                Put16(f, record + 2, 1);
-                Put16(f, record + 4, 0x409);
-                Put16(f, record + 6, records[i].Id);
-                int length = Encoding.BigEndianUnicode.GetBytes(records[i].Value, f.AsSpan(table + storage + offset));
-                Put16(f, record + 8, length);
-                Put16(f, record + 10, offset);
-                offset += length;
-            }
-        });
+        byte[] Names(params (int Id, string Value)[] records) => WithNames(lato, records);
         Refuse(Names((1, "Lato"), (2, "Regular")));
         Refuse(Names((1, "Lato"), (6, "Lato-Regular")));
         Refuse(Names((1, "Lato"), (2, "Regular"), (6, "Lato-Regular"), (6, "Other")));
@@ -180,6 +267,27 @@ internal static class CarrierFontChecks
             revision.IndexOf("/BaseFont /Example#23MT "u8) < 0 || revision.IndexOf("/FontName /Example#23MT "u8) < 0)
             throw new InvalidDataException("Expected a single escape of the verified PostScript name.");
     }
+
+    // Synthetic Windows English names isolate identity from Lato's glyphs and metrics.
+    // Leave room for one optional format 1 language tag after the name records.
+    private static byte[] WithNames(byte[] font, params (int Id, string Value)[] records) => Edit(font, f =>
+    {
+        int table = Table(f, "name"), storage = 6 + 12 * records.Length + 6, offset = 0;
+        Put16(f, table + 2, records.Length);
+        Put16(f, table + 4, storage);
+        for (int i = 0; i < records.Length; i++)
+        {
+            int record = table + 6 + 12 * i;
+            Put16(f, record, 3);
+            Put16(f, record + 2, 1);
+            Put16(f, record + 4, 0x409);
+            Put16(f, record + 6, records[i].Id);
+            int length = Encoding.BigEndianUnicode.GetBytes(records[i].Value, f.AsSpan(table + storage + offset));
+            Put16(f, record + 8, length);
+            Put16(f, record + 10, offset);
+            offset += length;
+        }
+    });
 
     private static void CheckRenderingModes(string font, PdfCarrierRepairOptions options)
     {

@@ -82,19 +82,27 @@ def cases():
         }
         if base != postscript:
             objects[25] = with_entry(objects[25], b"/FontDescriptor 27 0 R")
-            objects[27] = (f"<< /Type /FontDescriptor /FontName /{base} /Flags 32 /Ascent 987 /Descent -213 "
+            flags, weight = (262176, 700) if base.endswith(",Bold") else (32, 400)
+            objects[27] = (f"<< /Type /FontDescriptor /FontName /{base} /Flags {flags} /FontWeight {weight} "
+                           "/FontFamily (Lato) /FontStretch /Normal /XHeight 460 /AvgWidth 570 /MaxWidth 1400 "
+                           "/MissingWidth 321 /Ascent 987 /Descent -213 "
                            "/ItalicAngle 0 /FontBBox [-547 -269 1343 1079] /CapHeight 717 /StemV 90 >>").encode()
         result[name] = ("6.2.11.4.1", objects)
     return result
 
 
-def check_font(original, fixed, font):
+def check_font(original, fixed, font, base):
     # Follow the effective references. The original alias and descriptor remain in the byte prefix.
     body = subprocess.check_output(["qpdf", "--show-object=25", fixed])
     assert b"/BaseFont /" + font.stem.encode() + b" " in body, body
     descriptor = re.search(rb"/FontDescriptor (\d+) 0 R", body)[1].decode()
     fields = subprocess.check_output(["qpdf", f"--show-object={descriptor}", fixed])
     assert b"/FontName /" + font.stem.encode() + b" " in fields, fields
+    if base != font.stem:
+        assert b"/FontWeight " + (b"700 " if base.endswith(",Bold") else b"400 ") in fields, fields
+        flags = int(re.search(rb"/Flags (\d+)", fields)[1])
+        assert bool(flags & (1 << 18)) == base.endswith(",Bold"), fields
+        assert not re.search(rb"/(FontFamily|FontStretch|XHeight|AvgWidth|MaxWidth|MissingWidth)\b", fields), fields
     program = re.search(rb"/FontFile2 (\d+) 0 R", fields)[1].decode()
     assert subprocess.check_output(["qpdf", f"--show-object={program}", "--filtered-stream-data", fixed]) == font.read_bytes()
 
@@ -240,7 +248,7 @@ def main(output):
             suffix = ["-"] if args[0] == "pdftotext" else []
             assert subprocess.check_output([*args, original, *suffix]) == subprocess.check_output([*args, fixed, *suffix])
         if font:
-            check_font(original, fixed, font)
+            check_font(original, fixed, font, FONT_CASES[name][0])
         if font or name == "image":
             assert b"AAA" in subprocess.check_output(["pdftotext", fixed, "-"])
         expected[original.name] = {rule}

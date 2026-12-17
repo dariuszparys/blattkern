@@ -89,7 +89,7 @@ def write_restore_config(work, feed):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--offline", action="store_true", help="Deny network access during fresh PDF generation")
+    parser.add_argument("--offline", action="store_true", help="Deny network access during page and report generation")
     parser.add_argument("report_directory", nargs="?", type=Path)
     parser.add_argument("package", nargs="?", type=Path, help=".nupkg file or directory containing one package")
     args = parser.parse_args()
@@ -114,6 +114,7 @@ def main():
             shutil.copy2(ROOT / f"tests/ReaderChecks/{check}.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/TestFontFile.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/TextDrawingFixture.cs", consumer)
+        shutil.copy2(ROOT / "examples/FlowReport/FlowReport.cs", consumer)
         project = ET.fromstring("""<Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
             <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>

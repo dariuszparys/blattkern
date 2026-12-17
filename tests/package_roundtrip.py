@@ -9,7 +9,8 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 
-from compare_consumer_reports import CULTURES, FONT_SHA256
+from compare_consumer_reports import CULTURES, FONT_SHA256, REPORT_INPUTS
+from flow_report import check_xmp
 from offline_consumer import run_offline
 
 
@@ -17,21 +18,31 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def generate_fresh_pdf(executable, mode, directory, offline):
-    output = directory / f"searchable-{mode}.pdf"
+def generate_pdfs(executable, mode, directory, offline):
+    output = directory / mode
+    output.mkdir()
     requested = CULTURES[mode]
-    args = ["write-text-fixture", directory, output, requested]
+    args = ["write-fixtures", directory, output, requested]
     if offline:
         stdout = run_offline(executable, args, directory)
     else:
         stdout = subprocess.check_output([executable, *args], cwd=directory, text=True)
     observed = stdout.splitlines()
-    if observed != [requested, requested]:
-        raise ValueError(f"{mode} expected culture and UI culture {requested}, got {observed}")
-    pdf = output.read_bytes()
-    if not pdf.startswith(b"%PDF-1.7") or not pdf.endswith(b"%%EOF\n"):
-        raise ValueError(f"{mode} did not generate a complete PDF 1.7 fixture")
-    return dict(culture=observed[0], uiCulture=observed[1], sha256=digest(pdf))
+    if len(observed) != 4 or observed[:3] != [requested, requested, mode] or not observed[3].startswith(".NET "):
+        raise ValueError(f"Expected {mode} with culture and UI culture {requested}, got {observed}")
+    environment = dict(culture=observed[0], uiCulture=observed[1], runtime=observed[3])
+
+    def evidence(name):
+        pdf = (output / name).read_bytes()
+        if not pdf.startswith(b"%PDF-1.7") or not pdf.endswith(b"%%EOF\n"):
+            raise ValueError(f"{mode} did not generate a complete {name}")
+        return dict(**environment, sha256=digest(pdf))
+
+    # FlowReport reopens both revisions and verifies registrations, roles and payloads.
+    # Check actual XMP values here independently of the library's packet generator.
+    packet = (output / "report.xmp").read_bytes()
+    check_xmp(packet)
+    return evidence("searchable.pdf"), dict(**evidence("report.pdf"), xmpSha256=digest(packet))
 
 
 def native_format(executable, rid):
@@ -90,6 +101,7 @@ def main():
     assert digest(invoice) == expected
     results = {}
     fresh_pdf = {}
+    flow_report = {}
     with TemporaryDirectory() as work:
         directory = Path(work).resolve()
         font = directory / "fonts" / "Lato-Regular.ttf"
@@ -98,6 +110,14 @@ def main():
         font_hash = digest(font.read_bytes())
         if font_hash != FONT_SHA256:
             raise ValueError(f"Staged Lato fixture has unexpected SHA-256 {font_hash}")
+        (directory / "report").mkdir()
+        inputs = {}
+        for name in REPORT_INPUTS:
+            path = directory / "report" / name
+            shutil.copyfile(fixtures / "report" / name, path)
+            inputs[name] = digest(path.read_bytes())
+        if inputs != REPORT_INPUTS:
+            raise ValueError(f"Unexpected staged report inputs: {inputs}")
         attachment = directory / "payload.bin"
         attachment.write_bytes(payload)
         # Run the published executable on its own, apart from build outputs or managed assemblies.
@@ -105,7 +125,7 @@ def main():
         standalone.parent.mkdir()
         shutil.copy2(args.native, standalone)
         for mode, exe in (("jit", args.jit.resolve()), ("native-aot", standalone)):
-            fresh_pdf[mode] = generate_fresh_pdf(exe, mode, directory, args.offline)
+            fresh_pdf[mode], flow_report[mode] = generate_pdfs(exe, mode, directory, args.offline)
             subprocess.run([exe, "backend-check", fixtures.parent], cwd=exe.parent, check=True)
             chained = fixtures / "reader" / "chained-payload.pdf"
             listing = json.loads(subprocess.check_output([exe, "list", "--json", chained], cwd=exe.parent))
@@ -131,10 +151,15 @@ def main():
                 nativeFormat=file_type,
                 inputSha256=digest(original.read_bytes()), invoiceSha256=expected,
                 addedPayloadSha256=digest(payload), outputSha256=results,
-                offlineGeneration=args.offline, fontSha256=font_hash, freshPdf=fresh_pdf)
+                offlineGeneration=args.offline, fontSha256=font_hash, freshPdf=fresh_pdf,
+                reportInputSha256=inputs, flowReport=flow_report)
     args.report.write_text(json.dumps(data, indent=2) + "\n")
     print(args.report.read_text(), end="")
+    if any(flow_report["jit"][field] != flow_report["native-aot"][field] for field in ("sha256", "xmpSha256")):
+        raise ValueError("Flow report PDF or XMP differs between JIT and Native AOT.")
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run the package checks with Python assertions enabled.")
     main()

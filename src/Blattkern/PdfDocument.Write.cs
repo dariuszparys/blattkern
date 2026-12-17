@@ -69,7 +69,7 @@ public sealed partial class PdfDocument
             if (catalog.Entries.GetValueOrDefault("Metadata") is not (null or PdfNull) ||
                 index.Trailer.Entries.GetValueOrDefault("Info") is not (null or PdfNull))
                 throw Unsupported("The carrier already has metadata or document information. Supply a complete replacement XMP packet.");
-            var inspection = InspectPdfA3Carrier(cancellationToken);
+            var inspection = InspectPdfA3Carrier(syntax);
             if (inspection.Findings.Count != 0)
                 throw Unsupported(inspection.Findings[0].Message);
         }

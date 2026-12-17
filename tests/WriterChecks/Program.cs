@@ -224,7 +224,19 @@ static void CheckNewReport(string fixtures, byte[] carrier)
     ExpectPdf(PdfErrorCode.ProtectedDocument, () => signed.WriteWithAttachment(csv, output, options));
     using var duplicate = PdfDocument.Open(Write(original, Request(csv.FileName)));
     ExpectPdf(PdfErrorCode.DuplicateAttachment, () => duplicate.WriteWithAttachment(csv, output, options));
+
+    // Inspection and conversion fit separately. Generating metadata combines them in one operation.
+    var blank = new PdfDocumentBuilder();
+    blank.AddPage(100, 100);
+    using var limited = PdfDocument.Open(blank.Finish(), options: new PdfOpenOptions { MaximumParsedValues = 80 });
+    ExpectPdf(PdfErrorCode.LimitExceeded, () => limited.WriteWithAttachment(csv, output, options));
     Check(output.Length == 0 && csv.Content.Position == 0, "Failed report consumed an input or wrote output.");
+    Check(limited.InspectPdfA3Carrier().Findings.Count == 0, "Blank report failed standalone inspection.");
+    Write(limited, csv, options with
+    {
+        Conversion = conversion with { Metadata = null }, ReplacementXmp = metadata.CreateXmp()
+    });
+    csv.Content.Position = 0;
 
     string directory = Directory.CreateTempSubdirectory("blattkern-report-").FullName;
     try

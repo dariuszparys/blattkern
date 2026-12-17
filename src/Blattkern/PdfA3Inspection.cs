@@ -41,6 +41,11 @@ public sealed partial class PdfDocument
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = CreateSyntax(cancellationToken);
+        return InspectPdfA3Carrier(syntax);
+    }
+
+    private PdfA3Inspection InspectPdfA3Carrier(PdfSyntax syntax)
+    {
         var version = Encoding.ASCII.GetString(syntax.ReadSpan(0, 8));
         bool validHeader = index.HasPdfA3Header(syntax);
 

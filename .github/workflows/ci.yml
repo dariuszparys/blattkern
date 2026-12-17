@@ -75,6 +75,14 @@ jobs:
       - name: Validate incremental carrier repairs with veraPDF
         if: runner.os == 'Linux'
         run: python3 tests/repair_conformance.py artifacts/repair-checks
+      - name: Check standalone reports with qpdf, Poppler and veraPDF
+        if: runner.os == 'Linux'
+        run: python3 tests/report_conformance.py artifacts/report-checks
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && runner.os == 'Linux' && hashFiles('artifacts/report-checks/**/*.xml') != ''
+        with:
+          name: Blattkern-report-validation
+          path: artifacts/report-checks/
       - name: Check fixture hashes, diagnostics and writer limits
         env:
           CLI: src/Blattkern.Cli/bin/Release/net10.0/${{ matrix.cli }}
@@ -147,13 +155,14 @@ jobs:
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: '"$PYTHON" tests/package-consumer.py --offline artifacts/consumer artifacts/package'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || (failure() && hashFiles('artifacts/consumer/report.json') != '')
         with:
           name: consumer-${{ matrix.rid }}
           path: artifacts/consumer/report.json
           if-no-files-found: error
 
   compare:
-    name: Compare six packed writer PDFs
+    name: Compare fresh pages and PDF/A reports across six consumers
     needs: consumer
     runs-on: ubuntu-24.04
     steps:
@@ -164,5 +173,5 @@ jobs:
         with:
           pattern: consumer-*
           path: artifacts/reports
-      - name: Require identical fresh PDF digests across hosts and runtimes
+      - name: Require identical fresh PDF, report and XMP digests across hosts and runtimes
         run: python3 tests/compare_consumer_reports.py artifacts/reports

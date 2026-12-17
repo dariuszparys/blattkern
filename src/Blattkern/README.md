@@ -41,6 +41,30 @@ The amount ends at 540 pt because measurement and drawing use the same glyph adv
 | Measurement and extraction | `MeasureText` returns advance, ascent and signed descent in points. A run can contain up to 4,096 Unicode scalars, with up to 250,000 drawn per document. Searchable text preserves the original scalars, including nonbreaking spaces. |
 | Output | `Finish()` returns an owned PDF snapshot of up to 32 MiB, including embedded fonts. |
 
+## Create a PDF/A-3b report with source data
+
+The [runnable flow test](https://github.com/dariuszparys/blattkern/tree/main/examples/FlowReport) includes a font, sRGB profile, CSV, test procedure and veraPDF validation commands. Start with the ordinary pages from `Finish()`. Supply an sRGB ICC profile and standard metadata when attaching the data.
+
+```csharp
+using var pdf = PdfDocument.Open(document.Finish());
+using var csv = File.OpenRead("flow.csv");
+var measured = new DateTimeOffset(2026, 5, 14, 9, 30, 0, TimeSpan.FromHours(2));
+pdf.WriteWithAttachment(new PdfAttachmentRequest("flow.csv", "text/csv", csv, csv.Length)
+{
+    Relationship = "Data", ModificationTime = measured
+}, "data.pdf", new PdfWriteOptions
+{
+    Conversion = new PdfA3ConversionOptions(File.ReadAllBytes("sRGB-v2-magic.icc"))
+    {
+        Metadata = new PdfA3Metadata { Title = "Flow test", Author = "Lab", CreationTime = measured }
+    }
+});
+```
+
+Null properties are omitted. Dates retain their supplied offsets. The generated UTF-8 packet may contain up to 4 MiB after escaping. Generation inspects the carrier and refuses existing catalog XMP or document information. To preserve custom properties, inspect the carrier and supply a complete `ReplacementXmp` instead of `Metadata`.
+
+Validate `data.pdf` independently. To append a procedure to the validated report, reopen it and use `IsPdfA3 = true` with a `Supplement` relationship and modification time. Omit `ReplacementXmp` to keep the first packet. Validate the final PDF again.
+
 ## Extract an attachment
 
 ```csharp

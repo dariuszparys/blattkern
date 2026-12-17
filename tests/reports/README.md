@@ -25,9 +25,11 @@ python tests/package-consumer.py artifacts/package-checks/win-x64 artifacts/pack
 
 CI also runs the two-page text fixture in fresh processes using the pinned Lato font. The JIT process runs under `en-US` and the trimmed Native AOT process under `de-DE`. Each report records the font hash in `fontSha256` and each process's effective cultures and PDF digest in `freshPdf`. The attachment round trip has its own digests in `outputSha256`. [Two-page fixture](../WriterChecks/TextDrawingFixture.cs) · [Font provenance](../../fixtures/fonts/README.md)
 
+The same processes now run the [flow report example](../../examples/FlowReport/README.md) from the packed API. The example verifies the generated XMP, file registrations, roles, media types and recovered bytes. Python independently reads the extracted XMP. `reportInputSha256` records the ICC profile and both source file hashes. `flowReport` records each mode's .NET runtime, cultures, final PDF digest and extracted packet digest. The independent Linux [conformance check](../report_conformance.py) validates the example separately, including the intermediate revision.
+
 Add `--offline` to the package-consumer command to reproduce CI's network isolation during PDF generation. Linux uses `unshare --net` with root or noninteractive sudo. macOS uses `sandbox-exec`. Windows needs PowerShell 7 (`pwsh`), an elevated shell and enabled firewall profiles for the temporary per-executable outbound rules.
 
-The workflow uploads one `consumer-<rid>/report.json` artifact per platform. Download all three artifacts into separate directories under a common parent, then run the comparison from the repository root. It requires the same package, pinned font and fresh PDF digest in all six offline results. [Package verification workflow](../../.github/workflows/ci.yml)
+The workflow uploads one `consumer-<rid>/report.json` artifact per platform. Download all three artifacts into separate directories under a common parent, then run the comparison from the repository root. It requires the same package and pinned inputs in all six offline results. The fresh PDF, final report and extracted XMP must each have one common digest across the six runs. [Package verification workflow](../../.github/workflows/ci.yml)
 
 ```sh
 python3 tests/compare_consumer_reports.py artifacts/reports

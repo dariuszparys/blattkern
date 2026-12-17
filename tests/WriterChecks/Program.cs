@@ -22,11 +22,13 @@ CheckStreamsAndUnicode(carrier);
 CheckVersions(carrier);
 CheckPdfA3Limits(carrier);
 CheckArchivalConversion(carrier);
+CheckNewReport(args[0], carrier);
 CheckSharedArchivalContainers();
 CheckLegacySharedTree();
 CheckLinearized(File.ReadAllBytes(Path.Combine(args[0], "reader", "forward-prev.pdf")), 1);
 CheckLinearized(LinearizedCarrier(), 0);
 CheckMetadata(carrier);
+MetadataChecks.Run();
 CheckFilePublication(carrier);
 CheckSizeLimits(carrier);
 CheckWholeOutputLimit(carrier);
@@ -189,6 +191,86 @@ static void CheckArchivalConversion(byte[] carrier)
         requireExistingProfile);
     Check(preserved.AsSpan(0, output.Length).SequenceEqual(output) && preserved.AsSpan(output.Length).IndexOf("profile-sentinel"u8) < 0,
         "Existing output intent is reused without a fallback");
+}
+
+static void CheckNewReport(string fixtures, byte[] carrier)
+{
+    byte[] pages = TextDrawingFixture.Create(fixtures);
+    using var original = PdfDocument.Open(pages);
+    using var output = new MemoryStream();
+    var metadata = new PdfA3Metadata { Title = "Flow & pressure", Author = "Test lab", CreationTime = DateTimeOffset.UnixEpoch };
+    var conversion = new PdfA3ConversionOptions("profile"u8.ToArray()) { Metadata = metadata };
+    var options = new PdfWriteOptions { Conversion = conversion };
+    var csv = Text("readings.csv", "flow\n42\n") with
+    {
+        MediaType = "text/csv", Relationship = "Data", ModificationTime = DateTimeOffset.UnixEpoch
+    };
+    Expect<ArgumentException>(() => original.WriteWithAttachment(csv, output, options with { IsPdfA3 = true }));
+    Expect<ArgumentException>(() => original.WriteWithAttachment(csv, output, options with { ReplacementXmp = "<custom/>"u8.ToArray() }));
+    Expect<ArgumentException>(() => original.WriteWithAttachment(csv, output, options with { Conversion = conversion with { Metadata = null } }));
+    Expect<ArgumentException>(() => original.WriteWithAttachment(csv, output, options with { Conversion = new PdfA3ConversionOptions { Metadata = metadata } }));
+    Expect<ArgumentException>(() => original.WriteWithAttachment(csv with { Relationship = null }, output, options));
+    Expect<ArgumentException>(() => original.WriteWithAttachment(csv with { ModificationTime = null }, output, options));
+    ExpectPdf(PdfErrorCode.LimitExceeded, () => original.WriteWithAttachment(csv with { ContentLength = (64 << 20) + 1 }, output, options));
+    ExpectPdf(PdfErrorCode.LimitExceeded, () => original.WriteWithAttachment(csv, output, options with
+    {
+        Conversion = conversion with { Metadata = metadata with { Title = new string('&', 1 << 20) } }
+    }));
+    using var existingInfo = PdfDocument.Open(WithCatalog(carrier, "", trailerEntries: "/Info << /Author (lab) >>"));
+    using var actions = PdfDocument.Open(WithCatalog(carrier, "/AA << >>"));
+    using var signed = PdfDocument.Open(WithCatalog(carrier, "/Perms << /DocMDP 2 0 R >>"));
+    ExpectPdf(PdfErrorCode.UnsupportedFeature, () => existingInfo.WriteWithAttachment(csv, output, options));
+    ExpectPdf(PdfErrorCode.UnsupportedFeature, () => actions.WriteWithAttachment(csv, output, options));
+    ExpectPdf(PdfErrorCode.ProtectedDocument, () => signed.WriteWithAttachment(csv, output, options));
+    using var duplicate = PdfDocument.Open(Write(original, Request(csv.FileName)));
+    ExpectPdf(PdfErrorCode.DuplicateAttachment, () => duplicate.WriteWithAttachment(csv, output, options));
+
+    // Inspection and conversion fit separately. Generating metadata combines them in one operation.
+    var blank = new PdfDocumentBuilder();
+    blank.AddPage(100, 100);
+    using var limited = PdfDocument.Open(blank.Finish(), options: new PdfOpenOptions { MaximumParsedValues = 80 });
+    ExpectPdf(PdfErrorCode.LimitExceeded, () => limited.WriteWithAttachment(csv, output, options));
+    Check(output.Length == 0 && csv.Content.Position == 0, "Failed report consumed an input or wrote output.");
+    Check(limited.InspectPdfA3Carrier().Findings.Count == 0, "Blank report failed standalone inspection.");
+    Write(limited, csv, options with
+    {
+        Conversion = conversion with { Metadata = null }, ReplacementXmp = metadata.CreateXmp()
+    });
+    csv.Content.Position = 0;
+
+    string directory = Directory.CreateTempSubdirectory("blattkern-report-").FullName;
+    try
+    {
+        string path = Path.Combine(directory, "report.pdf");
+        Expect<EndOfStreamException>(() => original.WriteWithAttachment(csv with { Content = Stream.Null }, path, options));
+        Check(!Directory.EnumerateFileSystemEntries(directory).Any(), "Partial report published.");
+        original.WriteWithAttachment(csv, path, options);
+        var first = File.ReadAllBytes(path);
+        Check(first.AsSpan().StartsWith(pages), "Ordinary pages changed.");
+        using var report = PdfDocument.Open(first);
+        CheckReport(report, 1);
+        var method = Text("procedure.txt", "Average") with { Relationship = "Supplement", ModificationTime = DateTimeOffset.UnixEpoch };
+        ExpectPdf(PdfErrorCode.UnsupportedFeature, () => report.WriteWithAttachment(method, output, options));
+        Check(method.Content.Position == 0 && output.Length == 0, "Existing XMP implicitly replaced.");
+        var final = Write(report, method, new PdfWriteOptions { IsPdfA3 = true });
+        Check(final.AsSpan().StartsWith(first), "First archival revision changed.");
+        using var reopened = PdfDocument.Open(final);
+        CheckReport(reopened, 2);
+        var second = reopened.ListAttachments().Single(a => a.DisplayName == method.FileName);
+        Check(second.Relationship == "Supplement" && reopened.ReadAttachment(second.Handle).Span.SequenceEqual("Average"u8),
+            "Supplement recovery failed.");
+    }
+    finally { Directory.Delete(directory, recursive: true); }
+
+    void CheckReport(PdfDocument pdf, int count)
+    {
+        using var packet = new MemoryStream();
+        Check(pdf.TryCopyCatalogXmpTo(packet) && packet.ToArray().AsSpan().SequenceEqual(metadata.CreateXmp()), "Generated XMP changed.");
+        var data = pdf.ListAttachments().Single(a => a.DisplayName == csv.FileName);
+        Check(pdf.ListAttachments().Count == count && data.Relationship == "Data" && data.MediaType == csv.MediaType &&
+            data.Sources == (PdfAttachmentSources.EmbeddedFiles | PdfAttachmentSources.CatalogAf) &&
+            pdf.ReadAttachment(data.Handle).Span.SequenceEqual("flow\n42\n"u8), "Report data recovery failed.");
+    }
 }
 
 static void CheckSharedArchivalContainers()

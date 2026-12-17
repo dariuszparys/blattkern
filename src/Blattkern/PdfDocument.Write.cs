@@ -51,12 +51,28 @@ public sealed partial class PdfDocument
             targetMemory.TryGetBuffer(out var targetBuffer) && conversion.FallbackSrgbProfile.Span.Overlaps(targetBuffer.Array))
             throw new ArgumentException("Destination shares storage with the fallback ICC profile.", nameof(destination));
         cancellationToken.ThrowIfCancellationRequested();
+        if (options.Conversion?.Metadata is { } metadata)
+        {
+            if (options.ReplacementXmp is not null || options.IsPdfA3)
+                throw new ArgumentException("Generated metadata cannot be combined with replacement XMP or prevalidated PDF/A mode.", nameof(options));
+            options = options with { ReplacementXmp = metadata.CreateXmp() };
+        }
         ValidateRequest(request, options);
         using var syntax = CreateSyntax(cancellationToken);
         PdfWriteProtection.Check(index, syntax);
         bool archival = options.IsPdfA3 || options.Conversion is not null;
         if (archival && !index.HasPdfA3Header(syntax))
             throw Unsupported("PDF/A-3 requires %PDF-1.0 through %PDF-1.7 immediately followed by one line ending and a comment starting with four binary bytes.");
+        if (options.Conversion?.Metadata is not null)
+        {
+            var catalog = Dictionary(index.Root, syntax);
+            if (catalog.Entries.GetValueOrDefault("Metadata") is not (null or PdfNull) ||
+                index.Trailer.Entries.GetValueOrDefault("Info") is not (null or PdfNull))
+                throw Unsupported("The carrier already has metadata or document information. Supply a complete replacement XMP packet.");
+            var inspection = InspectPdfA3Carrier(syntax);
+            if (inspection.Findings.Count != 0)
+                throw Unsupported(inspection.Findings[0].Message);
+        }
         var content = new byte[(int)request.ContentLength];
         byte[]? checksum = options.Conversion is null ? null : new byte[16];
         var objects = PlanAttachment(request, options, content, syntax, checksum);
@@ -115,13 +131,13 @@ public sealed partial class PdfDocument
         if (options.Conversion is { } conversion)
         {
             if (options.IsPdfA3 || options.ReplacementXmp is null)
-                throw new ArgumentException("Archival conversion requires replacement XMP and cannot be combined with prevalidated PDF/A mode.", nameof(options));
+                throw new ArgumentException("Archival conversion requires metadata or replacement XMP and cannot be combined with prevalidated PDF/A mode.", nameof(options));
             if (conversion.FallbackSrgbProfile.Length > PdfStreams.MaxDecodedBytes)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Fallback ICC profile exceeds the stream limit.");
         }
         if (request.Description?.Length > 16_382)
             throw new PdfException(PdfErrorCode.LimitExceeded, "Attachment description exceeds the archival text string limit.");
-        if (request.ContentLength > PdfStreams.MaxDecodedBytes || options.ReplacementXmp?.Length > (4 << 20) ||
+        if (request.ContentLength > PdfStreams.MaxDecodedBytes || options.ReplacementXmp?.Length > PdfA3Metadata.MaxPacketBytes ||
             input.Length + request.ContentLength + (options.ReplacementXmp?.Length ?? 0) > PdfIndex.MaxPdfBytes)
             throw new PdfException(PdfErrorCode.LimitExceeded, "The attachment, metadata or output exceeds the write limit.");
         ArgumentException.ThrowIfNullOrEmpty(request.FileName);

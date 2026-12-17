@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="examples/FlowReport/FlowReport.csproj" />
   <Project Path="src/Blattkern/Blattkern.csproj" />
   <Project Path="src/Blattkern.Cli/Blattkern.Cli.csproj" />
   <Project Path="tests/CorpusChecks/CorpusChecks.csproj" />

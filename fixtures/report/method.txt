@@ -1,0 +1,5 @@
+Flow test FT-01
+Collect water for 30 seconds in each of three runs.
+Divide the total volume in millilitres by the total time in seconds.
+Multiply by 60 and divide by 1000 to obtain litres per minute.
+Report the result to three decimal places.

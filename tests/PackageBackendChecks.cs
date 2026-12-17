@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Blattkern;
 
 internal static class PackageBackendChecks
@@ -10,13 +12,22 @@ internal static class PackageBackendChecks
             case ["backend-check", var root]:
                 Run(root);
                 return true;
-            case ["write-text-fixture", var fixtures, var output, var cultureName]:
+            case ["write-fixtures", var fixtures, var output, var cultureName]:
                 var culture = CultureInfo.GetCultureInfo(cultureName);
                 CultureInfo.CurrentCulture = culture;
                 CultureInfo.CurrentUICulture = culture;
-                File.WriteAllBytes(output, TextDrawingFixture.Create(fixtures));
+                File.WriteAllBytes(Path.Combine(output, "searchable.pdf"), TextDrawingFixture.Create(fixtures));
+                FlowReport.Create(fixtures, output);
+                FlowReport.Append(fixtures, output);
+                using (var report = PdfDocument.Open(Path.Combine(output, "report.pdf")))
+                using (var packet = File.Create(Path.Combine(output, "report.xmp")))
+                {
+                    if (!report.TryCopyCatalogXmpTo(packet)) throw new InvalidDataException("Missing report XMP.");
+                }
                 Console.WriteLine(CultureInfo.CurrentCulture.Name);
                 Console.WriteLine(CultureInfo.CurrentUICulture.Name);
+                Console.WriteLine(RuntimeFeature.IsDynamicCodeSupported ? "jit" : "native-aot");
+                Console.WriteLine(RuntimeInformation.FrameworkDescription);
                 return true;
             default:
                 return false;

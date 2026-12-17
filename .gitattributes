@@ -10,3 +10,6 @@ pilot/reports/*.json text eol=lf
 benchmarks/results/**/*.csv text eol=lf
 benchmarks/results/**/*.json text eol=lf
 benchmarks/results/**/*.xml text eol=lf
+*.icc binary
+fixtures/report/*.csv text eol=lf
+fixtures/report/*.txt text eol=lf

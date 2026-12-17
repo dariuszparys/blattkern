@@ -1,4 +1,4 @@
-"""Verify that the packed page writer generated identical PDFs on all six consumers."""
+"""Verify identical fresh pages and archival reports across all six packed consumers."""
 import argparse
 import json
 from pathlib import Path
@@ -9,12 +9,34 @@ import sys
 RIDS = ("linux-x64", "osx-arm64", "win-x64")
 CULTURES = {"jit": "en-US", "native-aot": "de-DE"}
 FONT_SHA256 = "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251"
+REPORT_INPUTS = {
+    "flow.csv": "d114598b02c3e2ac2d243681d506212ebde52bc5d2570793e4169c719f127477",
+    "method.txt": "d799402aace349eab12d59d9dc4e97cb01cbdb913426023b1401c1d8a0db1b2b",
+    "sRGB-v2-magic.icc": "af4efe28f6d311799865f325ba39184a2e978b113ca74124d60af7de22b105f4",
+}
 
 
 def sha256(value, field):
     if not isinstance(value, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", value):
         raise ValueError(f"{field} must contain a SHA-256 digest, got {value!r}")
     return value.lower()
+
+
+def results(report, field):
+    rid = report["rid"]
+    modes = report.get(field)
+    if not isinstance(modes, dict) or modes.keys() != CULTURES.keys():
+        raise ValueError(f"{rid} {field} must contain exactly {', '.join(CULTURES)}")
+    for mode, culture in CULTURES.items():
+        result = modes[mode]
+        if not isinstance(result, dict):
+            raise ValueError(f"{rid} {mode} {field} must contain a result object")
+        if result.get("culture") != culture or result.get("uiCulture") != culture:
+            raise ValueError(f"{rid} {mode} {field} requires culture and uiCulture {culture}, "
+                             f"got {result.get('culture')!r} and {result.get('uiCulture')!r}")
+        if not re.fullmatch(r"\.NET \d+\.\d+\.\d+.*", str(result.get("runtime"))):
+            raise ValueError(f"{rid} {mode} {field} lacks a .NET runtime version")
+    return modes
 
 
 def compare_reports(root):
@@ -26,6 +48,8 @@ def compare_reports(root):
 
     packages = {}
     outputs = set()
+    archives = set()
+    packets = set()
     for rid in RIDS:
         path = root / f"consumer-{rid}" / "report.json"
         try:
@@ -43,23 +67,24 @@ def compare_reports(root):
             raise ValueError(f"{rid} fontSha256 {font} differs from pinned Lato {FONT_SHA256}")
         if report.get("offlineGeneration") is not True:
             raise ValueError(f"{rid} must report offlineGeneration as true")
-        modes = report.get("freshPdf")
-        if not isinstance(modes, dict) or modes.keys() != CULTURES.keys():
-            raise ValueError(f"{rid} freshPdf must contain exactly {', '.join(CULTURES)}")
+        if report.get("reportInputSha256") != REPORT_INPUTS:
+            raise ValueError(f"{rid} reportInputSha256 differs from the pinned report inputs")
+        modes = results(report, "freshPdf")
+        reports = results(report, "flowReport")
         for mode, culture in CULTURES.items():
-            result = modes[mode]
-            if not isinstance(result, dict):
-                raise ValueError(f"{rid} {mode} must contain a result object")
-            if result.get("culture") != culture or result.get("uiCulture") != culture:
-                raise ValueError(f"{rid} {mode} requires culture and uiCulture {culture}, "
-                                 f"got {result.get('culture')!r} and {result.get('uiCulture')!r}")
-            digest = sha256(result.get("sha256"), f"{rid} {mode} fresh PDF")
-            print(f"{rid} {mode} {culture} {digest}", flush=True)
+            digest = sha256(modes[mode].get("sha256"), f"{rid} {mode} fresh PDF")
+            archive = sha256(reports[mode].get("sha256"), f"{rid} {mode} flow report")
+            packet = sha256(reports[mode].get("xmpSha256"), f"{rid} {mode} flow report XMP")
+            print(f"{rid} {mode} {culture} {digest} report {archive} XMP {packet}", flush=True)
             outputs.add(digest)
+            archives.add(archive)
+            packets.add(packet)
     if len(set(packages.values())) != 1:
         raise ValueError(f"Consumer packages differ: {packages}")
     if len(outputs) != 1:
         raise ValueError("Fresh PDF digests differ across consumers. See the six digests above.")
+    if len(archives) != 1 or len(packets) != 1:
+        raise ValueError("Flow report PDF or XMP digests differ across consumers. See the six results above.")
 
 
 if __name__ == "__main__":

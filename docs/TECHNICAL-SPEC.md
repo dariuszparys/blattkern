@@ -93,6 +93,14 @@ The following compatibility rules apply within the same parser budgets.
 
 The reader corpus records how these rules hold on 36 PDFs from independent producers and four synthetic controls. All outcomes match the published expectations. [Corpus results](../fixtures/corpus/README.md)
 
+### Standard PDF/A-3b metadata
+
+`new PdfA3Metadata { Title = "Flow test", Author = "Lab" }.CreateXmp()` returns a new UTF-8 packet with `pdfaid:part="3"` and `pdfaid:conformance="B"`. It writes the title as the `x-default` alternative of `dc:title` and the author as the sole item in the ordered `dc:creator` sequence. [Dublin Core properties](https://developer.adobe.com/xmp/docs/xmp-namespaces/dc/)
+
+`CreationTime` and `ModificationTime` map to `xmp:CreateDate` and `xmp:ModifyDate`. Each retains the supplied offset (including `+00:00`) and up to seven fractional digits. Null omits a property. An empty string remains empty. No clock, local time zone or identifier generator supplies defaults. [XMP dates](https://developer.adobe.com/xmp/docs/xmp-namespaces/xmp/)
+
+Invalid UTF-16 or XML 1.0 text raises `ArgumentException`. The 4 MiB limit includes the packet wrapper, escaped text and UTF-8 encoding. Exceeding it raises `PdfException` with `LimitExceeded`. Generation never reads or merges a packet. Applications that need custom properties or extension schemas supply a complete `ReplacementXmp`. [XML and boundary checks](../tests/WriterChecks/MetadataChecks.cs)
+
 ### Incremental writer rules
 
 | Carrier | Attachment registration | Filename entries |

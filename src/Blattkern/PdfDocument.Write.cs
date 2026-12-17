@@ -121,7 +121,7 @@ public sealed partial class PdfDocument
         }
         if (request.Description?.Length > 16_382)
             throw new PdfException(PdfErrorCode.LimitExceeded, "Attachment description exceeds the archival text string limit.");
-        if (request.ContentLength > PdfStreams.MaxDecodedBytes || options.ReplacementXmp?.Length > (4 << 20) ||
+        if (request.ContentLength > PdfStreams.MaxDecodedBytes || options.ReplacementXmp?.Length > PdfA3Metadata.MaxPacketBytes ||
             input.Length + request.ContentLength + (options.ReplacementXmp?.Length ?? 0) > PdfIndex.MaxPdfBytes)
             throw new PdfException(PdfErrorCode.LimitExceeded, "The attachment, metadata or output exceeds the write limit.");
         ArgumentException.ThrowIfNullOrEmpty(request.FileName);

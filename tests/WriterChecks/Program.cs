@@ -27,6 +27,7 @@ CheckLegacySharedTree();
 CheckLinearized(File.ReadAllBytes(Path.Combine(args[0], "reader", "forward-prev.pdf")), 1);
 CheckLinearized(LinearizedCarrier(), 0);
 CheckMetadata(carrier);
+MetadataChecks.Run();
 CheckFilePublication(carrier);
 CheckSizeLimits(carrier);
 CheckWholeOutputLimit(carrier);

@@ -1,12 +1,20 @@
+using System.Security.Cryptography;
+using System.Text;
 using Blattkern;
+using static TestFontFile;
 
 internal static class CarrierFontChecks
 {
     internal static void Run(string fixtures)
     {
         byte[] lato = File.ReadAllBytes(Path.Combine(fixtures, "fonts", "Lato-Regular.ttf"));
+        byte[] bold = File.ReadAllBytes(Path.Combine(fixtures, "fonts", "Lato-Bold.ttf"));
+        if (Convert.ToHexStringLower(SHA256.HashData(bold)) != "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1")
+            throw new InvalidDataException("Lato Bold fixture digest changed.");
         var options = new PdfCarrierRepairOptions { Repairs = PdfCarrierRepairs.EmbedTrueTypeFonts, FontResolver = _ => lato };
         const string font = "<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Regular /FirstChar 65 /LastChar 66 /Widths [677 999] /Encoding /WinAnsiEncoding >>";
+        CheckAliases(lato, bold, options);
+        CheckIdentity(lato, options);
         CheckRenderingModes(font, options);
         byte[] original = Carrier(font, "BT /F 12 Tf [(A) 10 (A)] TJ ET");
         using var pdf = PdfDocument.Open(original);
@@ -21,11 +29,11 @@ internal static class CarrierFontChecks
             throw new InvalidDataException("Embedding changed glyph evidence or repeated the update.");
 
         CheckRefusal(original, options with { FontResolver = _ => null }, PdfFontEmbeddingStatus.Unavailable);
-        var restricted = TestFontFile.Edit(lato, data => TestFontFile.Put16(data, TestFontFile.Table(data, "OS/2") + 8, 2));
+        var restricted = Edit(lato, data => Put16(data, Table(data, "OS/2") + 8, 2));
         CheckRefusal(original, options with { FontResolver = _ => restricted }, PdfFontEmbeddingStatus.EmbeddingForbidden);
         CheckRefusal(Carrier(font, "BT /F 12 Tf (B) Tj ET"), options, PdfFontEmbeddingStatus.IncompatibleMetrics);
-        CheckRefusal(Carrier(font.Replace("Lato-Regular", "DifferentFont"), "BT /F 12 Tf (A) Tj ET"), options, PdfFontEmbeddingStatus.IncompatibleMapping);
-        CheckRefusal(Carrier(font.Replace("WinAnsiEncoding", "CustomEncoding"), "BT /F 12 Tf (A) Tj ET"), options, PdfFontEmbeddingStatus.IncompatibleMapping);
+        CheckRefusal(Carrier(font.Replace("Lato-Regular", "DifferentFont"), "BT /F 12 Tf (A) Tj ET"), options, PdfFontEmbeddingStatus.NameMismatch);
+        CheckRefusal(Carrier(font.Replace("WinAnsiEncoding", "CustomEncoding"), "BT /F 12 Tf (A) Tj ET"), options, PdfFontEmbeddingStatus.UnsupportedEncoding);
         CheckRefusal(original, options with { FontResolver = _ => new byte[16] }, PdfFontEmbeddingStatus.UnsupportedFont);
         // The form inherits the selected font. Its first invocation uses a different font,
         // so a cache keyed only by the form reference would miss the later incompatible B.
@@ -55,6 +63,122 @@ internal static class CarrierFontChecks
         if (space.RepairPdfA3Carrier(options).Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded }] ||
             space.ReadPageEvidence().Single().Glyphs.Single().Unicode != "\u00a0")
             throw new InvalidDataException("The PDF MacRoman nonbreaking space must use the space glyph.");
+    }
+
+    private static string Face(string name, string width) =>
+        $"<< /Type /Font /Subtype /TrueType /BaseFont /{name} /FirstChar 65 /LastChar 65 /Widths [{width}] " +
+        $"/Encoding /WinAnsiEncoding /FontDescriptor << /Type /FontDescriptor /FontName /{name} /Flags 32 >> >>";
+
+    private static void CheckAliases(byte[] regular, byte[] bold, PdfCarrierRepairOptions options)
+    {
+        string[] names = ["Lato", "Lato,Bold", "Lato-Regular", "Lato-Bold", "Lato"];
+        byte[] original = TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << /F 5 0 R /G 6 0 R /H 7 0 R /I 8 0 R /J 9 0 R >> >> /Contents 4 0 R >>",
+            TestPdfFile.Stream("BT 10 50 Td /F 12 Tf (A) Tj /G 12 Tf (A) Tj /H 12 Tf (A) Tj /I 12 Tf (A) Tj /J 12 Tf (A) Tj ET"),
+            Face("Lato", "677"), Face("Lato,Bold", "694.5"), Face("Lato-Regular", "677"), Face("Lato-Bold", "694.5"), Face("Lato", "677")
+        ], version: "1.7");
+        var calls = new List<string>();
+        ReadOnlyMemory<byte>? Resolve(string name)
+        {
+            calls.Add(name);
+            return name is "Lato,Bold" or "Lato-Bold" ? bold : regular;
+        }
+        options = options with { FontResolver = Resolve };
+        using var pdf = PdfDocument.Open(original);
+        var result = pdf.RepairPdfA3Carrier(options);
+        if (!calls.SequenceEqual(names.Distinct()) || !result.Fonts.Select(f => f.BaseFont).SequenceEqual(names) ||
+            result.Fonts.Any(f => f.Status != PdfFontEmbeddingStatus.Embedded) || result.AppliedRepairs.Count != names.Length ||
+            result.Inspection.Findings.Count != 0 || !result.Pdf.Span.StartsWith(original) ||
+            !result.Pdf.Span.SequenceEqual(pdf.RepairPdfA3Carrier(options).Pdf.Span))
+            throw new InvalidDataException($"Failed to resolve TrueType aliases and exact names: {string.Join(", ", result.Fonts)}.");
+        using var reopened = PdfDocument.Open(result.Pdf);
+        var glyphs = pdf.ReadPageEvidence().Single().Glyphs;
+        if (glyphs.Count != names.Length || !glyphs.SequenceEqual(reopened.ReadPageEvidence().Single().Glyphs) ||
+            !reopened.RepairPdfA3Carrier(options with { FontResolver = _ => throw new Exception("Resolved an embedded font.") })
+                .Pdf.Span.SequenceEqual(result.Pdf.Span))
+            throw new InvalidDataException("Alias repair changed glyphs or repeated the update.");
+
+        // Supply exactly the advance of the wrong face so only the style can rule it out.
+        const string text = "BT /F 12 Tf (A) Tj ET";
+        CheckRefusal(Carrier(Face("Lato", "694.5"), text), options with { FontResolver = _ => bold }, PdfFontEmbeddingStatus.NameMismatch);
+        foreach (string name in new[] { "Lato,Bold", "Lato,Italic", "Lato,Regular", "ABCDEF+Lato", "lato", "Other" })
+            CheckRefusal(Carrier(Face(name, "677"), text), options with { FontResolver = _ => regular }, PdfFontEmbeddingStatus.NameMismatch);
+        CheckRefusal(Carrier(Face("Lato", "677").Replace("/FontName /Lato", "/FontName /Other"), text), options,
+            PdfFontEmbeddingStatus.NameMismatch);
+        CheckRefusal(Carrier(Face("Lato", "677").Replace("/BaseFont /Lato", ""), text),
+            options with { FontResolver = _ => throw new Exception("Resolved an unnamed font.") }, PdfFontEmbeddingStatus.NameMismatch);
+        CheckRefusal(Carrier(Face("Lato", "678"), text), options, PdfFontEmbeddingStatus.IncompatibleMetrics);
+        string differences = Face("Lato", "677").Replace("/WinAnsiEncoding", "<< /BaseEncoding /WinAnsiEncoding /Differences [65 /A] >>");
+        CheckRefusal(Carrier(differences, text), options with { FontResolver = _ => throw new Exception("Resolved a custom encoding.") },
+            PdfFontEmbeddingStatus.UnsupportedEncoding);
+    }
+
+    private static void CheckIdentity(byte[] lato, PdfCarrierRepairOptions options)
+    {
+        const string text = "BT /F 12 Tf (A) Tj ET";
+        byte[] alias = Carrier(Face("Lato", "677"), text);
+        void Refuse(byte[] bytes, PdfFontEmbeddingStatus status = PdfFontEmbeddingStatus.NameMismatch) =>
+            CheckRefusal(alias, options with { FontResolver = _ => bytes }, status);
+
+        Refuse(Edit(lato, f => Put16(f, Table(f, "OS/2") + 8, 2)), PdfFontEmbeddingStatus.EmbeddingForbidden);
+        Refuse(WithCmap(lato, (3, 1, Map4('B', 3))), PdfFontEmbeddingStatus.IncompatibleMapping);
+        Refuse(Edit(lato, f => Put16(f, Table(f, "OS/2") + 4, 700)));
+        Refuse(Edit(lato, f => Put16(f, Table(f, "OS/2") + 62, 32)));
+        Refuse(Edit(lato, f => Put16(f, Table(f, "head") + 44, 2)));
+        Refuse(Edit(lato, f => Put32(f, Table(f, "post") + 4, 65536)));
+
+        // Synthetic Windows English names isolate identity from Lato's glyphs and metrics.
+        // Leave room for one optional format 1 language tag after the name records.
+        byte[] Names(params (int Id, string Value)[] records) => Edit(lato, f =>
+        {
+            int table = Table(f, "name"), storage = 6 + 12 * records.Length + 6, offset = 0;
+            Put16(f, table + 2, records.Length);
+            Put16(f, table + 4, storage);
+            for (int i = 0; i < records.Length; i++)
+            {
+                int record = table + 6 + 12 * i;
+                Put16(f, record, 3);
+                Put16(f, record + 2, 1);
+                Put16(f, record + 4, 0x409);
+                Put16(f, record + 6, records[i].Id);
+                int length = Encoding.BigEndianUnicode.GetBytes(records[i].Value, f.AsSpan(table + storage + offset));
+                Put16(f, record + 8, length);
+                Put16(f, record + 10, offset);
+                offset += length;
+            }
+        });
+        Refuse(Names((1, "Lato"), (2, "Regular")));
+        Refuse(Names((1, "Lato"), (6, "Lato-Regular")));
+        Refuse(Names((1, "Lato"), (2, "Regular"), (6, "Lato-Regular"), (6, "Other")));
+        Refuse(Names((1, "Lato"), (2, "Regular"), (6, "Lato-Regular"), (16, "Other"), (17, "Regular")));
+        Refuse(Names((1, "Lato"), (2, "Regular"), (6, "Lato-Regular"), (17, "Bold")));
+        Refuse(Names((1, "Lato"), (2, "Regular"), (6, "ABCDEF+Lato-Regular")));
+        byte[] ambiguous = Names((1, "Lato"), (1, "Other"), (2, "Regular"), (6, "Lato-Regular"));
+        Refuse(ambiguous);
+        using var exact = PdfDocument.Open(Carrier(Face("Lato-Regular", "677"), text));
+        if (exact.RepairPdfA3Carrier(options with { FontResolver = _ => ambiguous }).Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded }])
+            throw new InvalidDataException("An exact PostScript match must not require alias metadata.");
+
+        byte[] tagged = Names((1, "Lato"), (2, "Regular"), (2, "Normal"), (6, "Example#MT"), (16, "Lato"), (17, "Regular"));
+        byte[] Localize(string tag) => Edit(tagged, f =>
+        {
+            int table = Table(f, "name"), storage = table + U16(f, table + 4);
+            Put16(f, table, 1);
+            Put16(f, table + 6 + 2 * 12 + 4, 0x8000); // Language of "Normal"
+            Put16(f, storage - 6, 1);
+            Put16(f, storage - 4, Encoding.BigEndianUnicode.GetBytes(tag, f.AsSpan(storage + 128)));
+            Put16(f, storage - 2, 128);
+        });
+        Refuse(Localize("en-GB"));
+        Refuse(Edit(tagged, f => Put16(f, Table(f, "name") + 6 + 10, 0xffff)));
+        byte[] localized = Localize("fr");
+        using var pdf = PdfDocument.Open(alias);
+        var result = pdf.RepairPdfA3Carrier(options with { FontResolver = _ => localized });
+        var revision = result.Pdf.Span[alias.Length..];
+        if (result.Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded }] ||
+            revision.IndexOf("/BaseFont /Example#23MT "u8) < 0 || revision.IndexOf("/FontName /Example#23MT "u8) < 0)
+            throw new InvalidDataException("Expected a single escape of the verified PostScript name.");
     }
 
     private static void CheckRenderingModes(string font, PdfCarrierRepairOptions options)

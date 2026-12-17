@@ -94,9 +94,19 @@ Starting with 0.6.1, a font used exclusively for invisible text (`3 Tr`) needs n
 
 Starting with 0.6.2, tiling patterns start in fill mode even when the page uses invisible text. A pattern can select its own rendering mode without changing the page's text state.
 
-This operation supports static, nonsymbolic TrueType fonts with an explicit WinAnsi or MacRoman encoding and a Windows Unicode BMP cmap. It checks the PostScript name, Unicode mapping and advance width for the codes used in text. Widths may differ by up to half a thousandth of an em to allow integer rounding. A matching program gets a private descriptor and a full embedded font stream. Identical uses of the same program share the stream.
+Blattkern first checks for an exact PostScript name. It also accepts a case-sensitive family name for Regular or the family followed by `,Bold` for Bold when the supplied font's English or language-neutral names and style metadata agree. For example, a resolver can return Lato Bold for `Lato,Bold`. The report keeps `Lato,Bold` and the revised font's `/BaseFont` and private descriptor's `/FontName` both become `Lato-Bold`. Blattkern never searches system fonts or synthesizes a style.
 
-Refusals distinguish unavailable bytes, prohibited embedding, unsupported fonts, incompatible mappings and incompatible metrics. Custom encoding differences, CID fonts, and Type 1 substitution are outside this operation’s supported profile. The resolver supplies up to 8 MiB per font and 32 MiB in total.
+This operation supports static, nonsymbolic TrueType fonts with explicit WinAnsi or MacRoman encoding and a Windows Unicode BMP cmap. It checks the Unicode mapping and advance width for the codes used in text. Widths may differ by up to half a thousandth of an em to allow integer rounding. Identical uses of the same resolved program share a full embedded font stream. The resolver supplies up to 8 MiB per font and 32 MiB in total.
+
+| `PdfFontEmbeddingStatus` | Reason for refusal |
+| --- | --- |
+| `Unavailable` | The resolver supplied no bytes. |
+| `EmbeddingForbidden` | The program's permissions prohibit full outline embedding. |
+| `UnsupportedFont` | The PDF font or supplied program is outside the supported TrueType profile. |
+| `NameMismatch` | The name or style differs, or the metadata cannot establish the alias unambiguously. |
+| `UnsupportedEncoding` | The encoding is missing, unsupported or contains `/Differences`. |
+| `IncompatibleMapping` | A used code lacks a matching character or glyph. |
+| `IncompatibleMetrics` | Widths are missing, malformed or outside the rounding tolerance. |
 
 ## Read page text positions
 

@@ -19,13 +19,13 @@ public sealed partial class PdfDocument
             {
                 syntax.Cancellation.ThrowIfCancellationRequested();
                 var font = reader.Dictionary(reference)!;
-                string name = reader.Name(font, "BaseFont") ?? "(unnamed)";
+                string? name = reader.Name(font, "BaseFont");
                 var status = EmbedFont(reference, font, name, codes);
-                Fonts.Add(new(name, reference.Number, reference.Generation, locations[reference].Page, status));
+                Fonts.Add(new(name ?? "(unnamed)", reference.Number, reference.Generation, locations[reference].Page, status));
             }
         }
 
-        private PdfFontEmbeddingStatus EmbedFont(PdfRef reference, PdfDictionary font, string name, HashSet<byte> codes)
+        private PdfFontEmbeddingStatus EmbedFont(PdfRef reference, PdfDictionary font, string? name, HashSet<byte> codes)
         {
             if (reader.Name(font, "Subtype") != "TrueType") return PdfFontEmbeddingStatus.UnsupportedFont;
             var descriptor = reader.Get<PdfDictionary>(font, "FontDescriptor");
@@ -35,11 +35,14 @@ public sealed partial class PdfDocument
             var baseEncoding = (encoding as PdfName)?.Value ?? reader.Name(encoding as PdfDictionary, "BaseEncoding");
             if (baseEncoding is not ("WinAnsiEncoding" or "MacRomanEncoding") ||
                 encoding is PdfDictionary encodingDictionary && encodingDictionary.Entries.ContainsKey("Differences"))
-                return PdfFontEmbeddingStatus.IncompatibleMapping;
+                return PdfFontEmbeddingStatus.UnsupportedEncoding;
+            if (string.IsNullOrEmpty(name)) return PdfFontEmbeddingStatus.NameMismatch;
             var (program, status) = ResolveProgram(name);
             if (program is null) return status;
-            if (program.Descriptor.PostScriptName.Replace("#23", "#", StringComparison.Ordinal) != name)
-                return PdfFontEmbeddingStatus.IncompatibleMapping;
+            string postScriptName = program.UnescapedPostScriptName;
+            if (name != postScriptName && reader.Name(descriptor, "FontName") is { } descriptorName &&
+                descriptorName != name && descriptorName != postScriptName)
+                return PdfFontEmbeddingStatus.NameMismatch;
             status = CheckCharacters(font, baseEncoding, program, codes);
             if (status != PdfFontEmbeddingStatus.Embedded) return status;
 
@@ -49,9 +52,10 @@ public sealed partial class PdfDocument
                 file = AddFontObject(stream, program.Program);
                 programs.Add(program, file);
             }
-            var updated = MakeDescriptor(descriptor, program.Descriptor, name, file);
+            var updated = MakeDescriptor(descriptor, program.Descriptor, postScriptName, file);
             var fields = Objects.TryGetValue(reference, out var previous) ? ((PdfDictionary)previous.Value).Entries : font.Entries;
             var embedded = new Dictionary<string, PdfValue>(fields) { ["FontDescriptor"] = AddFontObject(updated) };
+            if (name != postScriptName) embedded["BaseFont"] = new PdfName(postScriptName);
             Objects[reference] = new(reference, new PdfDictionary(embedded));
             Record(reference, PdfCarrierRepairs.EmbedTrueTypeFonts);
             return PdfFontEmbeddingStatus.Embedded;
@@ -68,7 +72,10 @@ public sealed partial class PdfDocument
             try
             {
                 var program = TrueTypeFont.ParseForEmbedding(bytes.Span, simpleFont: true);
-                return supplied[name] = (program, program is null ? PdfFontEmbeddingStatus.EmbeddingForbidden : PdfFontEmbeddingStatus.Embedded);
+                if (program is null) return supplied[name] = (null, PdfFontEmbeddingStatus.EmbeddingForbidden);
+                if (program.UnescapedPostScriptName != name && !program.MatchesFamilyAlias(name))
+                    return supplied[name] = (null, PdfFontEmbeddingStatus.NameMismatch);
+                return supplied[name] = (program, PdfFontEmbeddingStatus.Embedded);
             }
             catch (ArgumentException) { return supplied[name] = (null, PdfFontEmbeddingStatus.UnsupportedFont); }
             catch (PdfException error) when (error.Code == PdfErrorCode.UnsupportedFeature)

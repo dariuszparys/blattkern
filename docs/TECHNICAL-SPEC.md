@@ -112,6 +112,14 @@ A requested association writes `/AFRelationship` on the same indirect Filespec t
 - Earlier revisions remain readable, which rules out deletion and redaction by this writer.
 - Append to a linearized input like any other. Its final `startxref` points to the first-page section, so the new section’s `/Prev` is that offset, and `/Size` covers every section. Leave the linearization dictionary untouched. Readers detect the stale `/L`, so the result is a valid PDF that is no longer effectively linearized. PDF/A-3 does not require linearization.
 
+### TrueType carrier repair
+
+`RepairPdfA3Carrier` resolves each eligible font by its original `/BaseFont` and retains that name in `PdfFontEmbeddingResult`. An exact PostScript match takes precedence. For a family alias, require a consistent [OpenType family and subfamily pair](https://learn.microsoft.com/en-us/typography/opentype/spec/name) (IDs 1 and 2) in the same English or language-neutral locale and encoding. Compare names ordinally. Typographic names (IDs 16 and 17) must agree when present. Require a real, unambiguous PostScript name (ID 6). Never strip a subset prefix or infer a family from a PostScript suffix.
+
+Accept `Family` for an upright Regular face of weight 400 and `Family,Bold` for an upright Bold face of weight 700. Check [OS/2 selection flags](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fsselection), `head.macStyle` and the italic angle. An existing descriptor name must match the alias or the program's PostScript name. After permission, mapping and advance checks, write the program's PostScript name to both the revised `/BaseFont` and its private descriptor's `/FontName`. Preserve the original content streams.
+
+Name or style failures return `NameMismatch`. Missing or unsupported encodings and custom `/Differences` return `UnsupportedEncoding`. Earlier versions reported both as `IncompatibleMapping`, which now identifies character mapping failures. Width failures remain `IncompatibleMetrics`. [Reader checks](../tests/ReaderChecks/CarrierFontChecks.cs) · [Independent PDF/A, text and raster checks](../tests/repair_conformance.py)
+
 ## 3. Public API
 
 Use `PdfDocumentBuilder` to create a fresh PDF. Register fonts, add pages and draw at explicit coordinates, then call `Finish()` for the complete file bytes. [Page-writing API and examples](PAGE-WRITING.md#document-and-page-operations)

@@ -1,36 +1,49 @@
 # Blattkern roadmap
 
-Blattkern 0.7.0 expands attachment discovery, cross-reference compatibility and page evidence. The [reader corpus](fixtures/corpus/README.md#results) has 28 full passes, 12 files with documented refusals and no mismatches. The targets below are provisional.
+Our goal is to help .NET applications keep a readable PDF and the files behind it together.
+An engineer who receives a test report should be able to read the result in a PDF viewer,
+recover the original measurements and check the calculation years later, even if the system
+that produced the report is gone.
 
-Keep the library dependency-free. Within a package version, identical inputs and drawing calls must produce identical bytes across supported JIT and Native AOT hosts.
+## Current focus
 
-## Independent releases
+**Make it easy to create a PDF/A-3b report with its source data.** A developer should be able
+to create searchable pages, attach a CSV file as data and include the test procedure as a
+supplement. Blattkern should produce the standard archival metadata from the values the
+developer supplies, so a simple report needs no handwritten XML. Applications stay in
+control of custom metadata. An independent validator checks the finished PDF.
 
-Blattkern ships on its own schedule. Applications decide when to adopt a version.
+## Next
 
-1. [Separate the Raitung handoff and benchmark from publication (#70)](https://github.com/dariuszparys/blattkern/issues/70).
-   Keep the PDF checks and packed consumers mandatory. Run the fixed-version invoice comparisons
-   separately on demand and on a schedule. [Raitung owns its upgrade decision](https://github.com/dariuszparys/raitung/issues/97).
-2. [Check compatibility with the previous release (#71)](https://github.com/dariuszparys/blattkern/issues/71).
-   [Package verification](docs/TECHNICAL-SPEC.md#previous-release-compatibility) compares the packed
-   API and runs one consumer compiled against the previous stable version with both libraries.
+**Add a set of files in one update.** A lab may collect dozens of readings for a single
+report. It should be able to attach them together, catch conflicting names before publishing
+and keep the original PDF bytes and earlier attachments intact.
 
-## Future page evidence
+**Help recipients tell files apart.** When two attachments have the same name, a recipient
+should be able to compare their descriptions, roles and recorded dates, then extract the
+exact file they chose. A missing date should stay unknown.
 
-- **Report painted vector paths in page evidence.** Give callers a way to distinguish a blank page from one containing outlines but no readable glyphs. Test a two-page invoice with an outlined invoice number against one with a blank second page. Consumers such as [Raitung](https://github.com/dariuszparys/raitung/issues/85) decide how to interpret that evidence. A painted path alone does not establish that it represents text.
+## Longer-term direction
 
-## 0.8.0 Images and colour
+**Work with reports from more tools.** When a PDF cannot be updated safely, show which page,
+font or attachment stands in the way. Let the caller choose a repair when it can preserve
+the appearance of the page. If a plot consists of drawn paths, report that it contains
+graphics even when there is no text to extract.
 
-- **Embed JPEG and PNG images.** Let callers place a logo on several pages while embedding its data once. Check placement and image reuse in a multipage fixture.
-- **Draw in RGB and fill rectangles.** Support coloured text, rules and filled areas such as table headers. Keep the current black defaults. Callers remain responsible for layout and pagination.
+**Make new reports easier to read.** Let applications place photographs and diagrams, reuse
+a logo across pages and use colour to distinguish results. Applications choose the layout
+and page breaks.
 
-## 1.0.0 Compatibility across releases
+## Ongoing priorities
 
-Before tagging 1.0, review the [compatibility policy](src/Blattkern/README.md#compatibility-across-releases) against the [previous release checks](#independent-releases) and the [cross-platform package checks](tests/reports/README.md). Publish the performance baseline.
+- **Keep processing local.** Work offline with the .NET runtime alone, including in trimmed
+  and Native AOT applications. Keep resource use bounded on unfamiliar PDFs.
+- **Keep output reproducible.** Within a package version, identical inputs, options and
+  drawing calls should produce identical bytes across supported JIT and Native AOT hosts.
+- **Keep upgrades predictable.** Test earlier documents and compiled applications against
+  new releases. Explain changes to supported inputs and limits.
 
-## Completed work
-
-- [Milestones through 0.4.0](docs/TECHNICAL-SPEC.md#7-implementation-milestones) include the page writer and searchable text.
-- The [0.5 series](docs/TECHNICAL-SPEC.md) added per-document parser limits and incremental carrier repairs. [Reader qualification #27](https://github.com/dariuszparys/blattkern/issues/27) established the 32-file corpus and [repeatable fuzz run](fixtures/fuzz/README.md). [Benchmark #28](https://github.com/dariuszparys/blattkern/issues/28) measured page creation and invoice attachment separately and end to end.
-- [0.6.0](https://github.com/dariuszparys/blattkern/releases/tag/v0.6.0) added [TrueType subsetting across pages](https://github.com/dariuszparys/blattkern/issues/42) and [lossless stream compression](https://github.com/dariuszparys/blattkern/issues/43). The [font measurements](benchmarks/FONT-SUBSETTING.md) isolate subsetting. The [four-way comparison](benchmarks/STREAM-COMPRESSION.md) reports sizes, timings, allocations and validation results for both changes against the [original baseline](benchmarks/results/2026-12-11-page-writer/summary.md).
-- [0.7.0](https://github.com/dariuszparys/blattkern/milestone/2) added direct file specifications, sparse tables and reader compatibility for PyMuPDF and veraPDF. It preserves glyph advances for empty ToUnicode mappings and reads Flate inline images followed by more content. The [40-file corpus](fixtures/corpus/README.md#results) covers independent producer behavior and attachment updates.
+[Planned releases](https://github.com/dariuszparys/blattkern/milestones) ·
+[Supported inputs](https://github.com/dariuszparys/blattkern/blob/main/src/Blattkern/README.md#supported-input) ·
+[Technical specification](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md) ·
+[Release history](https://github.com/dariuszparys/blattkern/releases)

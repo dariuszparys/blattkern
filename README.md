@@ -9,6 +9,8 @@
 
 Blattkern is a .NET 10 library for creating PDF 1.7 pages and for listing, extracting and appending document-level PDF attachments. It uses the .NET runtime libraries and supports Native AOT consumers. [Project roadmap](ROADMAP.md)
 
+[Create a PDF/A-3b flow test report](examples/FlowReport/README.md) with the source in this checkout. Draw searchable pages, generate XMP from a title, author and dates, attach the measurements and procedure, then verify both recovered files. The example includes offline inputs and veraPDF commands.
+
 Blattkern 0.7.0 reads direct embedded files and additional cross-reference layouts from Poppler, PyMuPDF and veraPDF. Page evidence keeps glyph positions for empty Unicode mappings. Flate inline images can now precede more images and text containing `EI`. TrueType repair recognizes verified family and style aliases and shares identical embedded font programs. [Upgrade notes](src/Blattkern/README.md#embed-a-supplied-truetype-font) · [Reader results](fixtures/corpus/RESULTS.md)
 
 Blattkern 0.6.5 makes inherited resource dictionaries explicit on pages with content during PDF/A-3 updates. Inspection and both archival write modes reject retained streams that lack a separate line ending after the declared length. Ordinary reading and attachment extraction are unchanged. [PDF/A-3 checks](tests/repair_conformance.py)

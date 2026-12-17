@@ -6,12 +6,12 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>0.7.0</PackageValidationBaselineVersion>
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
-    <PackageReleaseNotes>Read direct embedded files, sparse and split cross-reference tables, PyMuPDF’s free object-zero row and veraPDF’s omitted xref stream entry. Page evidence preserves glyph advances for explicit empty ToUnicode mappings (empty Unicode, HasUnicodeMapping true). Flate inline images can precede later images or text containing EI. Invalid UTF-16BE destinations and corrupt Flate images produce diagnostics. Carrier repair accepts verified Regular and Bold TrueType family aliases and shares identical embedded programs. Callers handling IncompatibleMapping in 0.6.5 should also handle NameMismatch for name or style conflicts and UnsupportedEncoding for unsupported encodings, including Differences.</PackageReleaseNotes>
-    <Description>Dependency-free .NET 10 library for creating PDF pages with positioned text, embedded TrueType fonts and lines. Reads and updates embedded files, PDF/A-3 associated files and catalog XMP. Supports incremental updates and Native AOT.</Description>
+    <PackageReleaseNotes>Create PDF/A-3b reports with searchable pages and embedded source data. Set PdfA3ConversionOptions.Metadata to generate standard XMP from a title, author and dates, or call PdfA3Metadata.CreateXmp() to get the packet separately. Generation inspects the PDF and refuses existing catalog XMP or document information. For existing or custom metadata, continue to supply a complete ReplacementXmp packet. Validate the finished report with an independent PDF/A validator.</PackageReleaseNotes>
+    <Description>Dependency-free .NET 10 library for creating searchable PDFs and PDF/A-3b reports with embedded source files. Draw text and lines, read and append attachments, and generate or replace XMP metadata. Supports incremental updates, trimming and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>
     <Copyright>Copyright (c) 2026 Dariusz Parys</Copyright>

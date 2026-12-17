@@ -4,9 +4,10 @@
     python3 fixtures/corpus/verify.py sources         download every pinned upstream file and compare
     python3 fixtures/corpus/verify.py expectations    recompute the expected results with pikepdf and pypdf
     python3 fixtures/corpus/verify.py tools           check qpdf warnings and Poppler image counts
+    python3 fixtures/corpus/verify.py updates CLI     check the CLI's successful revisions with qpdf and pikepdf
     python3 fixtures/corpus/verify.py describe a.pdf  print the independent facts for a new manifest entry
 
-Blattkern is not involved here. `expectations` needs the pikepdf and pypdf versions named in the manifest.
+Only `updates` runs Blattkern. `expectations` needs the pikepdf and pypdf versions named in the manifest.
 """
 
 import hashlib
@@ -16,6 +17,7 @@ import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent
 TEXT_FIELDS = ("Title", "Author", "Subject", "Keywords", "Creator", "Producer")
@@ -155,6 +157,35 @@ def check_tools(manifest):
     return failures
 
 
+def check_updates(manifest, cli):
+    """Reopen the same updates as CorpusChecks without relying on Blattkern to read its own output."""
+    import pikepdf
+
+    failures = []
+    checked = 0
+    with TemporaryDirectory() as work:
+        payload = Path(work) / "0-test.txt"
+        payload.write_bytes(b"test")
+        added = dict(displayName=payload.name, relationship=None, sha256=sha256(payload.read_bytes()),
+                     mediaType="text/plain", declaredSize=4, bytes=4)
+        for fixture in manifest["fixtures"]:
+            if {"open", "append"}.intersection(fixture.get("refusals", {})):
+                continue
+            source = ROOT / fixture["file"]
+            result = Path(work) / source.name
+            subprocess.run([cli, "append", source, payload.name, "text/plain", payload, result], check=True)
+            subprocess.run(["qpdf", "--suppress-recovery", "--check", result], check=True, stdout=subprocess.DEVNULL)
+            expected = fixture["expected"]
+            with pikepdf.open(result, attempt_recovery=False) as pdf:
+                if len(pdf.pages) != expected["pages"]:
+                    failures.append(f"{fixture['id']}: page count changed after append")
+                if describe_files(pdf.Root)["attachments"] != [added, *expected["attachments"]]:
+                    failures.append(f"{fixture['id']}: appended attachment metadata or payloads differ")
+            checked += 1
+    print(f"Checked {checked} incremental updates with recovery disabled.")
+    return failures
+
+
 def check_expectations(manifest):
     import pikepdf
     import pypdf
@@ -193,6 +224,8 @@ def main(arguments):
         failures += check_expectations(manifest)
     elif arguments == ["tools"]:
         failures += check_tools(manifest)
+    elif len(arguments) == 2 and arguments[0] == "updates":
+        failures += check_updates(manifest, arguments[1])
     elif arguments:
         print(__doc__)
         return 2

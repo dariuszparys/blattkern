@@ -17,6 +17,8 @@ The five codes that WeasyPrint maps to empty strings occur six times in the Arab
 
 With recovery disabled, qpdf 12.4.3 reads `pymupdf-xmp` cleanly. It warns that the xref stream’s own entry is missing in both `verapdf-a4e-five-files` and `verapdf-a4f-two-files`. Blattkern uses the exact section pointer for the omitted final row. Both sets of payload hashes match the manifest. The ordinary writer can append to these PDF 2.0 files. The PDF/A-3 writer still requires a PDF 1.x header.
 
+All 28 updates with the key `0-test.txt` pass qpdf with recovery disabled. pikepdf confirms the page counts and the metadata and payload hashes of all attachments. In an additional check with `test.txt`, qpdf 12.4.3 warns about key order on both veraPDF updates. The [writer compares PDF string bytes](../../docs/TECHNICAL-SPEC.md#incremental-writer-rules). The ASCII byte for `t` precedes the UTF-16BE byte order mark on each existing key, although the decoded names sort the other way. Both readers extract every old and new payload with matching hashes in this case too. [Round-trip checks](../../tests/ReaderChecks/CrossReferenceChecks.cs)
+
 ## Reproduce the results
 
 Use the .NET 10 SDK. From the repository root, build the solution and run the corpus check.
@@ -66,6 +68,7 @@ python3 -m venv /tmp/blattkern-corpus-tools
 /tmp/blattkern-corpus-tools/bin/python -m pip install pikepdf==10.18.4 pypdf==7.3.1 cryptography
 /tmp/blattkern-corpus-tools/bin/python fixtures/corpus/verify.py expectations
 python3 fixtures/corpus/verify.py tools
+/tmp/blattkern-corpus-tools/bin/python fixtures/corpus/verify.py updates src/Blattkern.Cli/bin/Release/net10.0/Blattkern.Cli
 ```
 
 ## Provenance and redistribution terms

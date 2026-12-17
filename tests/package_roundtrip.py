@@ -126,6 +126,7 @@ def main():
                 package=pkg.name, packageSha256=digest(pkg.read_bytes()), runtimeDependencies=[],
                 backendChecks=["extract", "preflight", "archival-write", "page-evidence", "per-document-parser-limit",
                                "carrier-repairs", "font-embedding", "object-offsets", "pdf-headers", "indirect-names",
+                               "cross-references", "direct-attachments", "empty-unicode-mappings", "inline-images",
                                "page-inheritance", "signature-history"],
                 nativeFormat=file_type,
                 inputSha256=digest(original.read_bytes()), invoiceSha256=expected,

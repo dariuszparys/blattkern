@@ -112,7 +112,7 @@ internal static class CorpusRun
             $"{Show(name)}, type {Show(type)}, relationship {Show(relationship)}, declared size {declared?.ToString() ?? "none"}, {bytes} bytes, SHA-256 {hash}";
     }
 
-    /// <summary>The second discovery route also accepts direct dictionaries and references without embedded files.</summary>
+    /// <summary>The second discovery route also includes specifications without embedded files.</summary>
     private static Check Specifications(PdfDocument pdf, JsonElement expected)
     {
         var files = pdf.ListFileSpecifications();

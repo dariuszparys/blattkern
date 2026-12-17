@@ -81,7 +81,7 @@ pdf.CopyAttachmentTo(invoice.Handle, output);
 
 When a caller needs the complete payload in memory, `pdf.ReadAttachment(invoice.Handle)` returns an owned `ReadOnlyMemory<byte>` that remains valid after disposal. The reader sizes unfiltered results from the verified stream length. Flate results grow as decoding progresses, up to the decoded-stream limit. Both APIs enforce the same format, size and cancellation checks.
 
-Discovery walks the catalog’s EmbeddedFiles name tree in byte-key order, then its `/AF` array in array order. A Filespec registered more than once has one handle. Its `Sources` flags identify the registrations and `NameTreeKeys` retains each alias’s bytes, text when decodable, and traversal position. Distinct Filespecs with identical display names have separate handles. External-only associations are skipped. Listing inspects metadata without decoding attachment payloads.
+Discovery walks the catalog’s EmbeddedFiles name tree in byte-key order, then its `/AF` array in array order. An indirect Filespec registered more than once has one handle. Its `Sources` flags identify the registrations and `NameTreeKeys` retains each alias’s bytes, text when decodable, and traversal position. Distinct Filespecs, including direct dictionaries with identical display names, have separate handles. External-only associations are skipped. Listing inspects metadata without decoding attachment payloads.
 
 The reader accepts path, borrowed memory and seekable stream inputs. Keep the source stable for the document’s lifetime and use each document on one thread at a time. Supported filenames use printable ASCII or UTF-16BE with a byte-order mark. All attachment extraction APIs support unfiltered data and chains of up to eight FlateDecode, ASCIIHexDecode, ASCII85Decode or LZWDecode filters. Xref streams support unfiltered data or a single FlateDecode filter, including PNG predictors 10–15 for 8-bit, single-component rows matching the record width. A hybrid revision with conflicting table and companion entries produces `UnsupportedFeature`.
 
@@ -132,7 +132,7 @@ dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
 dotnet run --project tests/ReaderFuzz -c Release --no-build -- fixtures
 ```
 
-The corpus check runs 32 redistributable PDFs from independent producers through the public reader API. It compares each result with expectations recorded from qpdf and pypdf and with the published report. Of the 32 files, 23 pass every operation, 7 return documented refusals, and 2 have known reader mismatches. Four of the seven refusals affect only PDF/A-3 inspection. [Corpus, provenance and results](fixtures/corpus/README.md)
+The corpus check runs 32 redistributable PDFs from independent producers through the public reader API. It compares each result with expectations recorded from qpdf and pypdf and with the published report. Of the 32 files, 24 pass every operation, 7 return documented refusals, and 1 has a known reader mismatch. Four of the seven refusals affect only PDF/A-3 inspection. [Corpus, provenance and results](fixtures/corpus/README.md)
 
 The fuzz run derives 200,000 inputs from a fixed seed and replays the retained regression cases. Any failure other than `PdfException`, a case that exceeds its time or allocation limit, or an update that changes the input bytes fails the run. [Fuzz scope, budget and results](fixtures/fuzz/README.md)
 

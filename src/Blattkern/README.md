@@ -53,7 +53,7 @@ ReadOnlyMemory<byte> xml = pdf.ReadAttachment(invoice.Handle);
 
 `PdfDocument.Open` accepts a path, a `ReadOnlyMemory<byte>` or a seekable stream. Keep the source unchanged while the document is open, and use each document on one thread at a time. `CopyAttachmentTo` writes decoded bytes to a destination as they become available. If decoding fails or is cancelled, the destination may contain a prefix of the payload.
 
-`ListAttachments` walks the catalog's EmbeddedFiles name tree in key order, then its `/AF` array. A file specification registered in both places has one handle, and `Sources` says where it was found. `ListAttachments` reads the MIME type and declared size from the embedded stream header when available. `ListFileSpecifications` also lists specifications without embedded data. It returns the filenames and AF relationship and leaves `MediaType` and `DeclaredSize` unset. `ReadEmbeddedFile` returns null for a specification without a payload.
+`ListAttachments` walks the catalog's EmbeddedFiles name tree in key order, then its `/AF` array. Each direct dictionary has its own handle, even when two files share a name and embedded stream. An indirect file specification registered in both places has one handle, and `Sources` says where it was found. `ListAttachments` reads the MIME type and declared size from the embedded stream header when available. `ListFileSpecifications` also lists specifications without embedded data. It returns the filenames and AF relationship and leaves `MediaType` and `DeclaredSize` unset. `ReadEmbeddedFile` returns null for a specification without a payload.
 
 ## Append an attachment
 
@@ -64,6 +64,8 @@ pdf.WriteWithAttachment(
     new PdfAttachmentRequest("notes.txt", "text/plain", content, content.Length),
     "updated.pdf");
 ```
+
+Ordinary updates preserve direct file specifications in the name tree and catalog `/AF`. PDF/A-3 conversion promotes embedded direct specifications to indirect objects. Registration on an already validated PDF/A-3 carrier (`IsPdfA3`) still requires indirect embedded specifications in both places.
 
 The writer copies the input as the exact prefix of the output and appends one revision. Write to a new file path or to a separate, empty stream. Set `PdfWriteOptions.ReplacementXmp` to replace the catalog metadata, and `IsPdfA3` with a relationship and modification time on the request to register a PDF/A-3 associated file. `TryCopyCatalogXmpTo` reads the existing packet. `ReadInformation` returns the text fields and dates of the document information dictionary, so you can keep them in step with the XMP.
 

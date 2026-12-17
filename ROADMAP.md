@@ -1,6 +1,6 @@
 # Blattkern roadmap
 
-Blattkern 0.6.5 handles inherited page resources and checks retained stream boundaries during PDF/A-3 updates. The [reader corpus](fixtures/corpus/README.md#results) has 23 full passes, 7 documented refusals and 2 known mismatches. The targets below are provisional.
+Blattkern 0.6.5 handles inherited page resources and checks retained stream boundaries during PDF/A-3 updates. The [reader corpus](fixtures/corpus/README.md#results) has 24 full passes, 7 documented refusals and 1 known mismatch. The targets below are provisional.
 
 Keep the library dependency-free. Within a package version, identical inputs and drawing calls must produce identical bytes across supported JIT and Native AOT hosts.
 
@@ -17,7 +17,7 @@ Blattkern ships on its own schedule. Applications decide when to adopt a version
 
 ## 0.7.0 Reader compatibility and page evidence
 
-- **Resolve the remaining unexpected results in the [reader corpus](fixtures/corpus/README.md#results).** Start with the pypdf attachment that `ListFileSpecifications` lists but `ListAttachments` rejects. Review the empty Unicode mapping case. Document any necessary refusals, preserve parser limits and publish the updated [results by operation](fixtures/corpus/RESULTS.md).
+- **Resolve the remaining unexpected result in the [reader corpus](fixtures/corpus/README.md#results).** Review the empty Unicode mapping case. Document any necessary refusals, preserve parser limits and publish the updated [results by operation](fixtures/corpus/RESULTS.md).
 - **Report painted vector paths in page evidence.** Give callers a way to distinguish a blank page from one containing outlines but no readable glyphs. Test a two-page invoice with an outlined invoice number against one with a blank second page. Consumers such as [Raitung](https://github.com/dariuszparys/raitung/issues/85) decide how to interpret that evidence. A painted path alone does not establish that it represents text.
 
 ## 0.8.0 Images and colour

@@ -4,14 +4,7 @@ This corpus holds 32 PDFs written by independent producers, including pdfTeX, Li
 
 ## Results
 
-Of the 32 fixtures, 23 pass every reader operation and 7 return only documented refusals. The other 2 produce an unexpected result. [Results by fixture and operation](RESULTS.md)
-
-Each unexpected result is a `MalformedPdf` error for a file that qpdf and pypdf read. The results are published as observed. The manifest keeps the independent expectation.
-
-| Fixture | Operation | Cause |
-| --- | --- | --- |
-| `pypdf-attachment` | `ListAttachments` | The name tree stores the file specification as a direct dictionary. `ListAttachments` requires an indirect reference. `ListFileSpecifications` and `ReadEmbeddedFile` return the file. |
-| `weasyprint-arabic` | `ReadPageEvidence` | The ToUnicode CMap maps five codes to an empty string. The reader fails the page with a diagnostic. |
+Of the 32 fixtures, 24 pass every reader operation and 7 return only documented refusals. The remaining fixture, `weasyprint-arabic`, has five empty ToUnicode destinations. `ReadPageEvidence` reports a page diagnostic. [Results by fixture and operation](RESULTS.md)
 
 With recovery disabled, qpdf 12.4.3 reads `pymupdf-xmp` cleanly. It warns that the xref stream’s own entry is missing in both `verapdf-a4e-five-files` and `verapdf-a4f-two-files`. Blattkern uses the exact section pointer for the omitted final row. Both sets of payload hashes match the manifest. The ordinary writer can append to these PDF 2.0 files. The PDF/A-3 writer still requires a PDF 1.x header.
 

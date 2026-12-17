@@ -47,6 +47,7 @@ if (args.Length != 1)
     throw new ArgumentException("Supply the path to the fixtures directory.");
 ParserInputChecks.Run(args[0]);
 OffsetChecks.Run();
+CrossReferenceChecks.Run(args[0]);
 HeaderChecks.Run(args[0]);
 IndirectNameChecks.Run();
 ParserLimitChecks.Run(args[0]);

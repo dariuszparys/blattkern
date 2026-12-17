@@ -25,7 +25,7 @@ internal sealed class PdfIndex
     // For compressed entries First is the container object number, Second is the slot.
     private readonly record struct Entry(EntryKind Kind, long First, int Second);
     // The main section of a linearized file completes its first-page section. Together they form one revision.
-    private sealed record Section(PdfDictionary Trailer, Dictionary<int, Entry> Entries, int Subsections, PdfRef? Stream = null,
+    private sealed record Section(PdfDictionary Trailer, Dictionary<int, Entry> Entries, PdfRef? Stream = null,
         bool CompletedByNewer = false);
     private readonly record struct ObjectRange(int First, int Count);
 
@@ -120,7 +120,14 @@ internal sealed class PdfIndex
                 CheckStreamIdentity(supplemental.Stream!, companion, section.Entries, unindexedStreams, syntax);
                 // Only the primary trailer links to the preceding revision.
             }
-            if (section.Stream != null) CheckStreamIdentity(section.Stream, offset, section.Entries, unindexedStreams, syntax);
+            if (section.Stream is { } stream)
+            {
+                if (!linearizedMain && next == null && stream.Generation == 0 && stream.Number == size - 1 &&
+                    section.Trailer.Entries.GetValueOrDefault("Index") is PdfArray
+                        { Items: [PdfInteger { Value: 0 }, PdfInteger count] } && count.Value == stream.Number)
+                    AddOmittedStreamEntry(section, stream, offset, syntax, ref entryBudget);
+                CheckStreamIdentity(stream, offset, section.Entries, unindexedStreams, syntax);
+            }
             bool singleSection = next == null && offset == latestOffset;
             if (singleSection) entries = section.Entries;
             else history.Add(linearizedMain ? section with { CompletedByNewer = true } : section);
@@ -137,7 +144,9 @@ internal sealed class PdfIndex
             }
             if (table && !linearizedMain && next == null && companionOffset == null)
             {
-                if (section.Subsections != 1 || size != section.Entries.Count ||
+                // pdfseparate can omit unused slots between subsections. A free-list
+                // pointer may name such a slot, but no reference can resolve through it.
+                if (!section.Entries.ContainsKey((int)(size - 1)) ||
                     !section.Entries.TryGetValue(0, out var zero) || zero.Kind != EntryKind.Free || zero.Second != 65535)
                     throw Malformed("Invalid original cross-reference table or trailer size.");
             }
@@ -271,6 +280,9 @@ internal sealed class PdfIndex
                 long field = ReadDigits(row[..10]);
                 int generation = (int)ReadDigits(row[11..16]);
                 bool inUse = row[17] == 'n';
+                // PyMuPDF's reserved free row. Never widen the generation range of a reference.
+                if (first == 0 && i == 0 && !inUse && field == 0 && generation == 65536)
+                    generation = ushort.MaxValue;
                 if (generation > ushort.MaxValue || (inUse && (field < 9 || field >= syntax.Length)))
                     throw Malformed("Invalid cross-reference offset or generation.");
                 var entry = new Entry(inUse ? EntryKind.Direct : EntryKind.Free, field, generation);
@@ -280,7 +292,7 @@ internal sealed class PdfIndex
         }
         if (subsections == 0) throw Malformed("Cross-reference table has no subsection header.");
         if (syntax.ReadValue() is not PdfDictionary trailer) throw Malformed("Invalid trailer dictionary.");
-        return new Section(trailer, local, subsections);
+        return new Section(trailer, local);
     }
 
     private static Section ReadXrefStream(PdfSyntax syntax, long offset, CancellationToken cancellationToken,
@@ -356,7 +368,7 @@ internal sealed class PdfIndex
                 cursor += widthSum;
             }
         }
-        return new Section(dict, local, ranges.Count, obj.Reference);
+        return new Section(dict, local, obj.Reference);
     }
 
     private static ulong ReadField(ReadOnlySpan<byte> bytes)
@@ -371,6 +383,24 @@ internal sealed class PdfIndex
         if (count > remainingEntries)
             throw new PdfException(PdfErrorCode.LimitExceeded, "Too many cross-reference entries across revisions.");
         remainingEntries -= (int)count;
+    }
+
+    // veraPDF Test Builder indexes [0 N] and writes object N at the exact section pointer.
+    // Account for that one missing row in its original revision, even after an append.
+    private void AddOmittedStreamEntry(Section section, PdfRef stream, long offset, PdfSyntax syntax, ref int remaining)
+    {
+        ChargeEntries(1, ref remaining);
+        foreach (var revision in history)
+            if (revision.Entries.TryGetValue(stream.Number, out var newer) && !MatchesStreamEntry(newer, stream, offset, syntax))
+                throw Malformed("Conflicting entry for an unindexed cross-reference stream.");
+
+        // No other object can claim the section header, even via leading whitespace.
+        long last = 0;
+        foreach (var entry in section.Entries.Values)
+            if (entry.Kind == EntryKind.Direct) last = Math.Max(last, entry.First);
+        if (last >= offset || (last != 0 && syntax.SkipWhitespace(last) == offset))
+            throw Malformed("Conflicting offset for an unindexed cross-reference stream.");
+        section.Entries.Add(stream.Number, new Entry(EntryKind.Direct, offset, 0));
     }
 
     private static void CheckStreamIdentity(PdfRef stream, long offset, Dictionary<int, Entry> revision,

@@ -261,7 +261,7 @@ internal static partial class PdfStreams
                 if (marker < 0) throw Malformed("Missing inline FlateDecode image terminator.");
                 separator = marker - 1;
                 nonSpaceEnd = separator;
-                while (nonSpaceEnd > position && PdfContentScanner.IsSpace(bytes[nonSpaceEnd - 1]))
+                while (nonSpaceEnd > position && PdfSyntax.IsWhitespace(bytes[nonSpaceEnd - 1]))
                 {
                     if ((nonSpaceEnd & 8191) == 0) syntax.Cancellation.ThrowIfCancellationRequested();
                     nonSpaceEnd--;

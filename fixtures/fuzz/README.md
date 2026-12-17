@@ -84,19 +84,19 @@ Run seed 1, cases 0 to 199999
 
 | Operation | ok | MalformedPdf | UnsupportedFeature | LimitExceeded | ProtectedDocument | DuplicateAttachment |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Open` | 82259 | 109222 | 2146 | 438 | 5935 | 0 |
+| `Open` | 82258 | 109223 | 2146 | 438 | 5935 | 0 |
 | `OpenReadOnlyWithEmptyPassword` | 491 | 820 | 0 | 0 | 4624 | 0 |
-| `ListAttachments` | 59039 | 23242 | 91 | 378 | 0 | 0 |
-| `ReadAttachment + CopyAttachmentTo` | 35473 | 2247 | 647 | 0 | 0 | 0 |
-| `ListFileSpecifications` | 63821 | 18523 | 34 | 372 | 0 | 0 |
-| `ReadEmbeddedFile` | 44802 | 6068 | 604 | 6 | 0 | 0 |
-| `TryCopyCatalogXmpTo` | 76106 | 6633 | 11 | 0 | 0 | 0 |
-| `ReadInformation` | 81411 | 1338 | 1 | 0 | 0 | 0 |
-| `ReadPageEvidence` | 64202 | 18535 | 11 | 2 | 0 | 0 |
-| `InspectPdfA3Carrier` | 33131 | 46866 | 2726 | 27 | 0 | 0 |
-| `WriteWithAttachment` | 45159 | 7500 | 8038 | 338 | 21715 | 0 |
+| `ListAttachments` | 59038 | 23242 | 91 | 378 | 0 | 0 |
+| `ReadAttachment + CopyAttachmentTo` | 35471 | 2247 | 647 | 0 | 0 | 0 |
+| `ListFileSpecifications` | 63820 | 18523 | 34 | 372 | 0 | 0 |
+| `ReadEmbeddedFile` | 44800 | 6068 | 604 | 6 | 0 | 0 |
+| `TryCopyCatalogXmpTo` | 76105 | 6633 | 11 | 0 | 0 | 0 |
+| `ReadInformation` | 81410 | 1338 | 1 | 0 | 0 | 0 |
+| `ReadPageEvidence` | 64201 | 18535 | 11 | 2 | 0 | 0 |
+| `InspectPdfA3Carrier` | 33131 | 46865 | 2726 | 27 | 0 | 0 |
+| `WriteWithAttachment` | 45158 | 7500 | 8038 | 338 | 21715 | 0 |
 
-Decoded attachment bytes: 58050126. Page glyphs read: 12718766.
+Decoded attachment bytes: 58046801. Page glyphs read: 12718766.
 Defects: 0
 ```
 

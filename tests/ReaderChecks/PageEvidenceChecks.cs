@@ -194,6 +194,7 @@ internal static class PageEvidenceChecks
 
         foreach (string map in new[] { "1 beginbfchar <42> <00> endbfchar", "1 beginbfchar <42> <D800> endbfchar",
             "1 beginbfrange <41> <42> <> endbfrange", "1 beginbfrange <42> <41> <> endbfrange",
+            "1 beginbfrange <42> <0042> <> endbfrange", "1 beginbfrange <0041> <42> [<> <0042>] endbfrange",
             "1 beginbfrange <41> <42> [<>] endbfrange", "1 beginbfrange <41> <42> [<> <01>] endbfrange",
             "1 beginbfrange <41> <42> <FFFF> endbfrange" })
             if (Read(map) is not { Error: PdfErrorCode.MalformedPdf, Glyphs.Count: 0 })

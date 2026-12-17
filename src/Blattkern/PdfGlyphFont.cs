@@ -131,9 +131,9 @@ internal sealed class PdfGlyphFont
                 for (int i = 0; i < count; i++)
                 {
                     shared.Cancellation.ThrowIfCancellationRequested();
-                    int first = Source(tokens.ReadValue());
-                    int last = range ? Source(tokens.ReadValue()) : first;
-                    if (last < first) throw Bad("Invalid ToUnicode range.");
+                    var (first, width) = Source(tokens.ReadValue());
+                    var (last, endWidth) = range ? Source(tokens.ReadValue()) : (first, width);
+                    if (endWidth != width || last < first) throw Bad("Invalid ToUnicode range.");
                     int length = last - first + 1;
                     if (length > 65_536 - unicode.Count || length > remainingMappings) throw PdfPageInterpreter.Limit("Too many ToUnicode mappings.");
                     remainingMappings -= length;
@@ -175,10 +175,10 @@ internal sealed class PdfGlyphFont
         for (int i = bytes.Length - 1; i >= 0; --i) if (++bytes[i] != 0) return;
         throw Bad("ToUnicode destination overflow.");
     }
-    private static int Source(PdfValue value) => value switch
+    private static (int Code, int Width) Source(PdfValue value) => value switch
     {
-        PdfString { Bytes.Length: 1 } s => s.Bytes[0],
-        PdfString { Bytes.Length: 2 } s => BinaryPrimitives.ReadUInt16BigEndian(s.Bytes),
+        PdfString { Bytes.Length: 1 } s => (s.Bytes[0], 1),
+        PdfString { Bytes.Length: 2 } s => (BinaryPrimitives.ReadUInt16BigEndian(s.Bytes), 2),
         _ => throw Unsupported("Unsupported ToUnicode source code width.")
     };
     private static string Destination(PdfValue value)

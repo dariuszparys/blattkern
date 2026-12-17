@@ -390,14 +390,27 @@ internal sealed class PdfIndex
     private void AddOmittedStreamEntry(Section section, PdfRef stream, long offset, PdfSyntax syntax, ref int remaining)
     {
         ChargeEntries(1, ref remaining);
-        foreach (var revision in history)
-            if (revision.Entries.TryGetValue(stream.Number, out var newer) && !MatchesStreamEntry(newer, stream, offset, syntax))
-                throw Malformed("Conflicting entry for an unindexed cross-reference stream.");
+        if (!PdfSyntax.IsWhitespace(syntax.ReadSpan(offset - 1, 1)[0]))
+            throw Malformed("Cross-reference pointer does not start at an object number.");
 
-        // No other object can claim the section header, even via leading whitespace.
+        // Check the nearest competing offset once. A later revision may repeat
+        // the stream's own row, but cannot claim its header for a different object.
         long last = 0;
-        foreach (var entry in section.Entries.Values)
-            if (entry.Kind == EntryKind.Direct) last = Math.Max(last, entry.First);
+        int visited = 0;
+        foreach (var revision in history.Append(section))
+        {
+            foreach (var (number, entry) in revision.Entries)
+            {
+                if ((visited++ & 1023) == 0) syntax.Cancellation.ThrowIfCancellationRequested();
+                if (number == stream.Number)
+                {
+                    if (!MatchesStreamEntry(entry, stream, offset, syntax))
+                        throw Malformed("Conflicting entry for an unindexed cross-reference stream.");
+                }
+                else if (entry.Kind == EntryKind.Direct && (entry.First <= offset || ReferenceEquals(revision, section)))
+                    last = Math.Max(last, entry.First);
+            }
+        }
         if (last >= offset || (last != 0 && syntax.SkipWhitespace(last) == offset))
             throw Malformed("Conflicting offset for an unindexed cross-reference stream.");
         section.Entries.Add(stream.Number, new Entry(EntryKind.Direct, offset, 0));

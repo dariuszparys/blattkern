@@ -8,7 +8,7 @@ internal enum Status { Pass, Refusal, Unexpected, NotRun }
 /// <summary>One reader operation on one fixture. Detail holds the observation, refusal code or mismatch.</summary>
 internal sealed record Outcome(string Operation, Status Status, string Detail);
 
-internal sealed record FixtureResult(string Id, string Producer, string Structure, IReadOnlyList<Outcome> Outcomes,
+internal sealed record FixtureResult(string Id, string Producer, string Structure, string? QpdfWarning, IReadOnlyList<Outcome> Outcomes,
     IReadOnlyDictionary<string, string> Documented);
 
 internal static class CorpusRun
@@ -20,9 +20,9 @@ internal static class CorpusRun
         if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != fixture.GetProperty("sha256").GetString())
             throw new InvalidDataException($"{path} differs from the manifest. Run fixtures/corpus/verify.py.");
 
-        var outcomes = Read(fixture, () => PdfDocument.Open(path));
-        var memory = Read(fixture, () => PdfDocument.Open(bytes));
-        var stream = Read(fixture, () => PdfDocument.Open(new MemoryStream(bytes, writable: false)));
+        var outcomes = Read(fixture, bytes, () => PdfDocument.Open(path));
+        var memory = Read(fixture, bytes, () => PdfDocument.Open(bytes));
+        var stream = Read(fixture, bytes, () => PdfDocument.Open(new MemoryStream(bytes, writable: false)));
         outcomes.Add(Attempt(fixture, "inputs", () =>
             Difference(outcomes, memory, "memory") ?? Difference(outcomes, stream, "stream") ?? Observed("path, memory and stream agree")));
         outcomes.Add(fixture.GetProperty("expected").TryGetProperty("encryption", out _)
@@ -38,10 +38,11 @@ internal static class CorpusRun
             foreach (var refusal in refusals.EnumerateObject())
                 documented[refusal.Name] = refusal.Value.GetProperty("documented").GetString()!;
         return new FixtureResult(fixture.GetProperty("id").GetString()!, fixture.GetProperty("producer").GetString()!,
-            fixture.GetProperty("structure").GetString()!, outcomes, documented);
+            fixture.GetProperty("structure").GetString()!, fixture.TryGetProperty("qpdfWarning", out var warning) ? warning.GetString() : null,
+            outcomes, documented);
     }
 
-    private static List<Outcome> Read(JsonElement fixture, Func<PdfDocument> open)
+    private static List<Outcome> Read(JsonElement fixture, byte[] original, Func<PdfDocument> open)
     {
         var expected = fixture.GetProperty("expected");
         PdfDocument? pdf = null;
@@ -51,6 +52,8 @@ internal static class CorpusRun
             foreach (var (operation, check) in new (string, Func<PdfDocument, JsonElement, Check>)[]
                      { ("attachments", Attachments), ("specifications", Specifications), ("xmp", Xmp), ("information", Information), ("pages", Pages), ("inspection", Inspection) })
                 outcomes.Add(pdf is null ? new Outcome(operation, Status.NotRun, "") : Attempt(fixture, operation, () => check(pdf, expected)));
+            outcomes.Add(pdf is null ? new Outcome("append", Status.NotRun, "") :
+                Attempt(fixture, "append", () => Append(pdf, original, expected)));
         }
         return outcomes;
     }
@@ -84,9 +87,45 @@ internal static class CorpusRun
         }
     }
 
-    private static Check Attachments(PdfDocument pdf, JsonElement expected)
+    private static Check Append(PdfDocument pdf, byte[] original, JsonElement expected)
     {
-        var files = pdf.ListAttachments();
+        const string key = "0-test.txt";
+        using var content = new MemoryStream("test"u8.ToArray());
+        using var output = new MemoryStream();
+        try { pdf.WriteWithAttachment(new PdfAttachmentRequest(key, "text/plain", content, 4), output); }
+        catch (PdfException) when (output.Length != 0) { return Mismatch("a refused append wrote output"); }
+        var result = output.GetBuffer().AsMemory(0, (int)output.Length);
+        if (!result.Span.StartsWith(original)) return Mismatch("append changed the original prefix");
+        // A refusal is expected only from the writer. A bad revision is always a failure.
+        try { return CheckRevision(pdf, result, expected, key); }
+        catch (PdfException error) { return Mismatch($"reopening the update failed with {error.Code}: {error.Message}"); }
+    }
+
+    private static Check CheckRevision(PdfDocument pdf, ReadOnlyMemory<byte> result, JsonElement expected, string key)
+    {
+        using var reopened = PdfDocument.Open(result);
+        var files = reopened.ListAttachments();
+        var added = files.Single(file => file.NameTreeKeys.Any(k => k.Text == key));
+        if (added.DisplayName != key || !reopened.ReadAttachment(added.Handle).Span.SequenceEqual("test"u8))
+            return Mismatch("incorrect appended attachment");
+        var old = CheckAttachments(reopened, expected, files.Where(file => file.Handle != added.Handle).ToList());
+        if (old.Mismatch is not null) return old;
+        var before = pdf.ReadPageEvidence();
+        var after = reopened.ReadPageEvidence();
+        if (before.Count != after.Count || before.Zip(after).Any(pair =>
+            pair.First.Number != pair.Second.Number || pair.Second.Error != null ||
+            pair.First.CropBox != pair.Second.CropBox || pair.First.Rotation != pair.Second.Rotation ||
+            pair.First.ImageCount != pair.Second.ImageCount || !pair.First.Glyphs.SequenceEqual(pair.Second.Glyphs)))
+            return Mismatch("append changed page evidence");
+        // Difference also compares this digest across the three input routes.
+        return Observed(Convert.ToHexStringLower(SHA256.HashData(result.Span)));
+    }
+
+    private static Check Attachments(PdfDocument pdf, JsonElement expected) =>
+        CheckAttachments(pdf, expected, pdf.ListAttachments());
+
+    private static Check CheckAttachments(PdfDocument pdf, JsonElement expected, IReadOnlyList<PdfAttachment> files)
+    {
         var wanted = expected.GetProperty("attachments");
         if (files.Count != wanted.GetArrayLength())
             return Mismatch($"expected {wanted.GetArrayLength()} attachments, found {files.Count}");
@@ -179,6 +218,8 @@ internal static class CorpusRun
                     return Mismatch($"page {snippet.Name}: the glyphs do not spell {Show(snippet.Value.GetString())}");
             }
         int count = pages.Sum(page => page.Glyphs.Count), images = pages.Sum(page => page.ImageCount);
+        if (expected.TryGetProperty("images", out var wanted) && images != wanted.GetInt32())
+            return Mismatch($"expected {wanted.GetInt32()} images, found {images}");
         return Observed($"{pages.Count} {(pages.Count == 1 ? "page" : "pages")}, {count} glyphs, {images} {(images == 1 ? "image" : "images")}");
 
         static string Squeeze(string value) => string.Concat(value.Where(c => !char.IsWhiteSpace(c)));

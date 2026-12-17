@@ -156,6 +156,9 @@ def main():
             "object-stream.pdf", "hybrid-companion.pdf", "hybrid-empty-table.pdf", "mixed-revisions.pdf",
             "tree-associated.pdf", "catalog-only.pdf", "tree-depth-64.pdf", "unsupported-payload.pdf", "forward-prev.pdf"))
         layouts.extend(sorted(reader.glob("xref-png-*.pdf")))
+        corpus = FIXTURES / "corpus" / "files"
+        layouts.append(corpus / "poppler-split-1.pdf")
+        reject(cli, corpus / "poppler-unite-size.pdf", temp, "MalformedPdf")
         # Linearized carriers get an ordinary update chained to the first-page section, with and without xref streams.
         for name, source, extra in [("linearized-empty", "no-attachment.pdf", []),
                                     ("linearized-xref-stream", "classic-invoice.pdf", ["--object-streams=generate"])]:

@@ -45,7 +45,12 @@ internal static class CrossReferenceChecks
         Reject(Bytes(sparse.Replace("65535 f", "65536 f")));
 
         foreach (string file in new[] { "verapdf-a4e-five-files.pdf", "verapdf-a4f-two-files.pdf" })
-            CheckUpdate(File.ReadAllBytes(Path.Combine(fixtures, "corpus", "files", file)));
+        {
+            var input = File.ReadAllBytes(Path.Combine(fixtures, "corpus", "files", file));
+            CheckUpdate(input);
+            // ASCII 't' sorts before the UTF-16BE BOM, even when it follows the decoded names.
+            CheckUpdate(input, "test.txt");
+        }
 
         string original = File.ReadAllText(Path.Combine(fixtures, "corpus", "files", "verapdf-a4f-two-files.pdf"), Encoding.Latin1);
         Reject(Bytes(original.Replace("/Size 23", "/Size 24")));
@@ -54,6 +59,8 @@ internal static class CrossReferenceChecks
         Reject(Bytes(original.Replace("/Index [0 22]", "/Index [1 22]")));
         int offset = original.IndexOf("22 0 obj", StringComparison.Ordinal);
         Reject(Bytes(original.Replace($"startxref\n{offset}", $"startxref\n{offset - 1}")));
+        // A pointer into 122 0 obj must not turn it into the missing object 22.
+        Reject(Bytes(original.Insert(offset, "1").Replace($"startxref\n{offset}", $"startxref\n{offset + 1}")));
         string revision = Encoding.Latin1.GetString(TestPdfFile.Revise(Bytes(original), 22, "null"));
         string revisedRow = FormattableString.Invariant($"{original.Length:D10} 00000 n");
         string originalRow = FormattableString.Invariant($"{offset:D10} 00000 n");
@@ -62,22 +69,26 @@ internal static class CrossReferenceChecks
         Reject(Bytes(revision.Replace(revisedRow, originalRow).Replace($"/Prev {offset}", $"/Prev {offset - 1}")));
         // A later revision cannot substitute a different object for the missing row.
         Reject(Bytes(revision));
+        // Nor can it claim the same header for an unrelated object, even via whitespace.
+        string alias = Encoding.Latin1.GetString(TestPdfFile.Revise(Bytes(original), 19, "null"));
+        Reject(Bytes(alias.Replace(revisedRow, originalRow)));
+        Reject(Bytes(alias.Replace(revisedRow, FormattableString.Invariant($"{offset - 1:D10} 00000 n"))));
     }
 
-    private static void CheckUpdate(byte[] input)
+    private static void CheckUpdate(byte[] input, string key = "0-test.txt")
     {
         using var pdf = PdfDocument.Open(input);
         CheckPage(pdf);
         var original = pdf.ListAttachments().Select(a => (a.DisplayName, Bytes: pdf.ReadAttachment(a.Handle))).ToArray();
         using var output = new MemoryStream();
         using var content = new MemoryStream("test"u8.ToArray());
-        pdf.WriteWithAttachment(new PdfAttachmentRequest("0-test.txt", "text/plain", content, 4), output);
+        pdf.WriteWithAttachment(new PdfAttachmentRequest(key, "text/plain", content, 4), output);
         byte[] result = output.ToArray();
         using var reopened = PdfDocument.Open(result);
         CheckPage(reopened);
         var files = reopened.ListAttachments();
         if (!result.AsSpan().StartsWith(input) || files.Count != original.Length + 1 ||
-            files[0].DisplayName != "0-test.txt" || !reopened.ReadAttachment(files[0].Handle).Span.SequenceEqual("test"u8))
+            files[0].DisplayName != key || !reopened.ReadAttachment(files[0].Handle).Span.SequenceEqual("test"u8))
             throw new InvalidDataException("Invalid attachment revision.");
         for (int i = 0; i < original.Length; i++)
             if (files[i + 1].DisplayName != original[i].DisplayName ||

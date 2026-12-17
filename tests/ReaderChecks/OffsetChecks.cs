@@ -59,6 +59,7 @@ internal static class OffsetChecks
         // A row may point before the header. The section pointer must identify it exactly.
         Reject(Compressed(beforeXref: "\n", startAdjustment: -1), atOpen: true);
         Reject(Compressed(beforeXref: "\n", selfGeneration: 1), atOpen: true);
+        Reject(Replace(Compressed(beforeXref: "\n"), "6 0 obj\n<< /Type /XRef", "5 0 obj\n<< /Type /XRef"), atOpen: true);
         Reject(Compressed(gap: "\r\n", firstOffset: -1));
         Reject(Compressed(gap: "\r\n", firstOffset: 9999));
         byte[] wrongObject = Classic("\n");

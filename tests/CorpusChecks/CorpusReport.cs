@@ -6,7 +6,7 @@ internal static class CorpusReport
     private static readonly (string Operation, string Heading)[] Columns =
     [
         ("open", "Open"), ("attachments", "Attachments"), ("specifications", "File specifications"), ("xmp", "XMP"), ("information", "Information"),
-        ("pages", "Pages"), ("inspection", "Inspection"), ("inputs", "Inputs"), ("emptyPassword", "Empty password"),
+        ("pages", "Pages"), ("inspection", "Inspection"), ("append", "Append"), ("inputs", "Inputs"), ("emptyPassword", "Empty password"),
     ];
 
     internal static string Summary(IReadOnlyList<FixtureResult> results)
@@ -44,6 +44,11 @@ internal static class CorpusReport
             text.Append('\n');
         }
 
+        text.Append("\n## Independent checks\n\n");
+        text.Append("qpdf 12.4.3 with recovery disabled warned on the following inputs. The other checks completed cleanly. ")
+            .Append("These are observations about the original files. [Reproduce the checks](README.md#expected-results)\n\n");
+        foreach (var result in results.Where(result => result.QpdfWarning != null))
+            text.Append($"- `{result.Id}` — {Escape(result.QpdfWarning!)}\n");
         text.Append("\n## Documented refusals\n\n");
         Section(text, results, Status.Refusal, (result, outcome) =>
             $"`{outcome.Detail}`. {result.Documented[outcome.Operation]}");

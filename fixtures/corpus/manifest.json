@@ -45,9 +45,126 @@
       "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0",
       "attribution": "qpdf, copyright (c) 2005-2021 Jay Berkenbilt, 2022-2026 Jay Berkenbilt and Manfred Holger",
       "terms": "Test-suite files written for qpdf, covered by the repository's Apache-2.0 license."
+    },
+    "generated": {
+      "generator": "producers.py",
+      "license": "Apache-2.0",
+      "licenseUrl": "../../LICENSE",
+      "attribution": "Blattkern contributors",
+      "terms": "Original synthetic content. The tools used to emit these PDFs are not redistributed."
+    },
+    "control": {
+      "generator": "producers.py",
+      "license": "Apache-2.0",
+      "licenseUrl": "../../LICENSE",
+      "attribution": "Blattkern contributors",
+      "terms": "Original structural controls. No third-party PDF or printer output."
     }
   },
   "fixtures": [
+    {
+      "id": "control-flate-contents",
+      "file": "files/control-flate-contents.pdf",
+      "source": "control",
+      "producer": "Synthetic control",
+      "producerEvidence": "Two-stream example from issue 61",
+      "structure": "Flate inline image, literal EI in the next stream",
+      "bytes": 726,
+      "sha256": "9992ab2e10471ed6e92b92f366075563e4923db0f3d84aea3b33d611133562d9",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [],
+        "text": {
+          "1": "left EI right"
+        },
+        "images": 1
+      }
+    },
+    {
+      "id": "control-object-stream-gap",
+      "file": "files/control-object-stream-gap.pdf",
+      "source": "control",
+      "producer": "Synthetic control",
+      "producerEvidence": "FreeSpire.PDF 12.4.0 layout, issue 48",
+      "structure": "CRLF gap after /First, first relative offset 2",
+      "bytes": 432,
+      "sha256": "a6fa6ff9cc9b7a4e2c13392e6d3517125dcf93c1785ab959a7b92f0f7257c74b",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [],
+        "images": 0
+      }
+    },
+    {
+      "id": "control-table-lf",
+      "file": "files/control-table-lf.pdf",
+      "source": "control",
+      "producer": "Synthetic control",
+      "producerEvidence": "Microsoft Print to PDF layout, issue 49",
+      "structure": "Classic live rows point one LF early",
+      "bytes": 353,
+      "sha256": "7c522ecac0435078900d09a45d52ecfb8f8784081ab1b0cf2f5da06715e1dc0e",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [],
+        "images": 0
+      }
+    },
+    {
+      "id": "control-xref-self-lf",
+      "file": "files/control-xref-self-lf.pdf",
+      "source": "control",
+      "producer": "Synthetic control",
+      "producerEvidence": "Xref stream variation of issue 49",
+      "structure": "Type 1 self-row points one LF early, exact startxref",
+      "bytes": 371,
+      "sha256": "6f05ec3e34b33893a6e1fd6b6eff8d80f6215f9ccaff3718789a80f897c96996",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [],
+        "images": 0
+      }
+    },
     {
       "id": "fpdf2-annotations",
       "file": "files/fpdf2-annotations.pdf",
@@ -229,6 +346,68 @@
         "attachments": [],
         "text": {
           "1": "Lorem ipsum dolor sit amet"
+        }
+      }
+    },
+    {
+      "id": "libtiff-flate",
+      "file": "files/libtiff-flate.pdf",
+      "source": "generated",
+      "producer": "LibTIFF 4.7.2",
+      "producerEvidence": "tiff2pdf -z",
+      "structure": "PDF 1.2, space before LF, Flate image",
+      "bytes": 1400,
+      "sha256": "fdc05736eb40303c29495431eadf88ed3c1fd02ea56832d2a11e2632af32444b",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": "Blattkern corpus",
+          "producer": "libtiff / tiff2pdf - 20260627"
+        },
+        "xmp": null,
+        "attachments": [],
+        "images": 1
+      },
+      "refusals": {
+        "append": {
+          "code": "UnsupportedFeature",
+          "documented": "Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)"
+        }
+      }
+    },
+    {
+      "id": "libtiff-plain",
+      "file": "files/libtiff-plain.pdf",
+      "source": "generated",
+      "producer": "LibTIFF 4.7.2",
+      "producerEvidence": "tiff2pdf -d",
+      "structure": "PDF 1.1, space before LF, uncompressed image",
+      "bytes": 1368,
+      "sha256": "741f8568099d8d9a702915e8efe9d2ff685e3c20f3991aa5d747d1c406a94959",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": "Blattkern corpus",
+          "producer": "libtiff / tiff2pdf - 20260627"
+        },
+        "xmp": null,
+        "attachments": [],
+        "images": 1
+      },
+      "refusals": {
+        "append": {
+          "code": "UnsupportedFeature",
+          "documented": "Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)"
         }
       }
     },
@@ -497,6 +676,63 @@
       }
     },
     {
+      "id": "poppler-split-1",
+      "file": "files/poppler-split-1.pdf",
+      "source": "generated",
+      "producer": "Poppler 26.12.0",
+      "producerEvidence": "pdfseparate",
+      "structure": "PDF 1.7, classic subsections 0 1 and 5 3, Size 8",
+      "bytes": 449,
+      "sha256": "fa0973556ac5d14d578e2524b231732916844fe14cf7bfa2bdd39fc2c9a2fd63",
+      "expected": {
+        "open": "ok",
+        "pages": 1,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [],
+        "images": 0
+      }
+    },
+    {
+      "id": "poppler-unite-size",
+      "file": "files/poppler-unite-size.pdf",
+      "source": "generated",
+      "producer": "Poppler 26.12.0",
+      "producerEvidence": "pdfunite",
+      "structure": "PDF 1.7, Size 4 with object 5",
+      "bytes": 619,
+      "sha256": "6ee826ad48e35c2822a3d7739db9dcb602d17c62813d0998da4345c727827502",
+      "expected": {
+        "open": "ok",
+        "pages": 2,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [],
+        "images": 0
+      },
+      "qpdfWarning": "reported number of objects (4) is not one plus the highest object number (5)",
+      "refusals": {
+        "open": {
+          "code": "MalformedPdf",
+          "documented": "The highest row exceeds the trailer size. [Cross-reference rules](../../docs/TECHNICAL-SPEC.md#reader-rules)"
+        }
+      }
+    },
+    {
       "id": "pymupdf-xmp",
       "file": "files/pymupdf-xmp.pdf",
       "source": "py-pdf",
@@ -524,6 +760,12 @@
         "attachments": [],
         "text": {
           "1": "Hello, World!"
+        }
+      },
+      "refusals": {
+        "append": {
+          "code": "UnsupportedFeature",
+          "documented": "Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)"
         }
       }
     },
@@ -590,6 +832,12 @@
         "text": {
           "1": "Fingerprint"
         }
+      },
+      "refusals": {
+        "append": {
+          "code": "ProtectedDocument",
+          "documented": "Signature status cannot be established for the interactive form. [Protection checks](../../src/Blattkern/README.md#append-an-attachment)"
+        }
       }
     },
     {
@@ -633,6 +881,10 @@
         "inspection": {
           "code": "UnsupportedFeature",
           "documented": "[PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The declared length includes the final line ending."
+        },
+        "append": {
+          "code": "UnsupportedFeature",
+          "documented": "Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)"
         }
       }
     },
@@ -716,6 +968,10 @@
         "inspection": {
           "code": "UnsupportedFeature",
           "documented": "[PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The declared length includes the final line ending."
+        },
+        "append": {
+          "code": "UnsupportedFeature",
+          "documented": "Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)"
         }
       }
     },
@@ -782,7 +1038,8 @@
           "code": "ProtectedDocument",
           "documented": "`OpenReadOnlyWithEmptyPassword` reads Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table, and refuses other encrypted input with `ProtectedDocument`. [Supported input](../../src/Blattkern/README.md#supported-input) This file is linearized, uses xref streams and has a user password."
         }
-      }
+      },
+      "qpdfWarning": "linearized file contains an uncompressed object after a compressed one"
     },
     {
       "id": "qpdf-linearized-attachments",
@@ -831,7 +1088,8 @@
           "1": "Potato 0",
           "30": "Potato 29"
         }
-      }
+      },
+      "qpdfWarning": "linearized file contains an uncompressed object after a compressed one"
     },
     {
       "id": "qpdf-unicode-filename",
@@ -881,6 +1139,10 @@
         "inspection": {
           "code": "UnsupportedFeature",
           "documented": "[PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The declared length includes the final line ending."
+        },
+        "append": {
+          "code": "UnsupportedFeature",
+          "documented": "Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)"
         }
       }
     },
@@ -945,6 +1207,10 @@
         "inspection": {
           "code": "UnsupportedFeature",
           "documented": "[PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The stream data runs directly into `endstream`."
+        },
+        "append": {
+          "code": "UnsupportedFeature",
+          "documented": "Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)"
         }
       }
     },
@@ -1183,7 +1449,8 @@
             "sha256": "99fb4fa8abab98e67e5506107ccffd2298bc7102c8a19e42aab86d50a5612f82"
           }
         ]
-      }
+      },
+      "qpdfWarning": "xref entry for the xref stream itself is missing"
     },
     {
       "id": "verapdf-a4f-two-files",
@@ -1228,7 +1495,8 @@
             "sha256": "e2339cf74928e6d2c81d7852a79d23ef417789fb2c2e761d2a7a56998bdc64b3"
           }
         ]
-      }
+      },
+      "qpdfWarning": "xref entry for the xref stream itself is missing"
     },
     {
       "id": "weasyprint-arabic",

@@ -96,7 +96,7 @@ Starting with 0.6.1, a font used exclusively for invisible text (`3 Tr`) needs n
 
 Starting with 0.6.2, tiling patterns start in fill mode even when the page uses invisible text. A pattern can select its own rendering mode without changing the page's text state.
 
-**Unreleased changes since 0.6.5.** If your code handles `IncompatibleMapping`, also handle `NameMismatch` and `UnsupportedEncoding`. Through 0.6.5, a wrong name and a custom encoding both returned `IncompatibleMapping`. That status now covers character mapping failures.
+**Upgrading to 0.7.0.** If your code handles `IncompatibleMapping`, also handle `NameMismatch` and `UnsupportedEncoding`. Through 0.6.5, a wrong name and a custom encoding both returned `IncompatibleMapping`. That status now covers character mapping failures.
 
 Blattkern first checks for an exact PostScript name. It also accepts a case-sensitive family name for Regular or the family followed by `,Bold` for Bold when the supplied font's English or language-neutral names and style metadata agree. A PDF may omit ordinary spaces in the family name. For example, `NorthWind,Bold` can identify the Bold face of `North Wind`. The existing descriptor's name must agree on both paths. For aliases, its style must also agree.
 

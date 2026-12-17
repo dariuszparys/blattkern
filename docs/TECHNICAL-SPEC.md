@@ -1,6 +1,8 @@
 # Blattkern — Native AOT PDF Library Technical Specification
 
-**Package** `Blattkern` `0.6.5` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+**Package** `Blattkern` `0.7.0` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+
+Version 0.7.0 reads direct file specifications, sparse and split initial tables, PyMuPDF’s object-zero variant and unambiguous missing xref stream self-entries. Page evidence preserves empty Unicode mappings and handles Flate inline images before other uses of `EI`. [Reader rules](#reader-rules) · [Independent results](../fixtures/corpus/RESULTS.md) · [TrueType repair changes](#truetype-carrier-repair-in-070)
 
 Version 0.6.5 makes inherited page resources explicit in PDF/A-3 updates (6.2.2) and requires a separate line ending between a retained stream's declared data and `endstream` (6.1.7.1). [veraPDF controls and rendering comparisons](../tests/repair_conformance.py)
 
@@ -26,7 +28,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### In scope
 
-| Area | Reader and incremental writer in 0.6.5 |
+| Area | Reader and incremental writer in 0.7.0 |
 | --- | --- |
 | Input | Seekable PDFs from memory, a file or a stream. The reader accepts headers for PDF 1.0–1.7 and 2.0. Ordinary attachments require effective PDF 1.4 or newer. Encrypted input only through the opt-in read-only profile below |
 | Structure | Classic cross-reference tables, xref streams, hybrid references, object streams and revision chains |
@@ -38,7 +40,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
 
-**Page-writing features in 0.6.5**
+**Page-writing features in 0.7.0**
 
 | Area | Supported scope |
 | --- | --- |
@@ -52,7 +54,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### Out of scope
 
-Version 0.6.5 excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
+Version 0.7.0 excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
 
 ## 2. Architecture
 
@@ -89,7 +91,7 @@ The following compatibility rules apply within the same parser budgets.
 - For inline images, use unfiltered row geometry or the first filter’s end marker. With `/Fl` or `/FlateDecode` first, inflate a single zlib member through its checksum under the shared budgets. Require whitespace and a delimited `EI`. Discard decoded pixels. For filters without a recognized terminator reject ambiguous boundaries. [Page and inspection checks](../tests/ReaderChecks/InlineImageChecks.cs)
 - A non-null `/Rotate` must be an integer multiple of 90. A non-null `/Resources` must resolve to a dictionary. Reject streams even when the stream header contains usable resource entries. Validate both properties even for blank pages and inline images. An invalid value yields a per-page `MalformedPdf` diagnostic with no glyphs or images. Operation limits still propagate as `LimitExceeded`. [Page evidence checks](../tests/ReaderChecks/PageEvidenceChecks.cs) · [Parser limit checks](../tests/ReaderChecks/ParserLimitChecks.cs)
 
-The reader corpus records how these rules hold on 32 PDFs from independent producers. All outcomes match the published expectations. [Corpus results](../fixtures/corpus/README.md)
+The reader corpus records how these rules hold on 36 PDFs from independent producers and four synthetic controls. All outcomes match the published expectations. [Corpus results](../fixtures/corpus/README.md)
 
 ### Incremental writer rules
 
@@ -115,7 +117,7 @@ A requested association writes `/AFRelationship` on the same indirect Filespec t
 - Earlier revisions remain readable, which rules out deletion and redaction by this writer.
 - Append to a linearized input like any other. Its final `startxref` points to the first-page section, so the new section’s `/Prev` is that offset, and `/Size` covers every section. Leave the linearization dictionary untouched. Readers detect the stale `/L`, so the result is a valid PDF that is no longer effectively linearized. PDF/A-3 does not require linearization.
 
-### TrueType carrier repair (unreleased changes since 0.6.5)
+### TrueType carrier repair in 0.7.0
 
 `RepairPdfA3Carrier` resolves each eligible font by its original `/BaseFont` and retains that name in `PdfFontEmbeddingResult`. An exact PostScript match takes precedence. On both paths, an existing descriptor name must match the carrier name or the supplied PostScript name.
 

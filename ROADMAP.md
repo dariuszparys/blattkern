@@ -1,6 +1,6 @@
 # Blattkern roadmap
 
-Blattkern 0.6.5 handles inherited page resources and checks retained stream boundaries during PDF/A-3 updates. The [reader corpus](fixtures/corpus/README.md#results) has 25 full passes, 7 documented refusals and no mismatches. The targets below are provisional.
+Blattkern 0.7.0 expands attachment discovery, cross-reference compatibility and page evidence. The [reader corpus](fixtures/corpus/README.md#results) has 28 full passes, 12 files with documented refusals and no mismatches. The targets below are provisional.
 
 Keep the library dependency-free. Within a package version, identical inputs and drawing calls must produce identical bytes across supported JIT and Native AOT hosts.
 
@@ -15,9 +15,8 @@ Blattkern ships on its own schedule. Applications decide when to adopt a version
    [Package verification](docs/TECHNICAL-SPEC.md#previous-release-compatibility) compares the packed
    API and runs one consumer compiled against the previous stable version with both libraries.
 
-## 0.7.0 Reader compatibility and page evidence
+## Future page evidence
 
-- **Extend the [reader corpus](fixtures/corpus/README.md#results).** Cover independent producers and publish [results by operation](fixtures/corpus/RESULTS.md).
 - **Report painted vector paths in page evidence.** Give callers a way to distinguish a blank page from one containing outlines but no readable glyphs. Test a two-page invoice with an outlined invoice number against one with a blank second page. Consumers such as [Raitung](https://github.com/dariuszparys/raitung/issues/85) decide how to interpret that evidence. A painted path alone does not establish that it represents text.
 
 ## 0.8.0 Images and colour
@@ -34,3 +33,4 @@ Before tagging 1.0, review the [compatibility policy](src/Blattkern/README.md#co
 - [Milestones through 0.4.0](docs/TECHNICAL-SPEC.md#7-implementation-milestones) include the page writer and searchable text.
 - The [0.5 series](docs/TECHNICAL-SPEC.md) added per-document parser limits and incremental carrier repairs. [Reader qualification #27](https://github.com/dariuszparys/blattkern/issues/27) established the 32-file corpus and [repeatable fuzz run](fixtures/fuzz/README.md). [Benchmark #28](https://github.com/dariuszparys/blattkern/issues/28) measured page creation and invoice attachment separately and end to end.
 - [0.6.0](https://github.com/dariuszparys/blattkern/releases/tag/v0.6.0) added [TrueType subsetting across pages](https://github.com/dariuszparys/blattkern/issues/42) and [lossless stream compression](https://github.com/dariuszparys/blattkern/issues/43). The [font measurements](benchmarks/FONT-SUBSETTING.md) isolate subsetting. The [four-way comparison](benchmarks/STREAM-COMPRESSION.md) reports sizes, timings, allocations and validation results for both changes against the [original baseline](benchmarks/results/2026-12-11-page-writer/summary.md).
+- [0.7.0](https://github.com/dariuszparys/blattkern/milestone/2) added direct file specifications, sparse tables and reader compatibility for PyMuPDF and veraPDF. It preserves glyph advances for empty ToUnicode mappings and reads Flate inline images followed by more content. The [40-file corpus](fixtures/corpus/README.md#results) covers independent producer behavior and attachment updates.

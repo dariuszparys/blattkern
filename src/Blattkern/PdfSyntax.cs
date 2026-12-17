@@ -650,7 +650,7 @@ internal sealed class PdfSyntax : IDisposable
         }
     }
 
-    private static bool IsWhitespace(int ch) => ch is 0 or 9 or 10 or 12 or 13 or 32;
+    internal static bool IsWhitespace(int ch) => ch is 0 or 9 or 10 or 12 or 13 or 32;
     private static bool IsDelimiter(int ch) => ch is '(' or ')' or '<' or '>' or '[' or ']' or '{' or '}' or '/' or '%';
     internal static bool IsTokenBoundary(byte before, byte after) =>
         IsWhitespace(before) || IsDelimiter(before) || IsWhitespace(after) || IsDelimiter(after);

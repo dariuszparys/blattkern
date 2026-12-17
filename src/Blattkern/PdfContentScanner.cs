@@ -40,7 +40,7 @@ internal static class PdfContentScanner
     {
         var bytes = content.Span;
         var cancellation = syntax.Cancellation;
-        if (start >= bytes.Length || !IsSpace(bytes[start])) throw MalformedInlineImage();
+        if (start >= bytes.Length || !PdfSyntax.IsWhitespace(bytes[start])) throw MalformedInlineImage();
         if (bytes[start++] == '\r' && start < bytes.Length && bytes[start] == '\n') start++;
         // For unfiltered images the geometry determines the end, even if the pixels contain " EI ".
         var fields = new Dictionary<string, PdfValue>(StringComparer.Ordinal);
@@ -97,13 +97,12 @@ internal static class PdfContentScanner
         for (int i = first; i + 1 < bytes.Length; i++)
         {
             if ((i & 8191) == 0) cancellation.ThrowIfCancellationRequested();
-            if (bytes[i] != 'E' || bytes[i + 1] != 'I' || !IsSpace(bytes[i - 1]) ||
-                (i + 2 < bytes.Length && !IsSpace(bytes[i + 2]))) continue;
+            if (bytes[i] != 'E' || bytes[i + 1] != 'I' || !PdfSyntax.IsWhitespace(bytes[i - 1]) ||
+                (i + 2 < bytes.Length && !PdfSyntax.IsWhitespace(bytes[i + 2]))) continue;
             return i;
         }
         return -1;
     }
 
-    internal static bool IsSpace(byte value) => value is 0 or 9 or 10 or 12 or 13 or 32;
     private static PdfException MalformedInlineImage() => new(PdfErrorCode.MalformedPdf, "Invalid inline image data.");
 }

@@ -1,0 +1,82 @@
+# Build, test and publish Blattkern
+
+Run these commands from the repository root with the .NET 10 SDK.
+The [package verification workflow](../.github/workflows/ci.yml) lists the checks for each platform.
+
+## Check the library
+
+```sh
+dotnet build Blattkern.slnx -c Release
+dotnet run --project tests/ReaderChecks -c Release --no-build -- fixtures
+dotnet run --project tests/WriterChecks -c Release --no-build -- fixtures
+dotnet run --project tests/CorpusChecks -c Release --no-build -- fixtures/corpus
+dotnet run --project tests/ReaderFuzz -c Release --no-build -- fixtures
+```
+
+The [reader corpus](../fixtures/corpus/README.md) checks PDF files from independent
+producers and synthetic controls through the path, memory and stream APIs. Compare
+the results with the [documented outcomes](../fixtures/corpus/RESULTS.md), including
+expected refusals. The [fuzz checks](../fixtures/fuzz/README.md) replay regression
+cases and generate inputs from a fixed seed under time and allocation limits.
+
+To regenerate the synthetic fixtures, run `python3 fixtures/generate.py`. To include
+the linearized PDF, install pikepdf 9.11.0 with qpdf 12.2.0 and pass `--linearize`.
+
+## Check the CLI and writer
+
+Install the [Native AOT build prerequisites](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/#prerequisites)
+for the host platform. The layout checks also require Python 3, qpdf and Poppler’s `pdfdetach`.
+
+```sh
+dotnet publish src/Blattkern.Cli -c Release --use-current-runtime -o artifacts/native
+python3 tests/smoke.py artifacts/native/Blattkern.Cli
+python3 tests/writer.py artifacts/native/Blattkern.Cli
+python3 tests/writer_bounds.py artifacts/native/Blattkern.Cli
+```
+
+The smoke check compares extracted bytes against the expected XML across the
+[reader fixtures](../fixtures/reader). Older revisions contain different payloads
+so the check can detect stale objects. The layout checks append twice, reopen each
+PDF with recovery disabled and check the attachments, trailer IDs, catalog, pages
+and metadata.
+
+- [Validate a PDF/A-3b report](../examples/FlowReport/README.md#independent-checks) or inspect the [repair checks](../tests/repair_conformance.py).
+- Compare [full font embedding](../benchmarks/PAGE-WRITING.md), [font subsetting](../benchmarks/FONT-SUBSETTING.md) and [stream compression](../benchmarks/STREAM-COMPRESSION.md).
+- Reproduce the [attachment benchmarks](../benchmarks/README.md), [integration pilot](../pilot/README.md) or [page-writing handoff](PAGE-WRITING.md#verify-the-released-raitung-handoff).
+
+## Test a package
+
+Run `bash tests/package-consumer.sh` to build and test independent JIT and Native AOT
+consumers against an isolated NuGet feed. To check the same package on multiple
+machines, pass a report directory and the path to the `.nupkg` as the two arguments.
+See the [platform instructions and reports](../tests/reports/README.md).
+
+To test a particular commit, download **Blattkern-package** from a successful
+[Package verification run](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml).
+The Windows x64 runner creates the package and symbols once. Windows x64, Linux x64
+and macOS arm64 verify the checksums and test that package. Each uploads a consumer report.
+In the extracted directory, run `shasum -a 256 -c SHA256SUMS` on macOS or compare
+`Get-FileHash *.nupkg -Algorithm SHA256` with `SHA256SUMS` in PowerShell.
+
+The [compatibility checks](TECHNICAL-SPEC.md#previous-release-compatibility) compare
+the public API and run a consumer compiled against the previous stable release with
+both libraries.
+
+## Publish a release
+
+1. Update `Version` and `PackageReleaseNotes` in [Blattkern.csproj](../src/Blattkern/Blattkern.csproj).
+   Describe changed results, errors or limits, the affected inputs and what callers should do.
+   Keep version summaries in [GitHub Releases](https://github.com/dariuszparys/blattkern/releases).
+   Update the [project README](../README.md) when the introduction or examples change.
+2. Merge the change and push a matching `v<version>` tag. The [release workflow](../.github/workflows/release.yml)
+   checks the version, runs package verification for the tag and publishes the verified
+   Windows-built package to nuget.org through Trusted Publishing.
+3. Check the GitHub release. After the NuGet push, the workflow publishes the package
+   notes, install command, links and generated changelog for the same tag. Prereleases
+   leave the latest stable release in place.
+4. Keep `PackageValidationBaselineVersion` on the previous stable package until the
+   new stable package is available on NuGet. Indexing can take a few minutes.
+
+If GitHub publication fails, rerun the failed job. A full rerun skips an existing
+NuGet version and preserves a published GitHub release. If a draft exists for the
+tag, the job stops so you can review it.

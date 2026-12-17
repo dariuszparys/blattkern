@@ -17,6 +17,14 @@ and [supported inputs](src/Blattkern/README.md) describe the PDF operations and 
   an older consumer can read a new file. Keep its historical pins for comparison. It does not
   test replacing the engine inside Raitung.
 
+## Project README
+
+- Keep the [root README](README.md) focused on what Blattkern does, how to install it
+  and how to use it. Keep examples runnable and update them when usage changes.
+- A release alone does not call for a README edit. Link to [GitHub Releases](https://github.com/dariuszparys/blattkern/releases)
+  for version history. Do not add release announcements, changelog entries or per-version summaries.
+- Keep instructions for maintainers in the [development guide](docs/DEVELOPMENT.md).
+
 ## Roadmap
 
 - Use [ROADMAP.md](ROADMAP.md) to describe what people should be able to do with Blattkern

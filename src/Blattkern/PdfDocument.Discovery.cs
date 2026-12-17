@@ -32,15 +32,9 @@ public sealed partial class PdfDocument
                 foreach (var item in ArrayValue(af).Items)
                 {
                     ChargeVisit();
-                    if (item is PdfDictionary direct)
-                    {
-                        if (specifications) Register(direct).Sources |= PdfAttachmentSources.CatalogAf;
-                        else if (Entry(direct, "EF") is not null) throw Malformed("Expected an indirect Filespec.");
-                        continue;
-                    }
-                    if (item is not PdfRef reference)
-                        throw Malformed("Expected a Filespec reference in the associated-files array.");
-                    Register(reference).Sources |= PdfAttachmentSources.CatalogAf;
+                    if (item is not (PdfRef or PdfDictionary))
+                        throw Malformed("Expected a Filespec in the associated-files array.");
+                    Register(item).Sources |= PdfAttachmentSources.CatalogAf;
                 }
             }
 
@@ -53,10 +47,11 @@ public sealed partial class PdfDocument
             return result.AsReadOnly();
         }
 
-        public void ValidateTree(PdfValue tree) => VisitNode(tree, 1, collectAttachments: false);
+        public void ValidateTree(PdfValue tree, bool requireIndirect) =>
+            VisitNode(tree, 1, collectAttachments: false, requireIndirect: requireIndirect);
 
         // Return the first key in this subtree. lastKey tracks its final key, even across siblings.
-        private byte[]? VisitNode(PdfValue value, int depth, bool collectAttachments = true)
+        private byte[]? VisitNode(PdfValue value, int depth, bool collectAttachments = true, bool requireIndirect = false)
         {
             ChargeVisit();
             if (depth > 64)
@@ -77,7 +72,7 @@ public sealed partial class PdfDocument
                 foreach (var child in children.Items)
                 {
                     if (child is not PdfRef) throw Malformed("Expected an indirect EmbeddedFiles child.");
-                    var firstChildKey = VisitNode(child, depth + 1, collectAttachments);
+                    var firstChildKey = VisitNode(child, depth + 1, collectAttachments, requireIndirect);
                     firstKey ??= firstChildKey;
                 }
             }
@@ -89,7 +84,7 @@ public sealed partial class PdfDocument
                 {
                     ChargeVisit();
                     var fileSpec = pairs[i + 1];
-                    if (pairs[i] is not PdfString key || !(fileSpec is PdfRef || specifications && fileSpec is PdfDictionary))
+                    if (pairs[i] is not PdfString key || !(fileSpec is PdfRef || !requireIndirect && fileSpec is PdfDictionary))
                         throw Malformed("Invalid EmbeddedFiles name-tree entry.");
                     if (!specifications && lastKey is not null && lastKey.AsSpan().SequenceCompareTo(key.Bytes) >= 0)
                         throw Malformed("EmbeddedFiles keys must be distinct and in byte order.");

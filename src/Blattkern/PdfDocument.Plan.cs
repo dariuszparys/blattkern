@@ -133,7 +133,7 @@ public sealed partial class PdfDocument
             }
             else
             {
-                new AttachmentDiscovery(document, syntax, syntax.Cancellation).ValidateTree(originalTree);
+                new AttachmentDiscovery(document, syntax, syntax.Cancellation).ValidateTree(originalTree, requireIndirect: options.IsPdfA3);
                 updatedTree = Insert(originalTree, key, fileRef, root: true);
             }
 
@@ -147,7 +147,7 @@ public sealed partial class PdfDocument
                 foreach (var item in items)
                 {
                     syntax.Cancellation.ThrowIfCancellationRequested();
-                    if (item is PdfDictionary direct && Entry(direct, "EF") == null) continue;
+                    if (item is PdfDictionary direct && (!options.IsPdfA3 || Entry(direct, "EF") == null)) continue;
                     if (item is not PdfRef reference)
                         throw Malformed("Expected a Filespec reference in the associated-files array.");
                     _ = document.Dictionary(reference, syntax);

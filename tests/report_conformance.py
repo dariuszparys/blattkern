@@ -1,0 +1,119 @@
+"""Check the standalone report with qpdf, Poppler and the pinned veraPDF 3b profile."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+from flow_report import check_xmp
+from handoff_conformance import VERAPDF_IMAGE
+from writer import FIXTURES, ROOT, file_bytes, inspect, obj_value, qpdf, run, sha
+
+
+FILES = {
+    "flow.csv": ("/Data", "/text/csv", "D:20260514093000+02'00'"),
+    "method.txt": ("/Supplement", "/text/plain", "D:20260401080000Z"),
+}
+
+
+def validate(pdf, control=False):
+    # Include the hash in both the saved report filename and veraPDF's input name.
+    name = f"{pdf.stem}-{sha(pdf.read_bytes())}"
+    target = f"/data/{name}.pdf"
+    result = subprocess.run(["docker", "run", "--rm", "--network", "none", "--platform", "linux/amd64",
+                             "--mount", f"type=bind,source={pdf},target={target},readonly", VERAPDF_IMAGE,
+                             "--flavour", "3b", "--format", "xml", target], capture_output=True)
+    report = pdf.with_name(name + ".xml")
+    report.write_bytes(result.stdout)
+    if result.returncode != int(control):
+        raise RuntimeError(f"Unexpected veraPDF exit {result.returncode} for {report}: {result.stderr!r}")
+    root = ET.fromstring(result.stdout)
+    [job] = root.findall("jobs/job")
+    [validation] = job.findall("validationReport")
+    summary = root.find("batchSummary")
+    counts = summary.find("validationReports")
+    if (job.findtext("item/name") != target or validation.get("jobEndStatus") != "normal"
+            or validation.get("profileName") != "PDF/A-3b validation profile"
+            or validation.get("isCompliant") != str(not control).lower()
+            or summary.get("totalJobs") != "1" or counts.get("failedJobs") != "0"
+            or counts.get("compliant") != str(int(not control)) or counts.get("nonCompliant") != str(int(control))
+            or any(summary.get(k) != "0" for k in ("failedToParse", "encrypted", "outOfMemory", "veraExceptions"))):
+        raise ValueError(f"Incomplete or unexpected validation in {report}")
+    details = validation.find("details")
+    failures = [(r.get("clause"), r.get("testNumber"), r.get("status")) for r in details.findall("rule")]
+    if (int(details.get("passedChecks")) <= 0 or int(details.get("failedRules")) != int(control)
+            or failures != ([("6.6.4", "2", "failed")] if control else [])):
+        raise ValueError(f"Unexpected rules in {report}: {failures}")
+    print(f"{name} verified, failed rules: {failures}", flush=True)
+
+
+def check_archive(pdf, expected):
+    state = inspect(pdf)
+    assert sorted(state["attachments"]) == expected
+    objects = state["qpdf"][1]
+    catalog = obj_value(objects, objects["trailer"]["value"]["/Root"])
+    names = obj_value(objects, catalog["/Names"])
+    tree = obj_value(objects, names["/EmbeddedFiles"])
+    pairs = obj_value(objects, tree["/Names"])
+    assert pairs[::2] == ["u:" + key for key in expected]
+    assert sorted(pairs[1::2]) == sorted(obj_value(objects, catalog["/AF"]))
+    for key, ref in zip(expected, pairs[1::2], strict=True):
+        role, mime, stamp = FILES[key]
+        spec = objects["obj:" + ref]["value"]
+        assert spec["/Type"] == "/Filespec" and spec["/AFRelationship"] == role
+        assert spec["/F"] == spec["/UF"] == "u:" + key
+        payload = spec["/EF"]["/F"]
+        assert spec["/EF"]["/UF"] == payload
+        attrs = objects["obj:" + payload]["stream"]["dict"]
+        assert attrs["/Type"] == "/EmbeddedFile" and attrs["/Subtype"] == mime
+        assert attrs["/Params"]["/ModDate"] == "u:" + stamp
+        original = (FIXTURES / "report" / key).read_bytes()
+        assert qpdf(pdf, "--show-attachment=" + key) == file_bytes(pdf, payload) == original
+
+    [ref] = obj_value(objects, catalog["/OutputIntents"])
+    intent = obj_value(objects, ref)
+    assert intent["/S"] == "/GTS_PDFA1"
+    profile = intent["/DestOutputProfile"]
+    assert objects["obj:" + profile]["stream"]["dict"]["/N"] == 3
+    assert file_bytes(pdf, profile) == (FIXTURES / "report/sRGB-v2-magic.icc").read_bytes()
+    packet = file_bytes(pdf, catalog["/Metadata"])
+    check_xmp(packet)
+    return packet
+
+
+def appearance(pdf):
+    qpdf(pdf, "--check")
+    text = run("pdftotext", "-layout", pdf, "-")
+    pixels = run("pdftoppm", "-r", "144", pdf)
+    assert b"Flow test FT-01" in text and b"1.000 L/min" in text and pixels.startswith(b"P6")
+    return text, pixels
+
+
+def main(output):
+    output.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(dir=output))
+    pages, data, report, control = (directory / f"{name}.pdf" for name in ("pages", "data", "report", "part2"))
+    example = ["dotnet", "run", "--project", "examples/FlowReport", "-c", "Release", "--no-build", "--"]
+    subprocess.run([*example, "create", directory], cwd=ROOT, check=True)
+    original = appearance(pages)
+    assert data.read_bytes().startswith(pages.read_bytes()) and appearance(data) == original
+    packet = check_archive(data, ["flow.csv"])
+    validate(data)
+
+    subprocess.run([*example, "append", directory], cwd=ROOT, check=True)
+    final = report.read_bytes()
+    assert final.startswith(data.read_bytes()) and appearance(report) == original
+    assert check_archive(report, sorted(FILES)) == packet
+    validate(report)
+
+    # Change one byte in the actual catalog packet, keeping lengths, xref and all other bytes fixed.
+    part = b'pdfaid:part="3"'
+    assert final.count(packet) == packet.count(part) == 1
+    control.write_bytes(final.replace(packet, packet.replace(part, b'pdfaid:part="2"')))
+    validate(control, control=True)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("Run the independent report checks with Python assertions enabled.")
+    main(Path(sys.argv[1]).resolve())

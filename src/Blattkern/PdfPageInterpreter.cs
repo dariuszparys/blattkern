@@ -1,6 +1,6 @@
 namespace Blattkern;
 
-internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax)
+internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax, bool allowInvalidToUnicodeText)
 {
     private readonly PdfInspectionObjects objects = new(index, syntax);
     private readonly List<PdfPageEvidence> pages = [];
@@ -123,7 +123,8 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax)
     private PdfGlyphFont Font(PdfValue? entry)
     {
         if (entry is PdfRef key && fonts.TryGetValue(key, out var cached)) return cached;
-        var font = new PdfGlyphFont(objects, syntax, objects.Dictionary(entry) ?? throw Bad("Missing font resource."), ref remainingFontMappings);
+        var font = new PdfGlyphFont(objects, syntax, objects.Dictionary(entry) ?? throw Bad("Missing font resource."),
+            ref remainingFontMappings, allowInvalidToUnicodeText);
         if (entry is PdfRef r) fonts.Add(r, font);
         return font;
     }

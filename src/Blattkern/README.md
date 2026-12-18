@@ -171,7 +171,37 @@ A supplied `/Rotate` must be an integer multiple of 90. For example, `/Rotate 0`
 
 Check `PdfPageEvidence.Error` before using a page. An invalid rotation or resource value sets `MalformedPdf` on that page, with an empty glyph list, zero images and default geometry. Other pages remain available. A document-wide parser limit still causes `ReadPageEvidence` to throw `PdfException` with `LimitExceeded`.
 
-`ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. If an Identity-H code lacks a ToUnicode entry or a simple font uses an unrecognized glyph name, the reader substitutes U+FFFD and sets `HasUnicodeMapping` to false. An explicit empty ToUnicode destination produces a glyph with `Unicode` equal to `""` and `HasUnicodeMapping` set to true. Concatenating the glyphs adds no character for this code. In both cases the reader preserves the glyph’s position and advance. Page evidence does not infer lines or reading order.
+`ReadPageEvidence` returns each page's crop box, rotation, image count and glyphs in painting order. Each glyph carries its Unicode text, baseline start and end, point size, rendering mode and orientation. It supports simple fonts and Identity-H CID fonts with ToUnicode mappings. Page evidence does not infer lines or reading order.
+
+### Detect incomplete text
+
+By default, an unpaired UTF-16 surrogate in a selected font's ToUnicode map fails the page with `MalformedPdf`, even if the page never uses that code. To keep the readable text and the position and advance of each unresolved glyph, opt in for a single read.
+
+```csharp
+using var pdf = PdfDocument.Open("document.pdf");
+foreach (var page in pdf.ReadPageEvidence(allowInvalidToUnicodeText: true))
+{
+    if (page.Error is { } error)
+    {
+        Console.WriteLine($"Page {page.Number} failed with {error}");
+        continue;
+    }
+
+    if (page.HasUnresolvedGlyphs)
+        Console.WriteLine($"Page {page.Number} has incomplete text");
+    Console.WriteLine(string.Concat(page.Glyphs.Select(g => g.Unicode)));
+}
+```
+
+`HasUnresolvedGlyphs` is true when at least one returned glyph has `HasUnicodeMapping == false`. An unused invalid entry leaves the flag clear. Missing Identity-H mappings and unrecognized simple-font glyph names also produce unresolved glyphs in either mode.
+
+| Glyph | `Unicode` | `HasUnicodeMapping` |
+| --- | --- | --- |
+| Unresolved | U+FFFD | `false` |
+| Explicit replacement character | U+FFFD | `true` |
+| Explicit empty destination | `""` | `true` |
+
+Treat an unresolved glyph as a break when matching text. Removing it would turn `1�3` into `13`. The option leaves malformed range structures, odd byte lengths and parser limits subject to the same checks as a strict read.
 
 ## Supported input
 

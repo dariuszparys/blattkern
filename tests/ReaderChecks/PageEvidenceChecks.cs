@@ -46,6 +46,7 @@ internal static class PageEvidenceChecks
         CheckPageDiagnostics();
         CheckUnicodeMappings();
         CheckEmptyMappings(fixtures);
+        CheckInvalidMappings();
     }
 
     private static void CheckInheritance()
@@ -173,36 +174,84 @@ internal static class PageEvidenceChecks
             Math.Abs(glyphs[^1].Start.X - 118.995) > 0.001 || Math.Abs(glyphs[^1].End.X - 125.343) > 0.001)
             throw new InvalidDataException("Incorrect WeasyPrint text or glyph positions.");
 
-        static PdfPageEvidence Read(string map)
-        {
-            using var pdf = PdfDocument.Open(TestPdfFile.Build([
-                "<< /Type /Catalog /Pages 2 0 R >>",
-                "<< /Type /Pages /MediaBox [0 0 300 500] /Kids [3 0 R] /Count 1 >>",
-                "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F 5 0 R >> >> /Contents 4 0 R >>",
-                TestPdfFile.Stream("BT /F 10 Tf (ABC) Tj ET"),
-                "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding /ToUnicode 6 0 R >>",
-                TestPdfFile.Stream(map)
-            ]));
-            return pdf.ReadPageEvidence().Single();
-        }
-
         foreach (string map in new[] { "1 beginbfchar <42> <> endbfchar",
             "1 beginbfrange <41> <43> [<0041> <> <0043>] endbfrange", "1 beginbfrange <42> <42> <> endbfrange" })
-            if (Read(map).Glyphs is not [{ Unicode: "A" }, { Unicode: "", HasUnicodeMapping: true, Sequence: 1 } empty,
+            if (ReadSimpleMap(map).Glyphs is not [{ Unicode: "A" }, { Unicode: "", HasUnicodeMapping: true, Sequence: 1 } empty,
                 { Unicode: "C" } next] || empty.Start.X != 6 || empty.End.X != 12 || next.Start != empty.End)
                 throw new InvalidDataException("An empty mapping must override the encoding and retain its advance.");
+    }
 
-        foreach (string map in new[] { "1 beginbfchar <42> <00> endbfchar", "1 beginbfchar <42> <D800> endbfchar",
+    private static PdfPageEvidence ReadSimpleMap(string map, bool allowInvalidToUnicodeText = false)
+    {
+        using var pdf = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /MediaBox [0 0 300 500] /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F 5 0 R >> >> /Contents 4 0 R >>",
+            TestPdfFile.Stream("BT /F 10 Tf (ABC) Tj ET"),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding /ToUnicode 6 0 R >>",
+            TestPdfFile.Stream(map)
+        ]));
+        return pdf.ReadPageEvidence(allowInvalidToUnicodeText: allowInvalidToUnicodeText).Single();
+    }
+
+    private static void CheckInvalidMappings()
+    {
+        // The same font is selected on both pages. Only the first uses the broken code.
+        // Neither the base encoding nor /Differences should supply a digit in its place.
+        using var pdf = PdfDocument.Open(TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /MediaBox [0 0 300 500] /Resources << /Font << /F 7 0 R >> >> /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /Contents 6 0 R >>",
+            TestPdfFile.Stream("BT /F 10 Tf 20 30 Td (123) Tj ET"),
+            TestPdfFile.Stream("BT /F 10 Tf (456) Tj ET"),
+            "<< /Type /Font /Subtype /TrueType /FirstChar 49 /LastChar 54 /Widths [500 800 600 700 300 400] " +
+                "/Encoding << /BaseEncoding /WinAnsiEncoding /Differences [50 /nine] >> /ToUnicode 8 0 R >>",
+            TestPdfFile.Stream("4 beginbfchar <32> <D83D> <34> <D83DDCDE> <35> <> <36> <FFFD> endbfchar")
+        ]));
+        var pages = pdf.ReadPageEvidence(allowInvalidToUnicodeText: true);
+        if (pages[0] is not { Error: null, HasUnresolvedGlyphs: true, Glyphs: [
+                { Unicode: "1", HasUnicodeMapping: true } first,
+                { Unicode: "\uFFFD", HasUnicodeMapping: false, Sequence: 1 } gap,
+                { Unicode: "3", HasUnicodeMapping: true } last] } ||
+            first.End != gap.Start || gap.Start != new PdfPagePoint(25, 30) || gap.End != new PdfPagePoint(33, 30) ||
+            gap.End != last.Start || last.End != new PdfPagePoint(39, 30))
+            throw new InvalidDataException("An invalid mapping must separate the digits and retain its own advance.");
+        if (pages[1] is not { Error: null, HasUnresolvedGlyphs: false, Glyphs: [
+                { Unicode: "\U0001F4DE" }, { Unicode: "" }, { Unicode: "\uFFFD" }] })
+            throw new InvalidDataException("An unused invalid mapping affected the second page.");
+        if (pdf.ReadPageEvidence().Any(p => p is not { Error: PdfErrorCode.MalformedPdf, Glyphs.Count: 0 }) ||
+            pdf.ReadPageEvidence(default).Any(p => p.Error != PdfErrorCode.MalformedPdf))
+            throw new InvalidDataException("Strict reads must still reject used and unused invalid mappings.");
+
+        foreach (string map in new[] { "1 beginbfchar <42> <DC00> endbfchar",
+            "1 beginbfrange <42> <42> <D800> endbfrange",
+            "1 beginbfrange <41> <43> [<0041> <0031D8000032> <0043>] endbfrange" })
+            if (ReadSimpleMap(map, true).Glyphs is not [{ Unicode: "A" }, { Unicode: "\uFFFD", HasUnicodeMapping: false }, { Unicode: "C" }])
+                throw new InvalidDataException("Expected a single unresolved glyph for an invalid destination.");
+
+        // The sequential range crosses from a lone low surrogate to valid code points.
+        if (ReadSimpleMap("1 beginbfrange <41> <43> <DFFF> endbfrange", true).Glyphs is not
+            [{ Unicode: "\uFFFD", HasUnicodeMapping: false }, { Unicode: "\uE000" }, { Unicode: "\uE001" }])
+            throw new InvalidDataException("An invalid code affected the rest of a sequential range.");
+
+        foreach (bool allowInvalid in new[] { false, true })
+        foreach (string map in new[] { "1 beginbfchar <42> <00> endbfchar", "1 beginbfchar <42> null endbfchar",
+            $"1 beginbfchar <42> <{new string('0', 516)}> endbfchar",
             "1 beginbfrange <41> <42> <> endbfrange", "1 beginbfrange <42> <41> <> endbfrange",
             "1 beginbfrange <42> <0042> <> endbfrange", "1 beginbfrange <0041> <42> [<> <0042>] endbfrange",
             "1 beginbfrange <41> <42> [<>] endbfrange", "1 beginbfrange <41> <42> [<> <01>] endbfrange",
             "1 beginbfrange <41> <42> <FFFF> endbfrange" })
-            if (Read(map) is not { Error: PdfErrorCode.MalformedPdf, Glyphs.Count: 0 })
-                throw new InvalidDataException("Accepted an invalid ToUnicode mapping.");
+            if (ReadSimpleMap(map, allowInvalid) is not { Error: PdfErrorCode.MalformedPdf, Glyphs.Count: 0 })
+                throw new InvalidDataException("Accepted a structurally invalid ToUnicode mapping.");
 
-        try { Read("1 beginbfchar <42> <> endbfchar 1 beginbfrange <0000> <FFFF> <0000> endbfrange"); }
-        catch (PdfException error) when (error.Code == PdfErrorCode.LimitExceeded) { return; }
-        throw new InvalidDataException("Empty destinations must count against the mapping limit.");
+        foreach (var (destination, allowInvalid) in new[] { ("<>", false), ("<D800>", true) })
+        {
+            string map = $"1 beginbfchar <42> {destination} endbfchar 1 beginbfrange <0000> <FFFF> <0000> endbfrange";
+            try { ReadSimpleMap(map, allowInvalid); }
+            catch (PdfException error) when (error.Code == PdfErrorCode.LimitExceeded) { continue; }
+            throw new InvalidDataException("Empty and invalid destinations must count against the mapping limit.");
+        }
     }
 
     private static void CheckUnicodeMappings()
@@ -220,7 +269,7 @@ internal static class PageEvidenceChecks
         ]);
         using var document = PdfDocument.Open(bytes);
         var page = document.ReadPageEvidence().Single();
-        if (page.Error is not null || page.Glyphs is not [
+        if (page.Error is not null || !page.HasUnresolvedGlyphs || page.Glyphs is not [
             { Unicode: "fi", HasUnicodeMapping: true },
             { Unicode: "\uFFFD", HasUnicodeMapping: false } missingDigit,
             { Unicode: "\uFFFD", HasUnicodeMapping: true } explicitReplacement,
@@ -231,5 +280,11 @@ internal static class PageEvidenceChecks
             { Unicode: "\uFFFD", HasUnicodeMapping: true }
         ] || missingDigit.End.X - missingDigit.Start.X != 6 || missingDigit.End != explicitReplacement.Start)
             throw new InvalidDataException("Incorrect Unicode mapping evidence or glyph advance.");
+
+        // An invalid Identity-H destination should retain exactly the evidence of a missing one.
+        using var invalid = PdfDocument.Open(TestPdfFile.Revise(bytes, 8, TestPdfFile.Stream(
+            "3 beginbfchar <0041> <00660069> <0035> <D83D> <0042> <FFFD> endbfchar")));
+        if (!invalid.ReadPageEvidence(allowInvalidToUnicodeText: true).Single().Glyphs.SequenceEqual(page.Glyphs))
+            throw new InvalidDataException("An invalid Identity-H destination changed the surrounding glyphs.");
     }
 }

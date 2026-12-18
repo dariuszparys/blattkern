@@ -18,27 +18,41 @@ public readonly record struct PdfPageGlyph(string Unicode, PdfPagePoint Start, P
     PdfTextRenderingMode RenderingMode, PdfGlyphOrientation Orientation, int Sequence)
 {
     /// <summary>True for an explicit mapping, including an empty one.
-    /// False when the reader substitutes U+FFFD for a missing mapping.</summary>
+    /// False when the reader substitutes U+FFFD for a missing or invalid mapping.</summary>
     public bool HasUnicodeMapping { get; init; } = true;
 }
 
 /// <summary>Owned page evidence. Check Error before using the page. A failed page has a diagnostic,
 /// default geometry, an empty glyph list and an image count of zero.</summary>
 public sealed record PdfPageEvidence(int Number, PdfPageBounds CropBox, int Rotation, IReadOnlyList<PdfPageGlyph> Glyphs,
-    int ImageCount, PdfErrorCode? Error, string? ErrorMessage = null);
+    int ImageCount, PdfErrorCode? Error, string? ErrorMessage = null)
+{
+    /// <summary>True if any returned glyph lacks a usable Unicode mapping. Check Error first,
+    /// since a failed page returns no glyphs.</summary>
+    public bool HasUnresolvedGlyphs => Glyphs.Any(glyph => !glyph.HasUnicodeMapping);
+}
 
 public sealed partial class PdfDocument
 {
+    /// <summary>Reads page evidence with strict ToUnicode validation.</summary>
+    public IReadOnlyList<PdfPageEvidence> ReadPageEvidence(CancellationToken cancellationToken) =>
+        ReadPageEvidence(cancellationToken, allowInvalidToUnicodeText: false);
+
     /// <summary>Reads glyphs and image occurrences in painting order without rasterizing images or performing OCR.</summary>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <param name="allowInvalidToUnicodeText">Keep glyphs with invalid UTF-16 surrogate sequences as
+    /// U+FFFD with HasUnicodeMapping set to false. Check PdfPageEvidence.HasUnresolvedGlyphs before
+    /// relying on the text. By default even an unused invalid destination fails the page.</param>
     /// <remarks>Page properties inherit through literal and indirect nulls. A supplied rotation must be an
     /// integer multiple of 90 and page resources must be a dictionary. Invalid values produce a MalformedPdf
     /// diagnostic on the affected page, even when it uses no named resources.</remarks>
-    public IReadOnlyList<PdfPageEvidence> ReadPageEvidence(CancellationToken cancellationToken = default)
+    public IReadOnlyList<PdfPageEvidence> ReadPageEvidence(CancellationToken cancellationToken = default,
+        bool allowInvalidToUnicodeText = false)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = CreateSyntax(cancellationToken);
-        return new PdfPageInterpreter(index, syntax).Read(index.Root);
+        return new PdfPageInterpreter(index, syntax, allowInvalidToUnicodeText).Read(index.Root);
     }
 }
 

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 
@@ -8,8 +9,8 @@ namespace Blattkern;
 // overrides the character mapping in both cases. Avoid expanding a CID width range per glyph.
 internal sealed class PdfGlyphFont
 {
-    private static readonly UnicodeEncoding StrictUtf16Be = new(true, false, true);
-    private readonly Dictionary<int, string> unicode = [];
+    // A present null is an invalid destination. It still overrides the font encoding.
+    private readonly Dictionary<int, string?> unicode = [];
     private readonly List<WidthRange> widths = [];
     private readonly bool composite;
     private readonly double defaultWidth;
@@ -19,7 +20,8 @@ internal sealed class PdfGlyphFont
     private readonly record struct WidthRange(int First, int Last, double Width, double[]? Widths = null);
     internal readonly record struct Glyph(string Text, double Width, bool WordSpace, bool HasUnicodeMapping);
 
-    internal PdfGlyphFont(PdfInspectionObjects objects, PdfSyntax syntax, PdfDictionary font, ref int remainingFontMappings)
+    internal PdfGlyphFont(PdfInspectionObjects objects, PdfSyntax syntax, PdfDictionary font, ref int remainingFontMappings,
+        bool allowInvalidToUnicodeText = false)
     {
         composite = objects.Name(font, "Subtype") == "Type0";
         if (composite)
@@ -46,7 +48,7 @@ internal sealed class PdfGlyphFont
         for (int i = 1; i < widths.Count; ++i)
             if (widths[i].First <= widths[i - 1].Last) throw Bad("Overlapping font width ranges.");
         if (objects.Stream(font.Entries.GetValueOrDefault("ToUnicode")) is { } map)
-            ReadUnicode(objects.Decode(map), syntax, ref remainingFontMappings);
+            ReadUnicode(objects.Decode(map), syntax, ref remainingFontMappings, allowInvalidToUnicodeText);
     }
 
     internal Glyph Read(ref Span<byte> bytes)
@@ -55,8 +57,7 @@ internal sealed class PdfGlyphFont
         if (bytes.Length < length) throw Bad("Incomplete font character code.");
         int code = composite ? BinaryPrimitives.ReadUInt16BigEndian(bytes) : bytes[0];
         bytes = bytes[length..];
-        string? value = unicode.GetValueOrDefault(code);
-        if (value is null && !composite && !differences.TryGetValue(code, out value))
+        if (!unicode.TryGetValue(code, out string? value) && !composite && !differences.TryGetValue(code, out value))
             value = SimpleCharacter(code);
         bool hasUnicodeMapping = value is not null;
         value ??= "\uFFFD";
@@ -109,7 +110,7 @@ internal sealed class PdfGlyphFont
         }
     }
 
-    private void ReadUnicode(ReadOnlyMemory<byte> data, PdfSyntax shared, ref int remainingMappings)
+    private void ReadUnicode(ReadOnlyMemory<byte> data, PdfSyntax shared, ref int remainingMappings, bool allowInvalidToUnicodeText)
     {
         // The CMap prologue is PostScript. Interpret only its bounded bfchar and bfrange blocks.
         // Skip compound values lexically, so a comment or literal string cannot start a block.
@@ -141,13 +142,13 @@ internal sealed class PdfGlyphFont
                     if (range && dst is PdfArray list)
                     {
                         if (list.Items.Count != length) throw Bad("Invalid ToUnicode destination array.");
-                        for (int j = 0; j < length; j++) unicode[first + j] = Destination(list.Items[j]);
+                        for (int j = 0; j < length; j++) unicode[first + j] = Destination(list.Items[j], allowInvalidToUnicodeText);
                     }
                     else if (length == 1)
                     {
                         // An explicit empty string consumes one glyph without adding searchable text.
                         // Keep the entry so a simple font cannot fall back to its base encoding.
-                        unicode[first] = Destination(dst);
+                        unicode[first] = Destination(dst, allowInvalidToUnicodeText);
                     }
                     else
                     {
@@ -158,7 +159,7 @@ internal sealed class PdfGlyphFont
                         for (int code = first; code <= last; code++)
                         {
                             if ((code & 255) == 0) shared.Cancellation.ThrowIfCancellationRequested();
-                            unicode[code] = Destination(s);
+                            unicode[code] = Destination(s, allowInvalidToUnicodeText);
                             if (code != last) Increment(s.Bytes);
                         }
                     }
@@ -181,12 +182,25 @@ internal sealed class PdfGlyphFont
         PdfString { Bytes.Length: 2 } s => (BinaryPrimitives.ReadUInt16BigEndian(s.Bytes), 2),
         _ => throw Unsupported("Unsupported ToUnicode source code width.")
     };
-    private static string Destination(PdfValue value)
+    private static string? Destination(PdfValue value, bool allowInvalidToUnicodeText)
     {
         if (value is not PdfString { Bytes.Length: <= 256 } s || (s.Bytes.Length & 1) != 0)
             throw Bad("Invalid ToUnicode destination string.");
-        try { return StrictUtf16Be.GetString(s.Bytes); }
-        catch (DecoderFallbackException) { throw Bad("Invalid UTF-16BE in ToUnicode destination."); }
+
+        // Validate the entire destination without throwing per invalid code in a large sequential range.
+        Span<char> text = stackalloc char[s.Bytes.Length / 2];
+        for (int i = 0; i < text.Length; i++)
+            text[i] = (char)BinaryPrimitives.ReadUInt16BigEndian(s.Bytes.AsSpan(2 * i));
+        for (int i = 0; i < text.Length;)
+        {
+            if (Rune.DecodeFromUtf16(text[i..], out _, out int consumed) != OperationStatus.Done)
+            {
+                if (allowInvalidToUnicodeText) return null;
+                throw Bad("Invalid UTF-16BE in ToUnicode destination.");
+            }
+            i += consumed;
+        }
+        return new string(text);
     }
 
     private string? SimpleCharacter(int code)

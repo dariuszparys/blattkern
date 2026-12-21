@@ -135,7 +135,7 @@ var result = pdf.RepairPdfA3Carrier(new PdfCarrierRepairOptions
 - `AnnotationPrintFlag` adds the Print bit to a page annotation. Other flag bits keep their original values, and any remaining visibility problems appear in the inspection.
 - `Actions` removes additional actions from the catalog, pages, indirect page annotations and indirect fields in the current AcroForm field tree, including fields that inherit their type. It removes JavaScript and Launch actions used as a catalog open action or annotation action, including actions reached through a `/Next` chain. It retires indirect action dictionaries only after their last reference is removed.
 
-Each report entry identifies the object number, generation and first observed page where available. Original bytes, including historical action data, stay in the file. Page content streams keep their original bytes. Signed and encrypted carriers are refused.
+Each report entry identifies the object number, generation and first observed page where available. Original bytes, including historical action data, stay in the file. Content streams keep their original bytes unless you permit [width correction](#correct-widths-that-differ-from-the-supplied-font). Signed and encrypted carriers are refused.
 
 ### Embed a supplied TrueType font
 
@@ -153,7 +153,7 @@ This operation supports static, nonsymbolic TrueType fonts with explicit WinAnsi
 
 Blattkern preserves each font's `/Differences` array. For example, `[64 /A /B]` makes code 65 print B in that font. Other fonts keep their own encodings. Each override must name a single Unicode BMP character in the Adobe Glyph List, even for an unused code. The list is bundled with the library. Unknown names, repeated codes and names that map to multiple characters prevent embedding.
 
-For every used code, Blattkern checks the supplied glyph, any `/ToUnicode` mapping and the advance width. Widths may differ by up to half a thousandth of an em to allow integer rounding. Repair leaves widths and page content unchanged.
+For every used code, Blattkern checks the supplied glyph, any `/ToUnicode` mapping and the advance width. Widths may differ by up to half a thousandth of an em to allow integer rounding. `EmbedTrueTypeFonts` alone leaves widths and page content unchanged.
 
 Byte-identical programs share one embedded stream across different names. Each resolver response may contain up to 8 MiB. A repair can parse up to 32 MiB of font data. Reusing an already parsed program costs no additional parsing bytes. All resolver responses together, including repeats, are limited to 96 MiB.
 
@@ -165,7 +165,50 @@ Byte-identical programs share one embedded stream across different names. Each r
 | `NameMismatch` | The name or style differs, or the metadata cannot establish the alias unambiguously. |
 | `UnsupportedEncoding` | The base encoding is missing or unsupported, or the `/Differences` array cannot be verified. |
 | `IncompatibleMapping` | A used code lacks a matching glyph or the character mapping cannot be verified. |
-| `IncompatibleMetrics` | Widths are missing, malformed or outside the rounding tolerance. |
+| `IncompatibleMetrics` | Widths are missing or malformed. Without `CorrectTrueTypeWidths`, also a width outside the rounding tolerance. |
+| `UnsupportedWidthCorrection` | `CorrectTrueTypeWidths` is selected and widths differ, but text drawn with the font cannot be repositioned safely. |
+
+### Correct widths that differ from the supplied font
+
+A carrier can declare widths that the supplied program does not have. For example, the font dictionary gives A a width of 693 and the program advances by 677. Embedding the program under those widths breaks [PDF/A-3 rule 6.2.11.5-1](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-62115-1). Replacing the widths alone moves every glyph that follows. `EmbedTrueTypeFonts` therefore refuses the font with `IncompatibleMetrics`.
+
+To permit the correction, add `CorrectTrueTypeWidths`. It is valid only together with `EmbedTrueTypeFonts`.
+
+```csharp
+ReadOnlyMemory<byte> program = File.ReadAllBytes("Sample-Regular.ttf");
+var result = pdf.RepairPdfA3Carrier(new PdfCarrierRepairOptions
+{
+    Repairs = PdfCarrierRepairs.EmbedTrueTypeFonts | PdfCarrierRepairs.CorrectTrueTypeWidths,
+    FontResolver = name => name == "Sample-Regular" ? program : null
+});
+
+foreach (var font in result.Fonts)
+{
+    if (font.WidthCorrectedPages.Count > 0)
+        Console.WriteLine($"{font.BaseFont}: text repositioned on pages {string.Join(", ", font.WidthCorrectedPages)}");
+}
+```
+
+For each used code outside the tolerance, Blattkern writes the program's advance to `/Widths`, rounded to six decimals. It checks each code on its own and derives no scale factor from other glyphs. Unused codes and codes within the tolerance keep their entries.
+
+Blattkern then rewrites every text operation that shows a corrected code. `Tj`, `'` and `"` become `TJ`, and a number after each corrected glyph takes back the difference. With A corrected from 693 to 677, `(AB) Tj` becomes `[(A) -16 (B)] TJ`. Every glyph keeps its origin, and text after the run starts where it did before, including text in another font. Existing `TJ` adjustments keep their values. The advance of a corrected glyph changes, so page evidence reports a different `End` for it and the same `Start`.
+
+The rewrite covers page content, form XObjects, tiling patterns, soft-mask groups and normal annotation appearances. Each affected stream is replaced under its own object number and compressed with Flate when that is smaller. The original stream stays in the byte prefix.
+
+`AppliedRepairs` contains one `CorrectTrueTypeWidths` entry for each corrected font and one for each replaced content stream. `WidthCorrectedPages` on the font's result lists the pages whose text was repositioned.
+
+A font is corrected completely or not at all. `UnsupportedWidthCorrection` leaves the font dictionary and every stream that draws with it unchanged, and other fonts are still repaired. Blattkern refuses a font in these cases:
+
+- A stream is drawn more than once and its text does not use the same fonts each time. For example, two pages select different fonts before they draw the same form.
+- The operands of a text operation continue in the next stream of a page's `/Contents` array, or they are not the operands that the operator defines.
+- A Type 3 glyph procedure draws text with the font.
+- The stream that draws the text also declares another role, such as an image or an embedded file.
+
+Blattkern refuses every correction in the document when it cannot account for all text:
+
+- A content stream uses LZW or external data, a form draws itself, or an XObject is neither an image nor a form.
+- An annotation has appearances other than the normal one, or an annotation type that PDF/A forbids has an appearance.
+- The content has an unmatched `Q`, or a `Tf`, `gs`, `Do` or `scn` operator with unexpected operands. PDF readers resolve these differently.
 
 ## Read page text positions
 

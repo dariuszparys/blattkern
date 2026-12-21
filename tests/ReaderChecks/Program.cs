@@ -35,6 +35,11 @@ if (args is ["--repair-carrier", var carrier, var destination, .. var fonts])
 {
     using var carrierPdf = PdfDocument.Open(carrier);
     var options = CarrierRepairChecks.All;
+    if (fonts is ["--correct-widths", .. var supplied])
+    {
+        fonts = supplied;
+        options = options with { Repairs = options.Repairs | PdfCarrierRepairs.CorrectTrueTypeWidths };
+    }
     if (fonts.Length > 0)
         options = options with
         {
@@ -59,6 +64,7 @@ DirectAttachmentChecks.Run(args[0]);
 ParserLimitChecks.Run(args[0]);
 CarrierRepairChecks.Run();
 CarrierFontChecks.Run(args[0]);
+CarrierWidthChecks.Run(args[0]);
 OwnedAttachmentChecks.Run(args[0]);
 PageEvidenceChecks.Run(args[0]);
 InlineImageChecks.Run();

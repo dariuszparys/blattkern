@@ -37,7 +37,8 @@ internal sealed class PdfInspectionObjects(PdfIndex index, PdfSyntax syntax, Dic
     internal ReadOnlyMemory<byte> Decode(PdfIndirect stream) => PdfStreams.DecodeEmbedded(stream, syntax, Indirect);
 
     // Page streams are concatenated before parsing. Operands can continue in the next stream.
-    internal ReadOnlyMemory<byte> DecodeContents(PdfArray array, Func<PdfIndirect, bool>? skip = null)
+    internal ReadOnlyMemory<byte> DecodeContents(PdfArray array, Func<PdfIndirect, bool>? skip = null,
+        List<PdfWidthCorrection.Part>? parts = null)
     {
         using var joined = new MemoryStream();
         foreach (var entry in array.Items)
@@ -52,6 +53,7 @@ internal sealed class PdfInspectionObjects(PdfIndex index, PdfSyntax syntax, Dic
             var data = Decode(part);
             if (joined.Length + data.Length + 1 > PdfStreams.MaxDecodedBytes)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Combined page contents exceed the size limit.");
+            parts?.Add(new(part.Reference, (int)joined.Length, data.Length, PdfWidthCorrection.IsContent(part)));
             joined.Write(data.Span);
             joined.WriteByte((byte)'\n');
         }

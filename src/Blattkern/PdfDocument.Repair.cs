@@ -8,8 +8,11 @@ public sealed partial class PdfDocument
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(options);
-        const PdfCarrierRepairs supported = PdfCarrierRepairs.ImageInterpolation | PdfCarrierRepairs.AnnotationPrintFlag | PdfCarrierRepairs.Actions | PdfCarrierRepairs.EmbedTrueTypeFonts;
+        const PdfCarrierRepairs supported = PdfCarrierRepairs.ImageInterpolation | PdfCarrierRepairs.AnnotationPrintFlag |
+            PdfCarrierRepairs.Actions | PdfCarrierRepairs.EmbedTrueTypeFonts | PdfCarrierRepairs.CorrectTrueTypeWidths;
         if ((options.Repairs & ~supported) != 0) throw new ArgumentOutOfRangeException(nameof(options));
+        if (options.Repairs.HasFlag(PdfCarrierRepairs.CorrectTrueTypeWidths) && !options.Repairs.HasFlag(PdfCarrierRepairs.EmbedTrueTypeFonts))
+            throw new ArgumentException("CorrectTrueTypeWidths requires EmbedTrueTypeFonts.", nameof(options));
         EnsureWritable();
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = CreateSyntax(cancellationToken);
@@ -43,7 +46,8 @@ public sealed partial class PdfDocument
         {
             if (options.Repairs == PdfCarrierRepairs.None) return;
             var usage = options.Repairs.HasFlag(PdfCarrierRepairs.EmbedTrueTypeFonts) ? new Dictionary<PdfRef, HashSet<byte>>() : null;
-            new PdfA3ContentInspector(reader, (r, page, kind) => locations.TryAdd(r, (page, kind)), usage).CheckPages();
+            if (options.Repairs.HasFlag(PdfCarrierRepairs.CorrectTrueTypeWidths)) textUses = new();
+            new PdfA3ContentInspector(reader, (r, page, kind) => locations.TryAdd(r, (page, kind)), usage, textUses).CheckPages();
             foreach (var reference in reader.LiveReferences())
             {
                 var obj = reader.Indirect(reference);

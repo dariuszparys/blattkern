@@ -52,12 +52,16 @@ internal sealed partial class PdfA3ContentInspector
     private FontSelection selectedFont;
     private Stack<FontSelection> savedFonts = [];
     private int pageNumber;
+    private readonly PdfWidthCorrection? textUses;
+    private PdfWidthCorrection.Visit? visit;
+    private bool inGlyphProcedure;
 
     internal PdfA3ContentInspector(PdfInspectionObjects objects, Action<PdfRef, int, PdfPageObjectKind>? locate = null,
-        Dictionary<PdfRef, HashSet<byte>>? fontsToEmbed = null)
+        Dictionary<PdfRef, HashSet<byte>>? fontsToEmbed = null, PdfWidthCorrection? textUses = null)
     {
         this.locate = locate;
         this.fontsToEmbed = fontsToEmbed;
+        this.textUses = textUses;
         _objects = objects;
         _actions = new(objects, CheckActionDictionary);
         _intentComponents = OutputIntentComponents(objects);
@@ -245,7 +249,8 @@ internal sealed partial class PdfA3ContentInspector
         }
         else if (_objects.Resolve(contents) is PdfArray parts)
         {
-            ScanContent(_objects.DecodeContents(parts, IsForbiddenStream), resources, 0);
+            var ranges = textUses is null ? null : new List<PdfWidthCorrection.Part>();
+            ScanContent(_objects.DecodeContents(parts, SkipStream, ranges), resources, 0, ranges);
         }
 
         // An annotation appearance starts with its own graphics state.
@@ -268,6 +273,7 @@ internal sealed partial class PdfA3ContentInspector
         if (!s_allowedAnnotations.Contains(subtype))
         {
             Report(PdfA3FindingKind.ForbiddenAnnotation, $"{_location} has a {subtype} annotation, which PDF/A forbids.");
+            if (annotation.Entries.ContainsKey("AP")) LeaveUninterpreted();
             return;
         }
 
@@ -308,6 +314,7 @@ internal sealed partial class PdfA3ContentInspector
         if (appearance.Entries.Keys.Any(x => x != "N"))
         {
             Report(PdfA3FindingKind.ForbiddenAnnotation, $"{_location} has a {subtype} annotation whose appearance has other entries than N.");
+            LeaveUninterpreted();
         }
 
         var normal = appearance.Entries.GetValueOrDefault("N");
@@ -348,7 +355,13 @@ internal sealed partial class PdfA3ContentInspector
     private void ScanForm(PdfValue token, PdfDictionary? parentResources, int depth, bool inheritTextState = true)
     {
         CheckDepth(depth);
-        if (token is not PdfRef reference || !_activeStreams.Add(reference)) return;
+        if (token is not PdfRef reference) return;
+        if (!_activeStreams.Add(reference))
+        {
+            // A form that draws itself is entered again with whatever font it selected last.
+            LeaveUninterpreted();
+            return;
+        }
         var selected = selectedFont;
         var saved = savedFonts;
         if (!inheritTextState) selectedFont = default;
@@ -384,15 +397,49 @@ internal sealed partial class PdfA3ContentInspector
         };
     }
 
-    private void ScanStream(PdfIndirect stream, PdfDictionary? resources, int depth)
+    // Width correction replaces every use of a font. Content this walk leaves out could still draw with it.
+    private void LeaveUninterpreted()
     {
-        if (!IsForbiddenStream(stream)) ScanContent(_objects.Decode(stream), resources, depth);
+        if (textUses is not null) textUses.HasUninterpretedContent = true;
     }
 
-    private void ScanContent(ReadOnlyMemory<byte> content, PdfDictionary? resources, int depth) =>
-        PdfContentScanner.Scan(content, (operation, operands) => Operate(operation, operands, resources, depth), _objects.Syntax);
+    private bool SkipStream(PdfIndirect stream)
+    {
+        if (!IsForbiddenStream(stream)) return false;
+        LeaveUninterpreted();
+        return true;
+    }
 
-    private void Operate(string operation, IReadOnlyList<PdfValue> operands, PdfDictionary? resources, int depth)
+    private void ScanStream(PdfIndirect stream, PdfDictionary? resources, int depth)
+    {
+        if (SkipStream(stream)) return;
+        var content = _objects.Decode(stream);
+        ScanContent(content, resources, depth, textUses is null ? null :
+            [new(stream.Reference, 0, content.Length, PdfWidthCorrection.IsContent(stream))]);
+    }
+
+    private void ScanContent(ReadOnlyMemory<byte> content, PdfDictionary? resources, int depth,
+        IReadOnlyList<PdfWidthCorrection.Part>? parts)
+    {
+        // A form drawn in the middle of this stream has its own visit.
+        var outer = visit;
+        visit = parts is null ? null : textUses?.Begin(content, parts);
+        PdfContentScanner.Scan(content, (operation, operands, start, end) =>
+            Operate(operation, operands, resources, depth, start, end), _objects.Syntax);
+        if (visit is not null) textUses!.End(visit, pageNumber);
+        visit = outer;
+    }
+
+    private void RecordText(string operation, IReadOnlyList<PdfValue> operands, int start, int end)
+    {
+        if (visit is null || selectedFont.Font is not PdfRef font) return;
+        // A glyph procedure is interpreted once, for the first page that uses its font.
+        if (inGlyphProcedure) textUses!.Refuse(font);
+        else textUses!.Add(visit, start, end, font, operation, operands, _unembeddedCodes.ContainsKey(font));
+    }
+
+    private void Operate(string operation, IReadOnlyList<PdfValue> operands, PdfDictionary? resources, int depth,
+        int start, int end)
     {
         var name = operands.Count > 0 ? operands[^1] as PdfName : null;
         switch (operation)
@@ -402,6 +449,8 @@ internal sealed partial class PdfA3ContentInspector
                 savedFonts.Push(selectedFont);
                 break;
             case "Q":
+                // Readers disagree on what an unmatched Q restores.
+                if (savedFonts.Count == 0) LeaveUninterpreted();
                 selectedFont = savedFonts.TryPop(out var previous) ? previous : default;
                 break;
             case "Tr":
@@ -411,10 +460,12 @@ internal sealed partial class PdfA3ContentInspector
                 break;
             case "Tj" or "'" or "\"":
                 if (operands.LastOrDefault() is PdfString text) ShowText(text, depth);
+                RecordText(operation, operands, start, end);
                 break;
             case "TJ":
                 if (operands.LastOrDefault() is PdfArray runs)
                     foreach (var run in runs.Items.OfType<PdfString>()) ShowText(run, depth);
+                RecordText(operation, operands, start, end);
                 break;
             case "k" or "K":
                 UseDevice("DeviceCMYK", resources);
@@ -425,25 +476,38 @@ internal sealed partial class PdfA3ContentInspector
             case "cs" or "CS" when name is not null:
                 UseColourSpace(name, resources, 0);
                 break;
-            case "scn" or "SCN" when name is not null:
-                UsePattern(Resource(resources, "Pattern", name.Value), resources, depth);
+            case "scn" or "SCN":
+                if (HasEarlierName(operands)) LeaveUninterpreted();
+                if (name is not null) UsePattern(Resource(resources, "Pattern", name.Value), resources, depth);
                 break;
             case "sh" when name is not null:
                 UseShading(Resource(resources, "Shading", name.Value), resources);
                 break;
-            case "Do" when name is not null:
-                UseXObject(Resource(resources, "XObject", name.Value), resources, depth);
+            case "Do":
+                if (operands is not [PdfName]) LeaveUninterpreted();
+                if (name is not null) UseXObject(Resource(resources, "XObject", name.Value), resources, depth);
                 break;
-            case "Tf" when operands.Count > 0 && operands[0] is PdfName font:
-                selectedFont = new(Resource(resources, "Font", font.Value), resources, selectedFont.Mode);
+            case "Tf":
+                if (operands is not [PdfName, PdfInteger or PdfReal]) LeaveUninterpreted();
+                if (operands.Count > 0 && operands[0] is PdfName font)
+                    selectedFont = new(Resource(resources, "Font", font.Value), resources, selectedFont.Mode);
                 break;
-            case "gs" when name is not null:
-                UseGraphicsState(Resource(resources, "ExtGState", name.Value), resources, depth);
+            case "gs":
+                if (operands is not [PdfName]) LeaveUninterpreted();
+                if (name is not null) UseGraphicsState(Resource(resources, "ExtGState", name.Value), resources, depth);
                 break;
             case "ID":
                 UseInlineImage(operands, resources);
                 break;
         }
+    }
+
+    // This walk takes a pattern name from the last operand. Other readers can take an earlier one.
+    private static bool HasEarlierName(IReadOnlyList<PdfValue> operands)
+    {
+        for (int i = 0; i < operands.Count - 1; i++)
+            if (operands[i] is PdfName) return true;
+        return false;
     }
 
     private PdfValue? Resource(PdfDictionary? resources, string category, string name)
@@ -571,6 +635,9 @@ internal sealed partial class PdfA3ContentInspector
             case "Form":
                 ScanForm(token!, resources, depth);
                 break;
+            default:
+                LeaveUninterpreted();
+                break;
         }
     }
 
@@ -604,11 +671,14 @@ internal sealed partial class PdfA3ContentInspector
         if (subtype == "Type3")
         {
             var fontResources = _objects.Dictionary(font.Entries.GetValueOrDefault("Resources")) ?? resources;
+            bool nested = inGlyphProcedure;
+            inGlyphProcedure = true;
             foreach (var glyph in _objects.Dictionary(font.Entries.GetValueOrDefault("CharProcs"))?.Entries.Values ?? [])
             {
                 ScanForm(glyph, fontResources, depth + 1);
             }
 
+            inGlyphProcedure = nested;
             return;
         }
 

@@ -143,7 +143,7 @@ For a family alias, require a consistent [OpenType family and subfamily pair](ht
 
 Accept `Family` for an upright Regular face of weight 400 and `Family,Bold` for an upright Bold face of weight 700. Check [OS/2 selection flags](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fsselection), `head.macStyle` and the italic angle. Refuse aliases with an italic descriptor flag, nonzero `/ItalicAngle` or conflicting `/FontWeight`. Preserve the [ForceBold rendering flag](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=292) for Bold and refuse it for Regular.
 
-After permission, mapping and advance checks, write the program's PostScript name to both the revised `/BaseFont` and its private descriptor's `/FontName`. Drop unverified family, stretch, x-height and width estimates from an alias descriptor. Every used code must have a verified explicit width. Preserve the original content streams.
+After permission, mapping and advance checks, write the program's PostScript name to both the revised `/BaseFont` and its private descriptor's `/FontName`. Drop unverified family, stretch, x-height and width estimates from an alias descriptor. Every used code must have a verified explicit width. Preserve the original content streams unless the caller permits [width correction](#width-correction).
 
 Resolve each name once and check each font dictionary independently. Compare program bytes against owned snapshots and share a single `/FontFile2` stream for identical bytes. Limit each response to 8 MiB and parsing to 32 MiB, including unsuccessful parses. Bound all resolver responses to 96 MiB to accommodate the PostScript, spaced and compact spellings while limiting repeated comparisons.
 
@@ -153,9 +153,36 @@ Require an explicit `/WinAnsiEncoding` or `/MacRomanEncoding`, either directly o
 
 Check every name, including unused overrides, against the embedded [Adobe Glyph List 2.0](https://github.com/adobe-type-tools/agl-aglfn/blob/4036a9ca80a62f64f9de4f7321a9a045ad0ecfd6/glyphlist.txt). Accept only exact names for single Unicode BMP characters. Page evidence can also interpret literal characters and `uniXXXX` names, which alone cannot establish list membership. [PDF/A-3 rule 6.2.11.6-2](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-62116-2)
 
-For each used code, select a nonzero glyph through the supplied face's Microsoft Unicode (3,1) format 4 `cmap`. Refuse competing (3,1) format 4 subtables. Check the glyph's advance against the PDF width within 0.5 units per 1,000. Only the base encodings use the duplicate space and hyphen positions. For a font with overrides, require any `/ToUnicode` stream to use unambiguous, one-byte source mappings without inheritance. Each mapped code used in text must agree with the encoding. Never choose a glyph from `/ToUnicode` or rewrite a width.
+For each used code, select a nonzero glyph through the supplied face's Microsoft Unicode (3,1) format 4 `cmap`. Refuse competing (3,1) format 4 subtables. Check the glyph's advance against the PDF width within 0.5 units per 1,000. Only the base encodings use the duplicate space and hyphen positions. For a font with overrides, require any `/ToUnicode` stream to use unambiguous, one-byte source mappings without inheritance. Each mapped code used in text must agree with the encoding. Never choose a glyph from `/ToUnicode`. Rewrite a width only under [width correction](#width-correction).
 
 Through 0.6.5, incorrect names and unsupported encodings both returned `IncompatibleMapping`. Check `NameMismatch` for name or style conflicts and `UnsupportedEncoding` for missing or unsupported encodings, including unverifiable override names. Character mapping and width failures return `IncompatibleMapping` and `IncompatibleMetrics` respectively. [Reader checks](../tests/ReaderChecks/CarrierFontChecks.cs) · [Independent PDF/A, text and raster checks](../tests/repair_conformance.py)
+
+#### Width correction
+
+`CorrectTrueTypeWidths` is a separate permission. Reject it as an argument error without `EmbedTrueTypeFonts`. Without the permission, a used code outside the tolerance returns `IncompatibleMetrics` and the carrier stays unchanged.
+
+Embedding a program under widths it does not have violates [PDF/A-3 rule 6.2.11.5-1](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-62115-1). With the permission, replace the `/Widths` entry of each used code outside the tolerance with the program's advance per 1,000 units, rounded half to even at six decimals. Keep every other entry. Verify each used code on its own and derive no scale factor from other glyphs. Missing or malformed widths, a code outside `/FirstChar` to `/LastChar` and a declared width of 1,000,000,000 or more or with more than 18 decimals still return `IncompatibleMetrics`.
+
+A glyph moves the text position by `((w − Tj / 1000) × Tfs + Tc + Tw) × Th` ([ISO 32000-1 §9.4.4](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=260)). When a width changes from `w` to `w′`, the `TJ` number `w′ − w` after the glyph restores that displacement for every font size, spacing, scaling and matrix. Compute the number in decimal arithmetic from the declared token and the written width, so the two cancel exactly. For example, a width corrected from 693 to 677 needs `-16`.
+
+Rewrite each text-showing operation that shows a corrected code as `TJ` with that number after each corrected glyph. Keep existing adjustments as written and add separate numbers. Write `'` as `T*` and `TJ`. Write `"` as `Tw`, `Tc`, `T*` and `TJ`. Continue in a second `TJ` after 8,191 array items. Keep all other bytes of the stream. Every glyph keeps its origin, and the text position after each run is unchanged. The advance of a corrected glyph follows the program.
+
+Replace each affected stream under its object number. This covers a page stream, each stream of a `/Contents` array separately, form XObjects, tiling patterns, soft-mask groups and normal annotation appearances. Keep the stream dictionary apart from `/Filter`, `/DecodeParms` and `/DL`. Apply the deterministic Flate encoder when the result is smaller. Count the new bytes against the output limit and keep each replacement within the decoded stream limit.
+
+Correct a font completely or not at all. Return `UnsupportedWidthCorrection` and leave the font dictionary and its content unchanged in these cases:
+
+- A stream is interpreted more than once and its text-showing operations do not use the same fonts at the same offsets each time. Refuse every font the stream draws with.
+- The operands of a text-showing operation continue in the next stream of a `/Contents` array, or they differ from the operands the operator defines.
+- A Type 3 glyph procedure draws with the font. Inspection interprets a glyph procedure once per font.
+- The stream that draws the text declares another role through a `/Type` other than `/XObject` or `/Pattern`, or a `/Subtype` other than `/Form`. Examples are an image and an embedded file.
+
+Refuse every correction in the document when content stays uninterpreted or PDF readers can resolve the selected font differently:
+
+- A content stream that uses LZW or external data, a form that draws itself, or an XObject stream that is neither an image nor a form.
+- An annotation with appearances other than `/N`, or an appearance on an annotation type that PDF/A forbids.
+- An unmatched `Q`, or a `Tf`, `gs`, `Do` or `scn` operator whose operands differ from the ones it defines.
+
+Record `CorrectTrueTypeWidths` in `AppliedRepairs` for each corrected font dictionary and for each replaced stream with its first page. List in `WidthCorrectedPages` the pages on which text of the font was repositioned. [Reader checks](../tests/ReaderChecks/CarrierWidthChecks.cs) · [veraPDF controls and raster comparison](../tests/repair_conformance.py)
 
 ## 3. Public API
 

@@ -3,12 +3,21 @@ namespace Blattkern;
 /// <summary>Tokenizes a decoded content stream. Strings, arrays and dictionaries are complete operands.</summary>
 internal static class PdfContentScanner
 {
-    internal static void Scan(ReadOnlyMemory<byte> bytes, Action<string, IReadOnlyList<PdfValue>> operation, PdfSyntax syntax)
+    /// <summary>Start is the offset of the first operand, or of the operator when it has none.
+    /// End is the offset after the operator.</summary>
+    internal delegate void Operation(string name, IReadOnlyList<PdfValue> operands, int start, int end);
+
+    internal static void Scan(ReadOnlyMemory<byte> bytes, Action<string, IReadOnlyList<PdfValue>> operation, PdfSyntax syntax) =>
+        Scan(bytes, (name, operands, _, _) => operation(name, operands), syntax);
+
+    internal static void Scan(ReadOnlyMemory<byte> bytes, Operation operation, PdfSyntax syntax)
     {
         using var tokens = syntax.DecodedSlice(bytes);
         var operands = new List<PdfValue>();
+        long first = 0;
         while (!tokens.AtEnd())
         {
+            // AtEnd has skipped white space and comments, so this is the first byte of the token.
             long start = tokens.Position;
             string token = tokens.ReadToken();
             if (token[0] is '/' or '(' or '<' or '[' or '+' or '-' or '.' or >= '0' and <= '9' ||
@@ -16,20 +25,21 @@ internal static class PdfContentScanner
             {
                 if (operands.Count >= PdfSyntax.MaxValueCount)
                     throw new PdfException(PdfErrorCode.LimitExceeded, "Too many content stream operands.");
+                if (operands.Count == 0) first = start;
                 tokens.Position = start;
                 operands.Add(tokens.ReadValue());
                 continue;
             }
 
             tokens.ChargeWorkItem();
-            operation(token, operands);
+            operation(token, operands, (int)(operands.Count == 0 ? start : first), (int)tokens.Position);
             if (token == "ID")
             {
                 int end = InlineImageEnd(bytes, checked((int)tokens.Position), operands, syntax);
                 tokens.Position = end;
                 tokens.RequireKeyword("EI");
                 operands.Clear();
-                operation("EI", operands);
+                operation("EI", operands, end, (int)tokens.Position);
             }
             operands.Clear();
         }

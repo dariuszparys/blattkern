@@ -17,6 +17,13 @@ FONT_CASES = {
     "font-regular-alias": ("Lato", "Lato-Regular", "677"),
     "font-bold-alias": ("Lato,Bold", "Lato-Bold", "694.5"),
 }
+# The carrier declares A 16 units too wide and C 17.875 too narrow. B agrees with the program.
+# The Bold run and the second line follow without a new position.
+WIDTH_TEXT = (b"q BT /Regular 24 Tf 100 100 Td (AABA) Tj [(A) 120 (BA) -30.5 (C)] TJ /Bold 24 Tf (AB) Tj "
+              b"/Regular 24 Tf (CA) Tj 0 -32 Td (ACB) Tj ET Q\n")
+WIDTH_CORRECTED = (b"q BT /Regular 24 Tf 100 100 Td [(A) -16 (A) -16 (BA) -16] TJ [(A) -16 120 (BA) -16 -30.5 (C) 17.875] TJ "
+                   b"/Bold 24 Tf (AB) Tj /Regular 24 Tf [(C) 17.875 (A) -16] TJ 0 -32 Td [(A) -16 (C) 17.875 (B)] TJ ET Q\n")
+WIDTHS = (b"/Widths [ 693 646.5 650.125 ]", b"/Widths [ 677 646.5 668 ]")
 
 
 def append_fixture_objects(data, objects, prefix=b""):
@@ -31,7 +38,7 @@ def append_fixture_objects(data, objects, prefix=b""):
     output.extend(b"xref\n")
     for number, offset in offsets.items():
         output.extend(f"{number} 1\n{offset:010} 00000 n \n".encode())
-    size = max(25, max(offsets) + 1)
+    size = max(25, max(offsets) + 1, *(int(size) for size in re.findall(rb"/Size (\d+)", data)))
     output.extend(f"trailer\n<< /Size {size} /Root 2 0 R /Info 22 0 R /Prev {previous} ".encode())
     output.extend(b"/ID [(7ecb16bb557e27a19cc2ae5766c3aac9)(7ecb16bb557e27a19cc2ae5766c3aac9)] >>\n")
     output.extend(f"startxref\n{xref}\n%%EOF\n".encode())
@@ -98,10 +105,19 @@ def cases():
         27: b"<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Bold /FirstChar 64 /LastChar 67 "
             b"/Widths [694.5 658.5 0 661.5] /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [64 /A /B] >> >>",
     })
+    result["width"] = ("6.2.11.4.1", {
+        7: page.replace(b"/Contents 6 0 R", b"/Contents [6 0 R 26 0 R]"),
+        20: with_entry(dictionary(20), b"/Regular 25 0 R /Bold 27 0 R"),
+        25: b"<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Regular /FirstChar 65 /LastChar 67 "
+            b"/Widths [693 646.5 650.125] /Encoding /WinAnsiEncoding >>",
+        26: stream(b"<< >>", WIDTH_TEXT),
+        27: b"<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Bold /FirstChar 65 /LastChar 66 "
+            b"/Widths [694.5 658.5] /Encoding /WinAnsiEncoding >>",
+    })
     return result
 
 
-def check_font(original, fixed, font, base, number):
+def check_font(original, fixed, font, base, number, widths=None):
     # Follow the effective references. The original alias and descriptor remain in the byte prefix.
     body = subprocess.check_output(["qpdf", f"--show-object={number}", fixed])
     assert b"/BaseFont /" + font.stem.encode() + b" " in body, body
@@ -112,6 +128,9 @@ def check_font(original, fixed, font, base, number):
         # The exact-name fixtures start without descriptors. In qpdf's canonical
         # dictionary form the new reference should be the only change.
         before = subprocess.check_output(["qpdf", f"--show-object={number}", original])
+        if widths:
+            assert before.count(widths[0]) == 1, before
+            before = before.replace(*widths)
         assert re.sub(rb"/FontDescriptor \d+ 0 R ", b"", body) == before, body
     else:
         assert b"/FontWeight " + (b"700 " if base.endswith(",Bold") else b"400 ") in fields, fields
@@ -138,6 +157,27 @@ def check_rendering(original, fixed, fonts):
     for pdf in original, fixed:
         subprocess.run(["pdftoppm", "-gray", "-r", "144", "-singlefile", pdf, pdf.with_suffix("")], env=env, check=True)
     assert original.with_suffix(".pgm").read_bytes() == fixed.with_suffix(".pgm").read_bytes()
+
+
+def check_width_correction(fixed):
+    """Returns a control that embeds the program but keeps the carrier's widths and content."""
+    assert subprocess.check_output(["qpdf", "--show-object=26", "--filtered-stream-data", fixed]) == WIDTH_CORRECTED
+    font = subprocess.check_output(["qpdf", "--show-object=25", fixed]).strip()
+    assert font.count(WIDTHS[1]) == 1, font
+    conflicting = fixed.with_name("width-conflicting.pdf")
+    conflicting.write_bytes(append_fixture_objects(fixed.read_bytes(), {
+        25: font.replace(WIDTHS[1], WIDTHS[0]), 26: stream(b"<< >>", WIDTH_TEXT)}))
+    subprocess.run(["qpdf", "--check", conflicting], check=True)
+    # New widths under the carrier's content move every glyph that follows a corrected one.
+    shifted = fixed.with_name("width-shifted.pdf")
+    shifted.write_bytes(append_fixture_objects(fixed.read_bytes(), {26: stream(b"<< >>", WIDTH_TEXT)}))
+    for pdf in conflicting, shifted:
+        subprocess.run(["pdftoppm", "-gray", "-r", "144", "-singlefile", pdf, pdf.with_suffix("")], check=True)
+    # All three files draw the embedded glyphs. Equal pixels show that every glyph kept its origin.
+    raster = fixed.with_suffix(".pgm").read_bytes()
+    assert conflicting.with_suffix(".pgm").read_bytes() == raster
+    assert shifted.with_suffix(".pgm").read_bytes() != raster
+    return conflicting
 
 
 def check_inspection(output, carrier):
@@ -260,24 +300,30 @@ def main(output):
         fonts = []
         if name in FONT_CASES:
             fonts = [ROOT / "fixtures/fonts" / (FONT_CASES[name][1] + ".ttf")]
-        elif name == "differences":
+        elif name in ("differences", "width"):
             fonts = [ROOT / "fixtures/fonts" / f"Lato-{style}.ttf" for style in ("Regular", "Bold")]
+        # Width correction needs its own permission. The other font cases must pass without it.
+        permission = ["--correct-widths"] if name == "width" else []
         subprocess.run(["dotnet", "run", "--project", ROOT / "tests/ReaderChecks", "-c", "Release", "--no-build",
-                        "--", "--repair-carrier", original, fixed, *fonts], check=True)
+                        "--", "--repair-carrier", original, fixed, *permission, *fonts], check=True)
         assert fixed.read_bytes().startswith(original.read_bytes())
         subprocess.run(["qpdf", "--check", fixed], check=True)
         for args in (["pdftotext", "-layout"], ["qpdf", "--show-object=6", "--raw-stream-data"],
-                     *([["qpdf", "--show-object=26", "--raw-stream-data"]] if fonts or name == "image" else [])):
+                     *([["qpdf", "--show-object=26", "--raw-stream-data"]] if (fonts or name == "image") and not permission else [])):
             suffix = ["-"] if args[0] == "pdftotext" else []
             assert subprocess.check_output([*args, original, *suffix]) == subprocess.check_output([*args, fixed, *suffix])
         if fonts:
             check_rendering(original, fixed, fonts)
             for number, font in zip((25, 27), fonts):
                 base = FONT_CASES[name][0] if name in FONT_CASES else font.stem
-                check_font(original, fixed, font, base, number)
+                check_font(original, fixed, font, base, number, WIDTHS if permission and number == 25 else None)
         if name == "differences":
             lines = subprocess.check_output(["pdftotext", fixed, "-"], encoding="utf-8").splitlines()
             assert "ABé" in lines and "ABC" in lines, lines
+        elif name == "width":
+            lines = subprocess.check_output(["pdftotext", fixed, "-"], encoding="utf-8").splitlines()
+            assert "AABAABACABCA" in lines and "ACB" in lines, lines
+            expected[check_width_correction(fixed).name] = {"6.2.11.5"}
         elif fonts or name == "image":
             assert b"AAA" in subprocess.check_output(["pdftotext", fixed, "-"])
         expected[original.name] = {rule}

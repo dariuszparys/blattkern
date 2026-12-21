@@ -43,6 +43,8 @@ internal sealed class TrueTypeCmap
             };
             // A nonsymbolic simple font uses the Windows Unicode BMP cmap for named characters.
             if (simpleFont && rank != 2) continue;
+            if (simpleFont && bestRank == 2 && offset != selected)
+                throw Invalid("ambiguous Windows Unicode BMP subtables");
             if (rank < bestRank)
             {
                 selected = (int)offset;

@@ -35,7 +35,7 @@ public enum PdfFontEmbeddingStatus
     Embedded, Unavailable, EmbeddingForbidden, UnsupportedFont, IncompatibleMapping, IncompatibleMetrics,
     /// <summary>The supplied program does not establish the requested font name and style.</summary>
     NameMismatch,
-    /// <summary>The PDF encoding is missing, unsupported or contains Differences.</summary>
+    /// <summary>The PDF encoding is missing, unsupported or contains unverifiable Differences.</summary>
     UnsupportedEncoding
 }
 

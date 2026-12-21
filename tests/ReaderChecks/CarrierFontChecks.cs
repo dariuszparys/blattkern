@@ -14,6 +14,7 @@ internal static class CarrierFontChecks
         var options = new PdfCarrierRepairOptions { Repairs = PdfCarrierRepairs.EmbedTrueTypeFonts, FontResolver = _ => lato };
         const string font = "<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Regular /FirstChar 65 /LastChar 66 /Widths [677 999] /Encoding /WinAnsiEncoding >>";
         CheckAliases(lato, bold, options);
+        CheckDifferences(lato, bold, options);
         CheckIdentity(lato, options);
         CheckFamilySpaces(lato, bold, options);
         CheckDescriptorStyle(bold, options);
@@ -112,9 +113,110 @@ internal static class CarrierFontChecks
         CheckRefusal(Carrier(Face("Lato", "677").Replace("/BaseFont /Lato", ""), text),
             options with { FontResolver = _ => throw new Exception("Resolved an unnamed font.") }, PdfFontEmbeddingStatus.NameMismatch);
         CheckRefusal(Carrier(Face("Lato", "678"), text), options, PdfFontEmbeddingStatus.IncompatibleMetrics);
-        string differences = Face("Lato", "677").Replace("/WinAnsiEncoding", "<< /BaseEncoding /WinAnsiEncoding /Differences [65 /A] >>");
-        CheckRefusal(Carrier(differences, text), options with { FontResolver = _ => throw new Exception("Resolved a custom encoding.") },
-            PdfFontEmbeddingStatus.UnsupportedEncoding);
+    }
+
+    private static void CheckDifferences(byte[] regular, byte[] bold, PdfCarrierRepairOptions options)
+    {
+        // Synthetic family names on the OFL faces. Code 65 is A in Regular and B in Bold.
+        byte[] normal = WithNames(regular, (1, "Sample"), (2, "Regular"), (6, "Sample-Regular"));
+        byte[] strong = WithNames(bold, (1, "Sample"), (2, "Bold"), (6, "Sample-Bold"));
+        var resolve = options with { FontResolver = name => name == "Sample,Bold" ? strong : normal };
+        byte[] original = TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F 5 0 R /G 6 0 R >> >> /Contents 4 0 R >>",
+            TestPdfFile.Stream("BT 10 50 Td /F 12 Tf (ABC) Tj /G 12 Tf [(@A) -25 (C)] TJ ET"),
+            "<< /Type /Font /Subtype /TrueType /BaseFont /Sample /FirstChar 65 /LastChar 67 /Widths [677 646.5 528] " +
+                "/Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /A 67 /eacute] >> >>",
+            "<< /Type /Font /Subtype /TrueType /BaseFont /Sample,Bold /FirstChar 64 /LastChar 67 /Widths [694.5 658.5 0 661.5] " +
+                "/Encoding 7 0 R /ToUnicode 9 0 R >>",
+            "<< /BaseEncoding /WinAnsiEncoding /Differences 8 0 R >>", "[64 /A /#42]",
+            TestPdfFile.Stream("1 beginbfchar <41> <0042> endbfchar")
+        ], version: "1.7");
+        using var pdf = PdfDocument.Open(original);
+        var result = pdf.RepairPdfA3Carrier(resolve);
+        if (result.Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded }, { Status: PdfFontEmbeddingStatus.Embedded }] ||
+            result.Inspection.Findings.Count != 0 || !result.Pdf.Span.StartsWith(original) ||
+            !result.Pdf.Span.SequenceEqual(pdf.RepairPdfA3Carrier(resolve).Pdf.Span))
+            throw new InvalidDataException($"Failed to preserve per-font Differences: {string.Join(", ", result.Fonts)}.");
+        using var reopened = PdfDocument.Open(result.Pdf);
+        var glyphs = pdf.ReadPageEvidence().Single().Glyphs;
+        if (string.Concat(glyphs.Select(g => g.Unicode)) != "ABéABC" ||
+            !glyphs.SequenceEqual(reopened.ReadPageEvidence().Single().Glyphs) ||
+            !reopened.RepairPdfA3Carrier(resolve).Pdf.Span.SequenceEqual(result.Pdf.Span))
+            throw new InvalidDataException("The Differences repair changed glyph evidence or was not idempotent.");
+
+        // Even two dictionaries backed by the same program can disagree about code 65.
+        using var shared = PdfDocument.Open(TestPdfFile.Revise(original, 6,
+            "<< /Type /Font /Subtype /TrueType /BaseFont /Sample /FirstChar 64 /LastChar 67 /Widths [677 646.5 0 668] " +
+            "/Encoding 7 0 R /ToUnicode 9 0 R >>"));
+        var reused = shared.RepairPdfA3Carrier(resolve);
+        if (reused.AppliedRepairs.Count != 2 || reused.Pdf.Span.Count(normal.AsSpan()) != 1)
+            throw new InvalidDataException("Sharing the font program must preserve independent encodings.");
+
+        using var mixed = PdfDocument.Open(TestPdfFile.Revise(original, 9, TestPdfFile.Stream("1 beginbfchar <41> <D800> endbfchar")));
+        var partial = mixed.RepairPdfA3Carrier(resolve);
+        if (partial.Fonts is not [{ ObjectNumber: 5, Status: PdfFontEmbeddingStatus.Embedded },
+                { ObjectNumber: 6, Status: PdfFontEmbeddingStatus.IncompatibleMapping }] ||
+            partial.AppliedRepairs is not [{ ObjectNumber: 5 }] || partial.Pdf.Span.IndexOf(strong) >= 0)
+            throw new InvalidDataException("An invalid ToUnicode must only refuse the affected font.");
+
+        CheckDifferenceMappings(regular, bold, options);
+    }
+
+    private static void CheckDifferenceMappings(byte[] regular, byte[] bold, PdfCarrierRepairOptions options)
+    {
+        const string text = "BT /F 12 Tf (A) Tj ET";
+        static string Encoded(string differences, string width = "646.5") => Face("Lato", width).Replace("/WinAnsiEncoding",
+            $"<< /BaseEncoding /WinAnsiEncoding /Differences {differences} >>");
+        byte[] mapped = Carrier(Encoded("[65 /B]"), text);
+        foreach (string invalid in new[] { "[65 /unknown]", "[65 /B 200 /uni0041]", "[65 /B /A.alt]", "[65 /0]",
+            "[65 /dalethatafpatah]", "[65 /B 65 /A]", "[255 /B /A]", "[/B]", "[65 66 /B]", "[65 /B 66]",
+            "[]", "[-1 /A]", "[256 /A]", "null", "/B", "99 0 R" })
+            CheckRefusal(Carrier(Encoded(invalid), text),
+                options with { FontResolver = _ => throw new InvalidDataException($"Resolved invalid Differences {invalid}.") },
+                PdfFontEmbeddingStatus.UnsupportedEncoding);
+
+        // Even a matching glyph in another Unicode cmap cannot stand in for the Microsoft BMP mapping.
+        var other = (3, 10, Map12(('B', 'B', 6)));
+        CheckRefusal(mapped, options with { FontResolver = _ => WithCmap(regular, other) }, PdfFontEmbeddingStatus.UnsupportedFont);
+        CheckRefusal(mapped, options with { FontResolver = _ => WithCmap(regular, other, (3, 1, Map4('A', 3))) },
+            PdfFontEmbeddingStatus.IncompatibleMapping);
+        CheckRefusal(mapped, options with { FontResolver = _ => WithCmap(regular, (3, 1, Map4('B', 6)), (3, 1, Map4('B', 3))) },
+            PdfFontEmbeddingStatus.UnsupportedFont);
+        CheckRefusal(mapped, options with { FontResolver = _ => bold }, PdfFontEmbeddingStatus.NameMismatch);
+        CheckRefusal(mapped, options with { FontResolver = _ => Edit(regular, f => Put16(f, Table(f, "OS/2") + 8, 2)) },
+            PdfFontEmbeddingStatus.EmbeddingForbidden);
+        CheckRefusal(Carrier(Encoded("[65 /B]", "677"), text), options, PdfFontEmbeddingStatus.IncompatibleMetrics);
+
+        string withMap = Encoded("[65 /B]").Replace("/FirstChar", "/ToUnicode 6 0 R /FirstChar");
+        foreach (string map in new[] { "1 beginbfchar <41> <0041> endbfchar", "1 beginbfchar <41> <> endbfchar",
+            "1 beginbfchar <41> <00420043> endbfchar", "1 beginbfchar <41> <D800> endbfchar",
+            "1 beginbfchar <0041> <0042> endbfchar", "2 beginbfchar <41> <0041> <41> <0042> endbfchar",
+            "1 begincidchar <41> 65 endcidchar", "1 begincidrange <40> <41> 64 endcidrange",
+            "1 beginbfrange <40> <41> <0041> endbfrange 1 beginbfchar <41> <0042> endbfchar", "/Other usecmap" })
+            CheckRefusal(Carrier(withMap, text, TestPdfFile.Stream(map)), options, PdfFontEmbeddingStatus.IncompatibleMapping);
+        CheckRefusal(Carrier(withMap, text, "<< >>"), options, PdfFontEmbeddingStatus.IncompatibleMapping);
+        CheckRefusal(Carrier(withMap, text, TestPdfFile.Stream("").Replace("/Length", "/UseCMap /Other /Length")),
+            options, PdfFontEmbeddingStatus.IncompatibleMapping);
+        using var excessive = PdfDocument.Open(Carrier(withMap, text,
+            TestPdfFile.Stream("1 beginbfchar <41> <0042> endbfchar 1 beginbfrange <0000> <FFFF> <0000> endbfrange")));
+        try
+        {
+            excessive.RepairPdfA3Carrier(options);
+            throw new InvalidDataException("A per-font refusal hid the ToUnicode mapping limit.");
+        }
+        catch (PdfException error) when (error.Code == PdfErrorCode.LimitExceeded) { }
+
+        // An explicitly named nonbreaking space needs its own mapping, even if the
+        // program has the regular space glyph used by WinAnsi at its duplicate position.
+        CheckRefusal(Carrier(Encoded("[65 /nbspace]", "256"), text),
+            options with { FontResolver = _ => WithCmap(regular, (3, 1, Map4(' ', 2))) }, PdfFontEmbeddingStatus.IncompatibleMapping);
+
+        // An override can fill an otherwise undefined MacRoman slot.
+        string mac = Encoded("[189 /B]").Replace("WinAnsi", "MacRoman").Replace("Char 65", "Char 189");
+        using var overridden = PdfDocument.Open(Carrier(mac, "BT /F 12 Tf <BD> Tj ET"));
+        if (overridden.RepairPdfA3Carrier(options).Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded }])
+            throw new InvalidDataException("The override must take precedence over MacRoman.");
     }
 
     private static void CheckFamilySpaces(byte[] regular, byte[] bold, PdfCarrierRepairOptions options)
@@ -399,9 +501,9 @@ internal static class CarrierFontChecks
             throw new InvalidDataException($"Expected an unmodified carrier and the typed font result {status}.");
     }
 
-    private static byte[] Carrier(string font, string content) => TestPdfFile.Build([
+    private static byte[] Carrier(string font, string content, params string[] extra) => TestPdfFile.Build([
         "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << /F 5 0 R >> >> /Contents 4 0 R >>",
-        TestPdfFile.Stream(content), font
+        TestPdfFile.Stream(content), font, .. extra
     ], version: "1.7");
 }

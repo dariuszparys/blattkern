@@ -30,6 +30,7 @@
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="glyphlist.txt" LogicalName="Blattkern.glyphlist.txt" />
     <InternalsVisibleTo Include="WriterChecks" />
     <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="../../assets/blattkern-icon.png" Pack="true" PackagePath="/" />

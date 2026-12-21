@@ -37,7 +37,7 @@ def prepare_package(work, feed, supplied):
         source = ROOT / "src/Blattkern"
         copied = work / "src/Blattkern"
         copied.mkdir(parents=True)
-        for path in [*source.glob("*.cs"), source / "Blattkern.csproj", source / "README.md"]:
+        for path in [*source.glob("*.cs"), source / "glyphlist.txt", source / "Blattkern.csproj", source / "README.md"]:
             shutil.copy2(path, copied)
         for name in ("LICENSE", "NOTICE"):
             shutil.copy2(ROOT / name, work)

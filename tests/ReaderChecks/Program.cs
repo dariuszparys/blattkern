@@ -35,11 +35,16 @@ if (args is ["--repair-carrier", var carrier, var destination, .. var fonts])
 {
     using var carrierPdf = PdfDocument.Open(carrier);
     var options = CarrierRepairChecks.All;
-    if (fonts is [var path])
-        options = options with { Repairs = options.Repairs | PdfCarrierRepairs.EmbedTrueTypeFonts, FontResolver = _ => File.ReadAllBytes(path) };
+    if (fonts.Length > 0)
+        options = options with
+        {
+            Repairs = options.Repairs | PdfCarrierRepairs.EmbedTrueTypeFonts,
+            FontResolver = name => File.ReadAllBytes(fonts is [var path] ? path :
+                fonts.Single(file => Path.GetFileNameWithoutExtension(file) == name))
+        };
     var result = carrierPdf.RepairPdfA3Carrier(options);
     if (result.Inspection.Findings.Count != 0 || result.AppliedRepairs.Count == 0)
-        throw new InvalidDataException($"Unexpected repair result for {carrier}: {string.Join(", ", result.Inspection.Findings)}");
+        throw new InvalidDataException($"Unexpected repair result for {carrier}: {string.Join(", ", result.Inspection.Findings)} {string.Join(", ", result.Fonts)}");
     File.WriteAllBytes(destination, result.Pdf.ToArray());
     return;
 }

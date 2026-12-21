@@ -45,10 +45,7 @@ public sealed partial class PdfDocument
             var flags = reader.Resolve(descriptor?.Entries.GetValueOrDefault("Flags"));
             long bits = (flags as PdfInteger)?.Value ?? 0;
             if ((bits & 4) != 0) return PdfFontEmbeddingStatus.UnsupportedFont;
-            var encoding = reader.Resolve(font.Entries.GetValueOrDefault("Encoding"));
-            var baseEncoding = (encoding as PdfName)?.Value ?? reader.Name(encoding as PdfDictionary, "BaseEncoding");
-            if (baseEncoding is not ("WinAnsiEncoding" or "MacRomanEncoding") ||
-                encoding is PdfDictionary encodingDictionary && encodingDictionary.Entries.ContainsKey("Differences"))
+            if (PdfSimpleEncoding.ForEmbedding(reader, font) is not { } encoding)
                 return PdfFontEmbeddingStatus.UnsupportedEncoding;
             if (string.IsNullOrEmpty(name)) return PdfFontEmbeddingStatus.NameMismatch;
             var (program, status) = ResolveProgram(name);
@@ -61,7 +58,7 @@ public sealed partial class PdfDocument
                 return PdfFontEmbeddingStatus.NameMismatch;
             if (alias && (flags is not (null or PdfNull or PdfInteger) || !MatchesAliasStyle(descriptor, bits, program.WeightClass)))
                 return PdfFontEmbeddingStatus.NameMismatch;
-            status = CheckCharacters(font, baseEncoding, program, codes);
+            status = CheckCharacters(font, encoding, program, codes);
             if (status != PdfFontEmbeddingStatus.Embedded) return status;
 
             if (!fontStreams.TryGetValue(program, out var file))
@@ -125,7 +122,7 @@ public sealed partial class PdfDocument
             }
         }
 
-        private PdfFontEmbeddingStatus CheckCharacters(PdfDictionary font, string encoding, TrueTypeFont program, HashSet<byte> codes)
+        private PdfFontEmbeddingStatus CheckCharacters(PdfDictionary font, PdfSimpleEncoding encoding, TrueTypeFont program, HashSet<byte> codes)
         {
             try
             {
@@ -142,21 +139,26 @@ public sealed partial class PdfDocument
                 return PdfFontEmbeddingStatus.IncompatibleMetrics;
             }
 
-            var glyphs = new PdfGlyphFont(reader, syntax, font, ref remainingFontMappings);
+            PdfGlyphFont glyphs;
+            try
+            {
+                glyphs = new PdfGlyphFont(reader, syntax, font, ref remainingFontMappings, verifiedEncoding: encoding);
+            }
+            catch (PdfException error) when (encoding.HasDifferences &&
+                error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature)
+            {
+                return PdfFontEmbeddingStatus.IncompatibleMapping;
+            }
             Span<byte> codeBuffer = stackalloc byte[1];
             foreach (byte code in codes.Order())
             {
-                if (code < 32 || code == 127) return PdfFontEmbeddingStatus.IncompatibleMapping;
-                char? text = encoding == "WinAnsiEncoding" ? PdfGlyphFont.WinAnsiCharacter(code) : PdfGlyphFont.MacRomanCharacter(code);
-                if (text is not char character) return PdfFontEmbeddingStatus.IncompatibleMapping;
-                // Annex D.2 uses the space and hyphen glyphs at the duplicate nonbreaking-space and soft-hyphen positions.
-                char glyphCharacter = character switch { '\u00a0' => ' ', '\u00ad' => '-', _ => character };
-                ushort glyph = program.GlyphId(glyphCharacter);
+                if (encoding.Mapping(code) is not { } mapping) return PdfFontEmbeddingStatus.IncompatibleMapping;
+                ushort glyph = program.GlyphId(mapping.Glyph);
                 codeBuffer[0] = code;
                 var encoded = codeBuffer;
                 var original = glyphs.Read(ref encoded);
                 if (glyph == 0 || !original.HasUnicodeMapping || original.Text.Length != 1 ||
-                    (original.Text[0] != character && original.Text[0] != glyphCharacter))
+                    (original.Text[0] != mapping.Text && original.Text[0] != mapping.Glyph))
                     return PdfFontEmbeddingStatus.IncompatibleMapping;
                 double width = 1000.0 * program.AdvanceWidth(glyph) / program.UnitsPerEm;
                 if (Math.Abs(original.Width - width) > 0.5) return PdfFontEmbeddingStatus.IncompatibleMetrics;

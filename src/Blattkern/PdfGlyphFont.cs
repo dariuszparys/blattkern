@@ -167,6 +167,8 @@ internal sealed class PdfGlyphFont
                 }
                 tokens.RequireKeyword(range ? "endbfrange" : "endbfchar");
             }
+            else if (verifyDifferences && token is "begincidchar" or "begincidrange")
+                throw Unsupported("CID mappings in ToUnicode CMaps are unsupported.");
             else if (token == "usecmap") throw Unsupported("Inherited ToUnicode CMaps are unsupported.");
             count = int.TryParse(token, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : -1;
         }

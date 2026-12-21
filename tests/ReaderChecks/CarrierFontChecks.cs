@@ -192,6 +192,7 @@ internal static class CarrierFontChecks
         foreach (string map in new[] { "1 beginbfchar <41> <0041> endbfchar", "1 beginbfchar <41> <> endbfchar",
             "1 beginbfchar <41> <00420043> endbfchar", "1 beginbfchar <41> <D800> endbfchar",
             "1 beginbfchar <0041> <0042> endbfchar", "2 beginbfchar <41> <0041> <41> <0042> endbfchar",
+            "1 begincidchar <41> 65 endcidchar", "1 begincidrange <40> <41> 64 endcidrange",
             "1 beginbfrange <40> <41> <0041> endbfrange 1 beginbfchar <41> <0042> endbfchar", "/Other usecmap" })
             CheckRefusal(Carrier(withMap, text, TestPdfFile.Stream(map)), options, PdfFontEmbeddingStatus.IncompatibleMapping);
         CheckRefusal(Carrier(withMap, text, "<< >>"), options, PdfFontEmbeddingStatus.IncompatibleMapping);

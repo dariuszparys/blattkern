@@ -4,7 +4,7 @@
 
 [Create a PDF/A-3b report](#create-a-report-from-new-pages) with searchable pages, [generated XMP](#standard-pdfa-3b-metadata) and associated source files. The [flow report example](../examples/FlowReport/README.md) includes sample inputs and independent validation commands.
 
-Version 0.7.0 reads direct file specifications, sparse and split initial tables, PyMuPDF’s object-zero variant and unambiguous missing xref stream self-entries. Page evidence preserves empty Unicode mappings and handles Flate inline images before other uses of `EI`. [Reader rules](#reader-rules) · [Independent results](../fixtures/corpus/RESULTS.md) · [TrueType repair changes](#truetype-carrier-repair-in-070)
+Version 0.7.0 reads direct file specifications, sparse and split initial tables, PyMuPDF’s object-zero variant and unambiguous missing xref stream self-entries. Page evidence preserves empty Unicode mappings and handles Flate inline images before other uses of `EI`. [Reader rules](#reader-rules) · [Independent results](../fixtures/corpus/RESULTS.md) · [TrueType carrier repair](#truetype-carrier-repair)
 
 Version 0.6.5 makes inherited page resources explicit in PDF/A-3 updates (6.2.2) and requires a separate line ending between a retained stream's declared data and `endstream` (6.1.7.1). [veraPDF controls and rendering comparisons](../tests/repair_conformance.py)
 
@@ -135,7 +135,7 @@ A requested association writes `/AFRelationship` on the same indirect Filespec t
 - Earlier revisions remain readable, which rules out deletion and redaction by this writer.
 - Append to a linearized input like any other. Its final `startxref` points to the first-page section, so the new section’s `/Prev` is that offset, and `/Size` covers every section. Leave the linearization dictionary untouched. Readers detect the stale `/L`, so the result is a valid PDF that is no longer effectively linearized. PDF/A-3 does not require linearization.
 
-### TrueType carrier repair in 0.7.0
+### TrueType carrier repair
 
 `RepairPdfA3Carrier` resolves each eligible font by its original `/BaseFont` and retains that name in `PdfFontEmbeddingResult`. An exact PostScript match takes precedence. On both paths, an existing descriptor name must match the carrier name or the supplied PostScript name.
 
@@ -147,7 +147,15 @@ After permission, mapping and advance checks, write the program's PostScript nam
 
 Resolve each name once and check each font dictionary independently. Compare program bytes against owned snapshots and share a single `/FontFile2` stream for identical bytes. Limit each response to 8 MiB and parsing to 32 MiB, including unsuccessful parses. Bound all resolver responses to 96 MiB to accommodate the PostScript, spaced and compact spellings while limiting repeated comparisons.
 
-Through 0.6.5, incorrect names and unsupported encodings both returned `IncompatibleMapping`. Callers should now check `NameMismatch` for name or style conflicts and `UnsupportedEncoding` for missing or unsupported encodings, including custom `/Differences`. Character mapping and width failures retain `IncompatibleMapping` and `IncompatibleMetrics` respectively. [Reader checks](../tests/ReaderChecks/CarrierFontChecks.cs) · [Independent PDF/A, text and raster checks](../tests/repair_conformance.py)
+#### Simple font encodings
+
+Require an explicit `/WinAnsiEncoding` or `/MacRomanEncoding`, either directly or as the encoding dictionary's `/BaseEncoding`. Preserve the dictionary and apply its `/Differences` only to that font. For example, `[64 /A /B]` maps 64 to A and 65 to B. The next code, 66, retains its base mapping. Each run starts with an integer from 0 to 255 followed by one or more names. Refuse an empty array, repeated assignments and runs past 255.
+
+Check every name, including unused overrides, against the embedded [Adobe Glyph List 2.0](https://github.com/adobe-type-tools/agl-aglfn/blob/4036a9ca80a62f64f9de4f7321a9a045ad0ecfd6/glyphlist.txt). Accept only exact names for single Unicode BMP characters. Page evidence can also interpret literal characters and `uniXXXX` names, which alone cannot establish list membership. [PDF/A-3 rule 6.2.11.6-2](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-62116-2)
+
+For each used code, select a nonzero glyph through the supplied face's Microsoft Unicode (3,1) format 4 `cmap`. Refuse competing (3,1) format 4 subtables. Check the glyph's advance against the PDF width within 0.5 units per 1,000. Only the base encodings use the duplicate space and hyphen positions. For a font with overrides, require any `/ToUnicode` stream to use unambiguous, one-byte source mappings without inheritance. Each mapped code used in text must agree with the encoding. Never choose a glyph from `/ToUnicode` or rewrite a width.
+
+Through 0.6.5, incorrect names and unsupported encodings both returned `IncompatibleMapping`. Check `NameMismatch` for name or style conflicts and `UnsupportedEncoding` for missing or unsupported encodings, including unverifiable override names. Character mapping and width failures return `IncompatibleMapping` and `IncompatibleMetrics` respectively. [Reader checks](../tests/ReaderChecks/CarrierFontChecks.cs) · [Independent PDF/A, text and raster checks](../tests/repair_conformance.py)
 
 ## 3. Public API
 

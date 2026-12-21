@@ -88,17 +88,32 @@ def cases():
                            "/MissingWidth 321 /Ascent 987 /Descent -213 "
                            "/ItalicAngle 0 /FontBBox [-547 -269 1343 1079] /CapHeight 717 /StemV 90 >>").encode()
         result[name] = ("6.2.11.4.1", objects)
+    # 65 means A in Regular and B in Bold. Both runs also use unmodified base codes.
+    result["differences"] = ("6.2.11.4.1", {
+        7: page.replace(b"/Contents 6 0 R", b"/Contents [6 0 R 26 0 R]"),
+        20: with_entry(dictionary(20), b"/Regular 25 0 R /Bold 27 0 R"),
+        25: b"<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Regular /FirstChar 65 /LastChar 67 "
+            b"/Widths [677 646.5 528] /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /A 67 /eacute] >> >>",
+        26: stream(b"<< >>", b"q BT /Regular 24 Tf 100 100 Td (ABC) Tj /Bold 24 Tf 0 -32 Td (@AC) Tj ET Q\n"),
+        27: b"<< /Type /Font /Subtype /TrueType /BaseFont /Lato-Bold /FirstChar 64 /LastChar 67 "
+            b"/Widths [694.5 658.5 0 661.5] /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [64 /A /B] >> >>",
+    })
     return result
 
 
-def check_font(original, fixed, font, base):
+def check_font(original, fixed, font, base, number):
     # Follow the effective references. The original alias and descriptor remain in the byte prefix.
-    body = subprocess.check_output(["qpdf", "--show-object=25", fixed])
+    body = subprocess.check_output(["qpdf", f"--show-object={number}", fixed])
     assert b"/BaseFont /" + font.stem.encode() + b" " in body, body
     descriptor = re.search(rb"/FontDescriptor (\d+) 0 R", body)[1].decode()
     fields = subprocess.check_output(["qpdf", f"--show-object={descriptor}", fixed])
     assert b"/FontName /" + font.stem.encode() + b" " in fields, fields
-    if base != font.stem:
+    if base == font.stem:
+        # The exact-name fixtures start without descriptors. In qpdf's canonical
+        # dictionary form the new reference should be the only change.
+        before = subprocess.check_output(["qpdf", f"--show-object={number}", original])
+        assert re.sub(rb"/FontDescriptor \d+ 0 R ", b"", body) == before, body
+    else:
         assert b"/FontWeight " + (b"700 " if base.endswith(",Bold") else b"400 ") in fields, fields
         flags = int(re.search(rb"/Flags (\d+)", fields)[1])
         assert bool(flags & (1 << 18)) == base.endswith(",Bold"), fields
@@ -106,15 +121,19 @@ def check_font(original, fixed, font, base):
     program = re.search(rb"/FontFile2 (\d+) 0 R", fields)[1].decode()
     assert subprocess.check_output(["qpdf", f"--show-object={program}", "--filtered-stream-data", fixed]) == font.read_bytes()
 
+
+def check_rendering(original, fixed, fonts):
     # Only the independent renderer resolves a local font for the unembedded baseline.
     config = original.parent / "fonts.conf"
     cache = original.parent / "font-cache"
-    config.write_text(f"<fontconfig><dir>{escape(str(font.parent))}</dir><cachedir>{escape(str(cache))}</cachedir>"
+    config.write_text(f"<fontconfig><dir>{escape(str(ROOT / 'fixtures/fonts'))}</dir><cachedir>{escape(str(cache))}</cachedir>"
                       "<alias><family>Lato-Regular</family><prefer><family>Lato</family></prefer></alias></fontconfig>")
     env = {**os.environ, "FONTCONFIG_FILE": str(config)}
-    pattern = "Lato:style=Bold" if font.stem == "Lato-Bold" else "Lato-Regular"
-    assert Path(subprocess.check_output(["fc-match", "-f", "%{file}", pattern], env=env, text=True)) == font
-    assert str(font) in subprocess.check_output(["pdffonts", "-subst", original], env=env, text=True)
+    substitutions = subprocess.check_output(["pdffonts", "-subst", original], env=env, text=True)
+    for font in fonts:
+        pattern = "Lato:style=Bold" if font.stem == "Lato-Bold" else "Lato-Regular"
+        assert Path(subprocess.check_output(["fc-match", "-f", "%{file}", pattern], env=env, text=True)) == font
+        assert str(font) in substitutions, substitutions
     assert "Lato" not in subprocess.check_output(["pdffonts", "-subst", fixed], env=env, text=True)
     for pdf in original, fixed:
         subprocess.run(["pdftoppm", "-gray", "-r", "144", "-singlefile", pdf, pdf.with_suffix("")], env=env, check=True)
@@ -238,18 +257,28 @@ def main(output):
     for name, (rule, changes) in cases().items():
         original, fixed = (output / f"{name}-{suffix}.pdf" for suffix in ("original", "fixed"))
         original.write_bytes(append_fixture_objects(carrier, changes))
-        font = ROOT / "fixtures/fonts" / (FONT_CASES[name][1] + ".ttf") if name in FONT_CASES else None
+        fonts = []
+        if name in FONT_CASES:
+            fonts = [ROOT / "fixtures/fonts" / (FONT_CASES[name][1] + ".ttf")]
+        elif name == "differences":
+            fonts = [ROOT / "fixtures/fonts" / f"Lato-{style}.ttf" for style in ("Regular", "Bold")]
         subprocess.run(["dotnet", "run", "--project", ROOT / "tests/ReaderChecks", "-c", "Release", "--no-build",
-                        "--", "--repair-carrier", original, fixed, *([font] if font else [])], check=True)
+                        "--", "--repair-carrier", original, fixed, *fonts], check=True)
         assert fixed.read_bytes().startswith(original.read_bytes())
         subprocess.run(["qpdf", "--check", fixed], check=True)
         for args in (["pdftotext", "-layout"], ["qpdf", "--show-object=6", "--raw-stream-data"],
-                     *([["qpdf", "--show-object=26", "--raw-stream-data"]] if font or name == "image" else [])):
+                     *([["qpdf", "--show-object=26", "--raw-stream-data"]] if fonts or name == "image" else [])):
             suffix = ["-"] if args[0] == "pdftotext" else []
             assert subprocess.check_output([*args, original, *suffix]) == subprocess.check_output([*args, fixed, *suffix])
-        if font:
-            check_font(original, fixed, font, FONT_CASES[name][0])
-        if font or name == "image":
+        if fonts:
+            check_rendering(original, fixed, fonts)
+            for number, font in zip((25, 27), fonts):
+                base = FONT_CASES[name][0] if name in FONT_CASES else font.stem
+                check_font(original, fixed, font, base, number)
+        if name == "differences":
+            lines = subprocess.check_output(["pdftotext", fixed, "-"], encoding="utf-8").splitlines()
+            assert "ABé" in lines and "ABC" in lines, lines
+        elif fonts or name == "image":
             assert b"AAA" in subprocess.check_output(["pdftotext", fixed, "-"])
         expected[original.name] = {rule}
         expected[fixed.name] = set()

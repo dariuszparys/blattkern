@@ -1,5 +1,6 @@
 *.pdf binary
 *.ttf binary
+src/Blattkern/glyphlist.txt text eol=lf linguist-vendored
 fixtures/*.xml text eol=lf
 fixtures/*.sha256 text eol=lf
 fixtures/corpus/*.md text eol=lf

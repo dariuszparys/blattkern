@@ -149,7 +149,11 @@ Blattkern first checks for an exact PostScript name. It also accepts a case-sens
 
 When a resolver returns Lato Bold for `Lato,Bold`, the report keeps `Lato,Bold`. The revised font's `/BaseFont` and private descriptor's `/FontName` both become `Lato-Bold`. Blattkern never searches system fonts or synthesizes a style.
 
-This operation supports static, nonsymbolic TrueType fonts with explicit WinAnsi or MacRoman encoding and a Windows Unicode BMP cmap. CID fonts and Type 1 substitution are outside its scope. It checks the Unicode mapping and advance width for the codes used in text. Widths may differ by up to half a thousandth of an em to allow integer rounding.
+This operation supports static, nonsymbolic TrueType fonts with explicit WinAnsi or MacRoman encoding and a Microsoft Unicode (3,1) format 4 `cmap`. CID fonts and Type 1 substitution are outside its scope.
+
+Blattkern preserves each font's `/Differences` array. For example, `[64 /A /B]` makes code 65 print B in that font. Other fonts keep their own encodings. Each override must name a single Unicode BMP character in the Adobe Glyph List, even for an unused code. The list is bundled with the library. Unknown names, repeated codes and names that map to multiple characters prevent embedding.
+
+For every used code, Blattkern checks the supplied glyph, any `/ToUnicode` mapping and the advance width. Widths may differ by up to half a thousandth of an em to allow integer rounding. Repair leaves widths and page content unchanged.
 
 Byte-identical programs share one embedded stream across different names. Each resolver response may contain up to 8 MiB. A repair can parse up to 32 MiB of font data. Reusing an already parsed program costs no additional parsing bytes. All resolver responses together, including repeats, are limited to 96 MiB.
 
@@ -159,8 +163,8 @@ Byte-identical programs share one embedded stream across different names. Each r
 | `EmbeddingForbidden` | The program's permissions prohibit full outline embedding. |
 | `UnsupportedFont` | The PDF font or supplied program is outside the supported TrueType profile. |
 | `NameMismatch` | The name or style differs, or the metadata cannot establish the alias unambiguously. |
-| `UnsupportedEncoding` | The encoding is missing, unsupported or contains `/Differences`. |
-| `IncompatibleMapping` | A used code lacks a matching character or glyph. |
+| `UnsupportedEncoding` | The base encoding is missing or unsupported, or the `/Differences` array cannot be verified. |
+| `IncompatibleMapping` | A used code lacks a matching glyph or the character mapping cannot be verified. |
 | `IncompatibleMetrics` | Widths are missing, malformed or outside the rounding tolerance. |
 
 ## Read page text positions

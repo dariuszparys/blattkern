@@ -14,14 +14,13 @@ internal sealed class PdfGlyphFont
     private readonly List<WidthRange> widths = [];
     private readonly bool composite;
     private readonly double defaultWidth;
-    private readonly string? simpleEncoding;
+    private readonly PdfSimpleEncoding? simpleEncoding;
     private readonly string? standardFont;
-    private readonly Dictionary<int, string?> differences = [];
     private readonly record struct WidthRange(int First, int Last, double Width, double[]? Widths = null);
     internal readonly record struct Glyph(string Text, double Width, bool WordSpace, bool HasUnicodeMapping);
 
     internal PdfGlyphFont(PdfInspectionObjects objects, PdfSyntax syntax, PdfDictionary font, ref int remainingFontMappings,
-        bool allowInvalidToUnicodeText = false)
+        bool allowInvalidToUnicodeText = false, PdfSimpleEncoding? verifiedEncoding = null)
     {
         composite = objects.Name(font, "Subtype") == "Type0";
         if (composite)
@@ -35,9 +34,7 @@ internal sealed class PdfGlyphFont
         }
         else
         {
-            var encoding = objects.Resolve(font.Entries.GetValueOrDefault("Encoding"));
-            simpleEncoding = encoding is PdfName n ? n.Value : objects.Name(encoding as PdfDictionary, "BaseEncoding");
-            if (objects.Get<PdfArray>(encoding as PdfDictionary, "Differences") is { } diff) ReadDifferences(diff);
+            simpleEncoding = verifiedEncoding ?? PdfSimpleEncoding.Read(objects, font);
             var descriptor = objects.Get<PdfDictionary>(font, "FontDescriptor");
             defaultWidth = NumberOr(objects.Resolve(descriptor?.Entries.GetValueOrDefault("MissingWidth")), 0);
             if (objects.Get<PdfArray>(font, "Widths") is { Items.Count: > 0 } w)
@@ -47,8 +44,15 @@ internal sealed class PdfGlyphFont
         widths.Sort((a, b) => a.First.CompareTo(b.First));
         for (int i = 1; i < widths.Count; ++i)
             if (widths[i].First <= widths[i - 1].Last) throw Bad("Overlapping font width ranges.");
-        if (objects.Stream(font.Entries.GetValueOrDefault("ToUnicode")) is { } map)
-            ReadUnicode(objects.Decode(map), syntax, ref remainingFontMappings, allowInvalidToUnicodeText);
+        bool verifyDifferences = verifiedEncoding is { HasDifferences: true };
+        var toUnicode = font.Entries.GetValueOrDefault("ToUnicode");
+        if (objects.Stream(toUnicode) is { } map)
+        {
+            if (verifyDifferences && map.Value is PdfDictionary dictionary && dictionary.Entries.ContainsKey("UseCMap"))
+                throw Unsupported("Inherited ToUnicode CMaps are unsupported.");
+            ReadUnicode(objects.Decode(map), syntax, ref remainingFontMappings, allowInvalidToUnicodeText, verifyDifferences);
+        }
+        else if (verifyDifferences && toUnicode is not (null or PdfNull)) throw Bad("Expected a ToUnicode stream.");
     }
 
     internal Glyph Read(ref Span<byte> bytes)
@@ -57,8 +61,8 @@ internal sealed class PdfGlyphFont
         if (bytes.Length < length) throw Bad("Incomplete font character code.");
         int code = composite ? BinaryPrimitives.ReadUInt16BigEndian(bytes) : bytes[0];
         bytes = bytes[length..];
-        if (!unicode.TryGetValue(code, out string? value) && !composite && !differences.TryGetValue(code, out value))
-            value = SimpleCharacter(code);
+        if (!unicode.TryGetValue(code, out string? value) && simpleEncoding is not null)
+            value = simpleEncoding.Character(code);
         bool hasUnicodeMapping = value is not null;
         value ??= "\uFFFD";
         int lo = 0, hi = widths.Count - 1;
@@ -99,18 +103,8 @@ internal sealed class PdfGlyphFont
         widths.Add(new(first, first + values.Count - 1, 0, result));
     }
 
-    private void ReadDifferences(PdfArray array)
-    {
-        int code = -1;
-        foreach (var item in array.Items)
-        {
-            if (item is PdfInteger { Value: >= 0 and < 256 } position) code = (int)position.Value;
-            else if (code is >= 0 and < 256 && item is PdfName n) differences[code++] = GlyphName(n.Value);
-            else throw Bad("Invalid Differences array.");
-        }
-    }
-
-    private void ReadUnicode(ReadOnlyMemory<byte> data, PdfSyntax shared, ref int remainingMappings, bool allowInvalidToUnicodeText)
+    private void ReadUnicode(ReadOnlyMemory<byte> data, PdfSyntax shared, ref int remainingMappings, bool allowInvalidToUnicodeText,
+        bool verifyDifferences)
     {
         // The CMap prologue is PostScript. Interpret only its bounded bfchar and bfrange blocks.
         // Skip compound values lexically, so a comment or literal string cannot start a block.
@@ -138,6 +132,13 @@ internal sealed class PdfGlyphFont
                     int length = last - first + 1;
                     if (length > 65_536 - unicode.Count || length > remainingMappings) throw PdfPageInterpreter.Limit("Too many ToUnicode mappings.");
                     remainingMappings -= length;
+                    if (verifyDifferences)
+                    {
+                        // Do not let a later entry hide a conflicting mapping for the same byte.
+                        if (width != 1) throw Bad("Expected one-byte ToUnicode source codes.");
+                        for (int code = first; code <= last; code++)
+                            if (unicode.ContainsKey(code)) throw Bad("Duplicate ToUnicode mapping.");
+                    }
                     var dst = tokens.ReadValue();
                     if (range && dst is PdfArray list)
                     {
@@ -201,78 +202,6 @@ internal sealed class PdfGlyphFont
             i += consumed;
         }
         return new string(text);
-    }
-
-    private string? SimpleCharacter(int code)
-    {
-        if (simpleEncoding == "WinAnsiEncoding")
-        {
-            return WinAnsiCharacter(code).ToString();
-        }
-        if (simpleEncoding == "MacRomanEncoding") return MacRomanCharacter(code)?.ToString();
-        if (code is >= 32 and <= 126) return ((char)code).ToString();
-        throw Unsupported("Missing Unicode mapping for a non-ASCII simple font character.");
-    }
-
-    internal static char WinAnsiCharacter(int code)
-    {
-        const string high = "€•‚ƒ„…†‡ˆ‰Š‹Œ•Ž••‘’“”•–—˜™š›œ•žŸ";
-        return code is >= 128 and <= 159 ? high[code - 128] : (char)code;
-    }
-
-    internal static char? MacRomanCharacter(int code)
-    {
-        // ISO 32000-1 Annex D.2. The Mac OS extensions in table 115 are undefined in PDF MacRoman.
-        const string high = "ÄÅÇÉÑÖÜáàâäãåçéè" + "êëíìîïñóòôöõúùûü" +
-            "†°¢£§•¶ß®©™´¨\0ÆØ" + "\0±\0\0¥µ\0\0\0\0\0ªº\0æø" +
-            "¿¡¬\0ƒ\0\0«»…\u00a0ÀÃÕŒœ" + "–—“”‘’÷\0ÿŸ⁄¤‹›ﬁﬂ" +
-            "‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ" + "\0ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
-        if (code < 128) return code is >= 32 and < 127 ? (char)code : null;
-        char value = high[code - 128];
-        return value == '\0' ? null : value;
-    }
-
-    private static string? GlyphName(string name)
-    {
-        if (name.Length == 1) return name;
-        if (name.Length == 7 && name.StartsWith("uni", StringComparison.Ordinal) &&
-            ushort.TryParse(name.AsSpan(3), System.Globalization.NumberStyles.HexNumber, null, out var c)) return ((char)c).ToString();
-        return name switch
-        {
-            "space" => " ",
-            "period" => ".",
-            "comma" => ",",
-            "colon" => ":",
-            "semicolon" => ";",
-            "hyphen" => "-",
-            "endash" => "–",
-            "emdash" => "—",
-            "slash" => "/",
-            "less" => "<",
-            "greater" => ">",
-            "equal" => "=",
-            "zero" => "0",
-            "one" => "1",
-            "two" => "2",
-            "three" => "3",
-            "four" => "4",
-            "five" => "5",
-            "six" => "6",
-            "seven" => "7",
-            "eight" => "8",
-            "nine" => "9",
-            "Euro" => "€",
-            "germandbls" => "ß",
-            "fi" => "ﬁ",
-            "fl" => "ﬂ",
-            "adieresis" => "ä",
-            "odieresis" => "ö",
-            "udieresis" => "ü",
-            "Adieresis" => "Ä",
-            "Odieresis" => "Ö",
-            "Udieresis" => "Ü",
-            _ => null
-        };
     }
 
     private static double StandardWidth(string name, int code)

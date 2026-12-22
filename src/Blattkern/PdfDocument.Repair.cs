@@ -20,6 +20,23 @@ public sealed partial class PdfDocument
         PdfWriteProtection.Check(index, syntax, options.Repairs.HasFlag(PdfCarrierRepairs.Actions) ? fieldsWithAdditionalActions : null);
         var plan = new CarrierRepairPlan(this, syntax, options, fieldsWithAdditionalActions);
         plan.Build();
+        if (!plan.CorrectsWidths) return ApplyRepairs(plan, syntax, cancellationToken);
+        try
+        {
+            plan.RepositionText();
+            return ApplyRepairs(plan, syntax, cancellationToken);
+        }
+        catch (PdfException error) when (error.Code == PdfErrorCode.LimitExceeded) { }
+        // Each corrected glyph adds an adjustment to its stream, and the result must stay readable within
+        // the limits of this document. Refuse the corrections and keep the other repairs.
+        using var retry = CreateSyntax(cancellationToken);
+        var uncorrected = new CarrierRepairPlan(this, retry, options, fieldsWithAdditionalActions, plan);
+        uncorrected.Build();
+        return ApplyRepairs(uncorrected, retry, cancellationToken);
+    }
+
+    private PdfCarrierRepairResult ApplyRepairs(CarrierRepairPlan plan, PdfSyntax syntax, CancellationToken cancellationToken)
+    {
         if (plan.Objects.Count == 0)
             return new(syntax.ReadBytes(0, checked((int)syntax.Length)), plan.Applied.AsReadOnly(), InspectPdfA3Carrier(cancellationToken)) { Fonts = plan.Fonts.AsReadOnly() };
 
@@ -30,8 +47,9 @@ public sealed partial class PdfDocument
         return new(bytes, plan.Applied.AsReadOnly(), updated.InspectPdfA3Carrier(cancellationToken)) { Fonts = plan.Fonts.AsReadOnly() };
     }
 
+    // With an earlier plan, reuse its resolved programs and refuse every width correction.
     private sealed partial class CarrierRepairPlan(PdfDocument document, PdfSyntax syntax, PdfCarrierRepairOptions options,
-        HashSet<PdfRef?> fieldsWithAdditionalActions)
+        HashSet<PdfRef?> fieldsWithAdditionalActions, CarrierRepairPlan? exceeded = null)
     {
         internal readonly Dictionary<PdfRef, PdfWriteObject> Objects = [];
         internal readonly List<PdfAppliedRepair> Applied = [];
@@ -46,7 +64,7 @@ public sealed partial class PdfDocument
         {
             if (options.Repairs == PdfCarrierRepairs.None) return;
             var usage = options.Repairs.HasFlag(PdfCarrierRepairs.EmbedTrueTypeFonts) ? new Dictionary<PdfRef, HashSet<byte>>() : null;
-            if (options.Repairs.HasFlag(PdfCarrierRepairs.CorrectTrueTypeWidths)) textUses = new();
+            if (options.Repairs.HasFlag(PdfCarrierRepairs.CorrectTrueTypeWidths)) textUses = new() { RefusesAll = exceeded is not null };
             new PdfA3ContentInspector(reader, (r, page, kind) => locations.TryAdd(r, (page, kind)), usage, textUses).CheckPages();
             foreach (var reference in reader.LiveReferences())
             {

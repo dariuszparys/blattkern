@@ -204,11 +204,14 @@ A font is corrected completely or not at all. `UnsupportedWidthCorrection` leave
 - A Type 3 glyph procedure draws text with the font.
 - The stream that draws the text also declares another role, such as an image or an embedded file.
 
-Blattkern refuses every correction in the document when it cannot account for all text:
+Blattkern refuses every correction in the document when it cannot account for all text or the result exceeds a limit:
 
 - A content stream uses LZW or external data, a form draws itself, or an XObject is neither an image nor a form.
 - An annotation has appearances other than the normal one, or an annotation type that PDF/A forbids has an appearance.
 - The content has an unmatched `Q`, or a `Tf`, `gs`, `Do` or `scn` operator with unexpected operands. PDF readers resolve these differently.
+- Text uses a font name that its resources do not define, or the content names an undefined graphics state, XObject or pattern. Some PDF readers search the resources of the enclosing page.
+- A Type 3 font has no resources of its own, and one of its glyph procedures selects a font, graphics state, XObject or pattern by name.
+- The corrected carrier exceeds a [parser or size limit](#limits-and-errors). Each corrected glyph adds up to two parsed values. A document with more than about 100,000 corrected glyphs needs a higher `MaximumParsedValues` when you open it.
 
 ## Read page text positions
 

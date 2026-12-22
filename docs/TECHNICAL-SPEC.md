@@ -176,11 +176,14 @@ Correct a font completely or not at all. Return `UnsupportedWidthCorrection` and
 - A Type 3 glyph procedure draws with the font. Inspection interprets a glyph procedure once per font.
 - The stream that draws the text declares another role through a `/Type` other than `/XObject` or `/Pattern`, or a `/Subtype` other than `/Form`. Examples are an image and an embedded file.
 
-Refuse every correction in the document when content stays uninterpreted or PDF readers can resolve the selected font differently:
+Refuse every correction in the document when content stays uninterpreted, PDF readers can resolve the selected font differently or the result exceeds a limit:
 
 - A content stream that uses LZW or external data, a form that draws itself, or an XObject stream that is neither an image nor a form.
 - An annotation with appearances other than `/N`, or an appearance on an annotation type that PDF/A forbids.
 - An unmatched `Q`, or a `Tf`, `gs`, `Do` or `scn` operator whose operands differ from the ones it defines.
+- Text shown without a font that the current resources define, or a `gs`, `Do` or `scn` name that they do not define. Some readers search the resources of the enclosing page.
+- A glyph procedure of a Type 3 font without `/Resources` that selects a font, graphics state, XObject or pattern by name. The name resolves on the page that shows the glyph (ISO 32000-1, Table 112), and inspection interprets the procedure for the first such page only.
+- A corrected carrier that exceeds a [resource limit](#4-resource-limits-and-privacy). Each corrected glyph adds up to two parsed values, and the result must pass inspection under the `MaximumParsedValues` of the open document. Plan the repair again without corrections, so the other repairs still apply. Reuse the resolved programs instead of calling the font resolver again.
 
 Record `CorrectTrueTypeWidths` in `AppliedRepairs` for each corrected font dictionary and for each replaced stream with its first page. List in `WidthCorrectedPages` the pages on which text of the font was repositioned. [Reader checks](../tests/ReaderChecks/CarrierWidthChecks.cs) · [veraPDF controls and raster comparison](../tests/repair_conformance.py)
 

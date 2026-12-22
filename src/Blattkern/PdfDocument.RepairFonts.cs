@@ -14,13 +14,15 @@ public sealed partial class PdfDocument
         private int remainingResolverBytes = 3 * PdfDocumentBuilder.MaxTotalFontBytes;
         private int remainingProgramBytes = PdfDocumentBuilder.MaxTotalFontBytes;
         private int remainingFontMappings = 1_000_000;
-        private readonly Dictionary<string, (TrueTypeFont? Font, PdfFontEmbeddingStatus Status)> supplied = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (TrueTypeFont? Font, PdfFontEmbeddingStatus Status)> supplied =
+            exceeded?.supplied ?? new(StringComparer.Ordinal);
         private readonly Dictionary<ReadOnlyMemory<byte>, TrueTypeFont> parsedPrograms = new(FontBytesComparer);
         private readonly Dictionary<TrueTypeFont, PdfRef> fontStreams = [];
         // Set when the caller permits width correction. Each entry holds the TJ number per corrected code.
         private PdfWidthCorrection? textUses;
         private readonly Dictionary<PdfRef, string?[]> glyphOffsets = [];
         private sealed record WidthFix(PdfArray Widths, string?[] Offsets);
+        internal bool CorrectsWidths => glyphOffsets.Count != 0;
 
         private static readonly IEqualityComparer<ReadOnlyMemory<byte>> FontBytesComparer =
             EqualityComparer<ReadOnlyMemory<byte>>.Create((x, y) => x.Span.SequenceEqual(y.Span), bytes =>
@@ -40,11 +42,10 @@ public sealed partial class PdfDocument
                 var status = EmbedFont(reference, font, name, codes);
                 Fonts.Add(new(name ?? "(unnamed)", reference.Number, reference.Generation, locations[reference].Page, status));
             }
-            if (glyphOffsets.Count != 0) RepositionText();
         }
 
         // Every stream that shows a corrected code is replaced as a whole, so no use keeps the old advance.
-        private void RepositionText()
+        internal void RepositionText()
         {
             var pages = new Dictionary<PdfRef, SortedSet<int>>();
             foreach (var revision in textUses!.Revise(glyphOffsets, syntax.Cancellation))

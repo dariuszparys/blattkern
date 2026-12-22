@@ -77,6 +77,9 @@ internal static class CarrierWidthChecks
         CheckLongRun(options);
         CheckRandomContent(options);
         CheckRefusals(sample, options);
+        CheckUnresolvedNames(options);
+        CheckGlyphProcedures(options);
+        CheckParserLimit(sample);
     }
 
     private static string Face(string name, params (int Code, string Width)[] declared)
@@ -439,6 +442,79 @@ internal static class CarrierWidthChecks
         // The adjustment is exact only for a declared width with a bounded number of digits.
         foreach (string width in new[] { new string('9', 40) + ".5", "-79228162514264337593543950335.0", "1000000000", "693.0000000000000000001" })
             Refuse(CarrierFontChecks.Carrier(Wrong.Replace(" 693 ", $" {width} "), text), options, PdfFontEmbeddingStatus.IncompatibleMetrics);
+    }
+
+    // Some readers look a missing name up in the resources of the enclosing page, or keep the previous font.
+    private static void CheckUnresolvedNames(PdfCarrierRepairOptions options)
+    {
+        const string text = "BT 10 80 Td /F 12 Tf (A) Tj ET";
+        string bare = Form("BT /F 12 Tf (AB) Tj ET").Replace("/Length", "/Resources << /Font << >> >> /Length");
+        Refuse(TwoFonts($"{text} /X Do", bare), options, PdfFontEmbeddingStatus.UnsupportedWidthCorrection);
+        foreach (string content in new[] { $"{text} /Missing Do", $"/Missing gs {text}", $"/Pattern cs /Missing scn {text}",
+            $"BT (A) Tj ET {text}", $"{text} BT /Missing 12 Tf [(A)] TJ ET" })
+            Refuse(CarrierFontChecks.Carrier(Wrong, content), options, PdfFontEmbeddingStatus.UnsupportedWidthCorrection);
+
+        // A missing name that no text uses cannot change what a reader draws. The page reader rejects it.
+        using var unused = PdfDocument.Open(CarrierFontChecks.Carrier(Wrong, $"/Missing 12 Tf {text}"));
+        if (unused.RepairPdfA3Carrier(options).Fonts is not [{ Status: PdfFontEmbeddingStatus.Embedded, WidthCorrectedPages: [1] }])
+            throw new InvalidDataException("An unused font name prevented a width correction.");
+    }
+
+    // Without its own resources a Type 3 font looks names up on the page that shows the glyph.
+    private static void CheckGlyphProcedures(PdfCarrierRepairOptions options)
+    {
+        static byte[] Document(string procedure, string firstFont) => TestPdfFile.Build(["<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 2 /Kids [3 0 R 8 0 R] >>",
+            $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F {firstFont} /T 6 0 R >> >> /Contents 9 0 R >>",
+            TestPdfFile.Stream("BT 10 80 Td /T 12 Tf (a) Tj /F 12 Tf (AB) Tj ET"), Wrong,
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 7 0 R >> " +
+                "/Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] >>",
+            TestPdfFile.Stream(procedure),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F 5 0 R /T 6 0 R >> >> /Contents 4 0 R >>",
+            TestPdfFile.Stream("BT 10 80 Td /T 12 Tf (a) Tj ET")], version: "1.7");
+
+        // The first page selects another font under the name that draws with font 5 on the second page.
+        Refuse(Document("1000 0 d0 BT /F 500 Tf (AB) Tj ET", Right), options, PdfFontEmbeddingStatus.UnsupportedWidthCorrection);
+
+        // A procedure that names no resource draws the same on every page.
+        var original = Document("1000 0 0 0 750 750 d1 0 0 750 750 re f", "5 0 R");
+        var result = Repair(original, options, "a Type 3 font without resources");
+        if (result.Fonts is not [{ ObjectNumber: 5, Status: PdfFontEmbeddingStatus.Embedded, WidthCorrectedPages: [2] }] ||
+            !Contains(Revision(result, original), "/T 12 Tf (a) Tj /F 12 Tf [(A) -16 (B)] TJ ET"))
+            throw new InvalidDataException("Expected a correction beside a Type 3 font without resources.");
+    }
+
+    // Two parsed values for each corrected glyph can exceed the limit that the original stays within.
+    private static void CheckParserLimit(byte[] sample)
+    {
+        byte[] original = TestPdfFile.Build(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F 5 0 R /G 6 0 R >> >> /Contents 4 0 R /Annots [7 0 R] >>",
+            TestPdfFile.Stream($"BT 10 80 Td /F 0.1 Tf ({new string('A', 2000)}) Tj /G 12 Tf (AB) Tj ET"), Wrong, Right,
+            "<< /Type /Annot /Subtype /Link /Rect [0 0 20 20] /F 0 >>"], version: "1.7");
+        int calls = 0;
+        var options = new PdfCarrierRepairOptions
+        {
+            Repairs = Correct | PdfCarrierRepairs.AnnotationPrintFlag,
+            FontResolver = _ => { calls++; return sample; }
+        };
+        var limits = new PdfOpenOptions { MaximumParsedValues = 3000 };
+        using var pdf = PdfDocument.Open(original, options: limits);
+        var result = pdf.RepairPdfA3Carrier(options);
+        // The refusal leaves the text alone and keeps the other font and the other repair.
+        if (result.Fonts is not [{ ObjectNumber: 5, Status: PdfFontEmbeddingStatus.UnsupportedWidthCorrection, WidthCorrectedPages: [] },
+                { ObjectNumber: 6, Status: PdfFontEmbeddingStatus.Embedded, WidthCorrectedPages: [] }] || calls != 1 ||
+            result.AppliedRepairs is not [{ Kind: PdfCarrierRepairs.AnnotationPrintFlag, ObjectNumber: 7 },
+                { Kind: PdfCarrierRepairs.EmbedTrueTypeFonts, ObjectNumber: 6 }] ||
+            !result.Pdf.Span.StartsWith(original) || Contains(Revision(result, original), " TJ"))
+            throw new InvalidDataException($"Expected a refused correction beside the other repairs: {string.Join(", ", result.Fonts)}, {calls} calls.");
+        using var repaired = PdfDocument.Open(result.Pdf, options: limits);
+        if (!repaired.ReadPageEvidence().Single().Glyphs.SequenceEqual(pdf.ReadPageEvidence().Single().Glyphs))
+            throw new InvalidDataException("A correction refused for the parser limit changed glyph evidence.");
+
+        // The default limit has room for the same correction.
+        if (Repair(original, options, "a correction within the default limit").Fonts[0] is not
+            { Status: PdfFontEmbeddingStatus.Embedded, WidthCorrectedPages: [1] })
+            throw new InvalidDataException("Expected the correction within the default parser limit.");
     }
 
     private static void Refuse(byte[] original, PdfCarrierRepairOptions options, PdfFontEmbeddingStatus status)

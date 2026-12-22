@@ -37,10 +37,11 @@ internal sealed class PdfWidthCorrection
     private readonly Dictionary<PdfRef, Stream> streams = [];
     private readonly HashSet<PdfRef> refused = [];
 
-    /// <summary>The walk skipped content that may draw text, so no font can be corrected.</summary>
-    internal bool HasUninterpretedContent { get; set; }
+    /// <summary>No font can be corrected. The walk left out content that may draw text, or an earlier
+    /// correction of this document exceeded a limit.</summary>
+    internal bool RefusesAll { get; set; }
 
-    internal bool IsRefused(PdfRef font) => HasUninterpretedContent || refused.Contains(font);
+    internal bool IsRefused(PdfRef font) => RefusesAll || refused.Contains(font);
     internal void Refuse(PdfRef font) => refused.Add(font);
     internal Visit Begin(ReadOnlyMemory<byte> content, IReadOnlyList<Part> parts) => new(content, parts);
 
@@ -54,7 +55,7 @@ internal sealed class PdfWidthCorrection
             refused.Add(font);
             return;
         }
-        if (!correctable || !ShowsGlyph(operands[^1])) return;
+        if (!correctable || !ShowsGlyph(operands)) return;
         int low = 0, high = visit.Parts.Count - 1, index = -1;
         while (low <= high)
         {
@@ -117,9 +118,9 @@ internal sealed class PdfWidthCorrection
             entries.GetValueOrDefault("Subtype") is null or PdfName { Value: "Form" };
     }
 
-    private static bool ShowsGlyph(PdfValue operand) => operand is PdfArray array
+    internal static bool ShowsGlyph(IReadOnlyList<PdfValue> operands) => operands.Any(operand => operand is PdfArray array
         ? array.Items.Any(item => item is PdfString { Bytes.Length: > 0 })
-        : operand is PdfString { Bytes.Length: > 0 };
+        : operand is PdfString { Bytes.Length: > 0 });
 
     private static bool IsNumber(PdfValue value) => value is PdfInteger or PdfReal { Lexeme: not null };
 

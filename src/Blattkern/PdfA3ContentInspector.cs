@@ -55,6 +55,8 @@ internal sealed partial class PdfA3ContentInspector
     private readonly PdfWidthCorrection? textUses;
     private PdfWidthCorrection.Visit? visit;
     private bool inGlyphProcedure;
+    // The glyph procedures of a Type 3 font without /Resources resolve names on the page that shows the glyph.
+    private bool usesPageResources;
 
     internal PdfA3ContentInspector(PdfInspectionObjects objects, Action<PdfRef, int, PdfPageObjectKind>? locate = null,
         Dictionary<PdfRef, HashSet<byte>>? fontsToEmbed = null, PdfWidthCorrection? textUses = null)
@@ -364,13 +366,16 @@ internal sealed partial class PdfA3ContentInspector
         }
         var selected = selectedFont;
         var saved = savedFonts;
+        bool borrowed = usesPageResources;
         if (!inheritTextState) selectedFont = default;
         savedFonts = [];
         try
         {
             if (_objects.Stream(token) is not { } form) return;
             var dictionary = (PdfDictionary)form.Value;
-            var resources = _objects.Dictionary(dictionary.Entries.GetValueOrDefault("Resources")) ?? parentResources;
+            var ownResources = _objects.Dictionary(dictionary.Entries.GetValueOrDefault("Resources"));
+            var resources = ownResources ?? parentResources;
+            if (ownResources is not null) usesPageResources = false;
             CheckGroup(dictionary, resources);
             ScanStream(form, resources, depth + 1);
         }
@@ -379,6 +384,7 @@ internal sealed partial class PdfA3ContentInspector
             // A shared form can draw with a different inherited font on each invocation.
             selectedFont = selected;
             savedFonts = saved;
+            usesPageResources = borrowed;
             _activeStreams.Remove(reference);
         }
     }
@@ -397,10 +403,11 @@ internal sealed partial class PdfA3ContentInspector
         };
     }
 
-    // Width correction replaces every use of a font. Content this walk leaves out could still draw with it.
+    // Width correction replaces every use of a font. Content this walk leaves out, or a name it cannot
+    // resolve, could still draw with it.
     private void LeaveUninterpreted()
     {
-        if (textUses is not null) textUses.HasUninterpretedContent = true;
+        if (textUses is not null) textUses.RefusesAll = true;
     }
 
     private bool SkipStream(PdfIndirect stream)
@@ -432,7 +439,10 @@ internal sealed partial class PdfA3ContentInspector
 
     private void RecordText(string operation, IReadOnlyList<PdfValue> operands, int start, int end)
     {
-        if (visit is null || selectedFont.Font is not PdfRef font) return;
+        if (visit is null) return;
+        // Some readers look a missing name up in enclosing resources or keep the previous font.
+        if (selectedFont.Font is null && PdfWidthCorrection.ShowsGlyph(operands)) LeaveUninterpreted();
+        if (selectedFont.Font is not PdfRef font) return;
         // A glyph procedure is interpreted once, for the first page that uses its font.
         if (inGlyphProcedure) textUses!.Refuse(font);
         else textUses!.Add(visit, start, end, font, operation, operands, _unembeddedCodes.ContainsKey(font));
@@ -442,6 +452,10 @@ internal sealed partial class PdfA3ContentInspector
         int start, int end)
     {
         var name = operands.Count > 0 ? operands[^1] as PdfName : null;
+        // This walk enters a glyph procedure once, with the resources of the first page that uses its font.
+        // On another page the same name can select another font or draw other content.
+        if (usesPageResources && operation is "Tf" or "gs" or "Do" or "scn" or "SCN" && operands.Any(operand => operand is PdfName))
+            LeaveUninterpreted();
         switch (operation)
         {
             case "q":
@@ -591,6 +605,7 @@ internal sealed partial class PdfA3ContentInspector
         var dictionary = _objects.Dictionary(token);
         if (dictionary is null)
         {
+            LeaveUninterpreted();
             return;
         }
 
@@ -618,6 +633,7 @@ internal sealed partial class PdfA3ContentInspector
     {
         if (_objects.Stream(token) is not { } xobject)
         {
+            LeaveUninterpreted();
             return;
         }
 
@@ -664,21 +680,24 @@ internal sealed partial class PdfA3ContentInspector
         var font = _objects.Dictionary(token);
         if (font is null)
         {
+            LeaveUninterpreted();
             return;
         }
 
         var subtype = _objects.Name(font, "Subtype");
         if (subtype == "Type3")
         {
-            var fontResources = _objects.Dictionary(font.Entries.GetValueOrDefault("Resources")) ?? resources;
-            bool nested = inGlyphProcedure;
+            var ownResources = _objects.Dictionary(font.Entries.GetValueOrDefault("Resources"));
+            var fontResources = ownResources ?? resources;
+            var (nested, borrowed) = (inGlyphProcedure, usesPageResources);
             inGlyphProcedure = true;
+            usesPageResources = ownResources is null;
             foreach (var glyph in _objects.Dictionary(font.Entries.GetValueOrDefault("CharProcs"))?.Entries.Values ?? [])
             {
                 ScanForm(glyph, fontResources, depth + 1);
             }
 
-            inGlyphProcedure = nested;
+            (inGlyphProcedure, usesPageResources) = (nested, borrowed);
             return;
         }
 
@@ -719,6 +738,7 @@ internal sealed partial class PdfA3ContentInspector
         var state = _objects.Dictionary(token);
         if (state is null)
         {
+            LeaveUninterpreted();
             return;
         }
 

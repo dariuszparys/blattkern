@@ -14,9 +14,15 @@ public sealed partial class PdfDocument
         private int remainingResolverBytes = 3 * PdfDocumentBuilder.MaxTotalFontBytes;
         private int remainingProgramBytes = PdfDocumentBuilder.MaxTotalFontBytes;
         private int remainingFontMappings = 1_000_000;
-        private readonly Dictionary<string, (TrueTypeFont? Font, PdfFontEmbeddingStatus Status)> supplied = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (TrueTypeFont? Font, PdfFontEmbeddingStatus Status)> supplied =
+            exceeded?.supplied ?? new(StringComparer.Ordinal);
         private readonly Dictionary<ReadOnlyMemory<byte>, TrueTypeFont> parsedPrograms = new(FontBytesComparer);
         private readonly Dictionary<TrueTypeFont, PdfRef> fontStreams = [];
+        // Set when the caller permits width correction. Each entry holds the TJ number per corrected code.
+        private PdfWidthCorrection? textUses;
+        private readonly Dictionary<PdfRef, string?[]> glyphOffsets = [];
+        private sealed record WidthFix(PdfArray Widths, string?[] Offsets);
+        internal bool CorrectsWidths => glyphOffsets.Count != 0;
 
         private static readonly IEqualityComparer<ReadOnlyMemory<byte>> FontBytesComparer =
             EqualityComparer<ReadOnlyMemory<byte>>.Create((x, y) => x.Span.SequenceEqual(y.Span), bytes =>
@@ -36,6 +42,42 @@ public sealed partial class PdfDocument
                 var status = EmbedFont(reference, font, name, codes);
                 Fonts.Add(new(name ?? "(unnamed)", reference.Number, reference.Generation, locations[reference].Page, status));
             }
+        }
+
+        // Every stream that shows a corrected code is replaced as a whole, so no use keeps the old advance.
+        internal void RepositionText()
+        {
+            var pages = new Dictionary<PdfRef, SortedSet<int>>();
+            foreach (var revision in textUses!.Revise(glyphOffsets, syntax.Cancellation))
+            {
+                var reference = revision.Reference;
+                var original = Objects.TryGetValue(reference, out var previous) ? previous.Value : reader.Indirect(reference).Value;
+                var fields = new Dictionary<string, PdfValue>(((PdfDictionary)original).Entries);
+                fields.Remove("Filter");
+                fields.Remove("DecodeParms");
+                fields.Remove("DL");
+                byte[] content = revision.Content, encoded = new byte[content.Length];
+                int length = PdfFlate.Encode(content, encoded);
+                const string filter = " /Filter /FlateDecode";
+                ReadOnlyMemory<byte> data = content;
+                if (length > 0 && length + filter.Length < content.Length)
+                {
+                    fields["Filter"] = new PdfName("FlateDecode");
+                    data = encoded.AsMemory(0, length);
+                }
+                if (data.Length > remainingCopyBytes) throw new PdfException(PdfErrorCode.LimitExceeded, "Repaired streams exceed the output limit.");
+                remainingCopyBytes -= data.Length;
+                Objects[reference] = new(reference, new PdfDictionary(fields), data);
+                Applied.Add(new(PdfCarrierRepairs.CorrectTrueTypeWidths, reference.Number, reference.Generation, revision.Pages.Min()));
+                foreach (var font in revision.Fonts)
+                {
+                    if (!pages.TryGetValue(font, out var used)) pages.Add(font, used = []);
+                    used.UnionWith(revision.Pages);
+                }
+            }
+            for (int i = 0; i < Fonts.Count; i++)
+                if (pages.TryGetValue(new PdfRef(Fonts[i].ObjectNumber, Fonts[i].Generation), out var corrected))
+                    Fonts[i] = Fonts[i] with { WidthCorrectedPages = corrected.ToArray() };
         }
 
         private PdfFontEmbeddingStatus EmbedFont(PdfRef reference, PdfDictionary font, string? name, HashSet<byte> codes)
@@ -58,8 +100,9 @@ public sealed partial class PdfDocument
                 return PdfFontEmbeddingStatus.NameMismatch;
             if (alias && (flags is not (null or PdfNull or PdfInteger) || !MatchesAliasStyle(descriptor, bits, program.WeightClass)))
                 return PdfFontEmbeddingStatus.NameMismatch;
-            status = CheckCharacters(font, encoding, program, codes);
+            status = CheckCharacters(font, encoding, program, codes, out var fix);
             if (status != PdfFontEmbeddingStatus.Embedded) return status;
+            if (fix is not null && textUses!.IsRefused(reference)) return PdfFontEmbeddingStatus.UnsupportedWidthCorrection;
 
             if (!fontStreams.TryGetValue(program, out var file))
             {
@@ -71,8 +114,14 @@ public sealed partial class PdfDocument
             var fields = Objects.TryGetValue(reference, out var previous) ? ((PdfDictionary)previous.Value).Entries : font.Entries;
             var embedded = new Dictionary<string, PdfValue>(fields) { ["FontDescriptor"] = AddFontObject(updated) };
             if (alias) embedded["BaseFont"] = new PdfName(postScriptName);
+            if (fix is not null) embedded["Widths"] = fix.Widths;
             Objects[reference] = new(reference, new PdfDictionary(embedded));
             Record(reference, PdfCarrierRepairs.EmbedTrueTypeFonts);
+            if (fix is not null)
+            {
+                glyphOffsets.Add(reference, fix.Offsets);
+                Record(reference, PdfCarrierRepairs.CorrectTrueTypeWidths);
+            }
             return PdfFontEmbeddingStatus.Embedded;
         }
 
@@ -122,8 +171,12 @@ public sealed partial class PdfDocument
             }
         }
 
-        private PdfFontEmbeddingStatus CheckCharacters(PdfDictionary font, PdfSimpleEncoding encoding, TrueTypeFont program, HashSet<byte> codes)
+        private PdfFontEmbeddingStatus CheckCharacters(PdfDictionary font, PdfSimpleEncoding encoding, TrueTypeFont program,
+            HashSet<byte> codes, out WidthFix? fix)
         {
+            fix = null;
+            int firstCode;
+            PdfArray declared;
             try
             {
                 if (reader.Get<PdfInteger>(font, "FirstChar") is not { Value: >= 0 and <= 255 } first ||
@@ -133,6 +186,8 @@ public sealed partial class PdfDocument
                     return PdfFontEmbeddingStatus.IncompatibleMetrics;
                 foreach (var width in widths.Items)
                     if (reader.Resolve(width) is not (PdfInteger or PdfReal)) return PdfFontEmbeddingStatus.IncompatibleMetrics;
+                firstCode = (int)first.Value;
+                declared = widths;
             }
             catch (PdfException error) when (error.Code == PdfErrorCode.MalformedPdf)
             {
@@ -150,6 +205,8 @@ public sealed partial class PdfDocument
                 return PdfFontEmbeddingStatus.IncompatibleMapping;
             }
             Span<byte> codeBuffer = stackalloc byte[1];
+            PdfValue[]? corrected = null;
+            string?[]? offsets = null;
             foreach (byte code in codes.Order())
             {
                 if (encoding.Mapping(code) is not { } mapping) return PdfFontEmbeddingStatus.IncompatibleMapping;
@@ -161,10 +218,32 @@ public sealed partial class PdfDocument
                     (original.Text[0] != mapping.Text && original.Text[0] != mapping.Glyph))
                     return PdfFontEmbeddingStatus.IncompatibleMapping;
                 double width = 1000.0 * program.AdvanceWidth(glyph) / program.UnitsPerEm;
-                if (Math.Abs(original.Width - width) > 0.5) return PdfFontEmbeddingStatus.IncompatibleMetrics;
+                if (Math.Abs(original.Width - width) <= 0.5) continue;
+                // Without permission a single width refuses the font. With it, later codes are still verified.
+                if (textUses is null || !TryExact(reader.Resolve(declared.Items[code - firstCode]), out decimal previous))
+                    return PdfFontEmbeddingStatus.IncompatibleMetrics;
+                // Round like the page writer. The adjustment then restores the declared advance exactly.
+                decimal advance = decimal.Round(1000m * program.AdvanceWidth(glyph) / program.UnitsPerEm, 6, MidpointRounding.ToEven);
+                (corrected ??= [.. declared.Items])[code - firstCode] = Number(advance);
+                (offsets ??= new string?[256])[code] =
+                    (advance - previous).ToString("0.############################", CultureInfo.InvariantCulture);
             }
+            if (corrected is not null) fix = new(new PdfArray(corrected), offsets!);
             return PdfFontEmbeddingStatus.Embedded;
         }
+
+        // Read the declared width as written. A double could not reproduce every decimal fraction.
+        // Nine integer digits and 18 decimals keep the difference to an advance exact.
+        private static bool TryExact(PdfValue? width, out decimal value)
+        {
+            if (width is PdfInteger integer) value = integer.Value;
+            else if (!decimal.TryParse((width as PdfReal)?.Lexeme, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture, out value)) return false;
+            return Math.Abs(value) < 1_000_000_000m && value.Scale <= 18;
+        }
+
+        private static PdfValue Number(decimal value) => decimal.IsInteger(value) ? new PdfInteger((long)value) :
+            new PdfReal((double)value) { Lexeme = value.ToString("0.######", CultureInfo.InvariantCulture) };
 
         private PdfRef AddFontObject(PdfDictionary dictionary, ReadOnlyMemory<byte>? data = null)
         {
@@ -203,9 +282,6 @@ public sealed partial class PdfDocument
             fields["StemV"] = Number(metrics.StemV);
             fields["FontFile2"] = file;
             return new(fields);
-
-            static PdfValue Number(decimal value) => decimal.IsInteger(value) ? new PdfInteger((long)value) :
-                new PdfReal((double)value) { Lexeme = value.ToString("0.######", CultureInfo.InvariantCulture) };
         }
     }
 }

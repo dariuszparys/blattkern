@@ -372,7 +372,7 @@ internal static class CarrierFontChecks
 
     // Synthetic Windows English names isolate identity from Lato's glyphs and metrics.
     // Leave room for one optional format 1 language tag after the name records.
-    private static byte[] WithNames(byte[] font, params (int Id, string Value)[] records) => Edit(font, f =>
+    internal static byte[] WithNames(byte[] font, params (int Id, string Value)[] records) => Edit(font, f =>
     {
         int table = Table(f, "name"), storage = 6 + 12 * records.Length + 6, offset = 0;
         Put16(f, table + 2, records.Length);
@@ -501,7 +501,7 @@ internal static class CarrierFontChecks
             throw new InvalidDataException($"Expected an unmodified carrier and the typed font result {status}.");
     }
 
-    private static byte[] Carrier(string font, string content, params string[] extra) => TestPdfFile.Build([
+    internal static byte[] Carrier(string font, string content, params string[] extra) => TestPdfFile.Build([
         "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << /F 5 0 R >> >> /Contents 4 0 R >>",
         TestPdfFile.Stream(content), font, .. extra

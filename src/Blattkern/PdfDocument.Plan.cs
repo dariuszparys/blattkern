@@ -5,8 +5,13 @@ namespace Blattkern;
 
 public sealed partial class PdfDocument
 {
-    private IReadOnlyList<PdfWriteObject> PlanAttachment(PdfAttachmentRequest request, PdfWriteOptions options,
-        ReadOnlyMemory<byte> content, PdfSyntax syntax, byte[]? checksum)
+    /// <summary>A checked attachment with its encoded name-tree key and filenames.</summary>
+    private sealed record NewAttachment(AttachmentPayload Payload, PdfString Key, PdfString FileName, PdfString? UnicodeName);
+
+    private readonly record struct NameTreeEntry(PdfString Key, PdfRef File, string DisplayName);
+
+    private IReadOnlyList<PdfWriteObject> PlanAttachments(IReadOnlyList<AttachmentPayload> payloads, PdfWriteOptions options,
+        PdfSyntax syntax, string parameter)
     {
         var catalog = Dictionary(index.Root, syntax);
         if (OptionalName(catalog, "Type", syntax) != "Catalog")
@@ -30,14 +35,38 @@ public sealed partial class PdfDocument
         {
             if (options.IsPdfA3 && version != 17) throw Unsupported("The PDF/A-3 workflow requires an effective PDF 1.7 carrier.");
             version = Math.Max(17, version);
-            if (request.Relationship is null || request.ModificationTime is null)
-                throw new ArgumentException("The PDF/A-3 workflow requires a relationship and attachment modification time.", nameof(request));
-            if (request.Relationship.Length > 127 || request.MediaType.Length > 127)
-                throw new PdfException(PdfErrorCode.LimitExceeded, "PDF/A-3 name objects are limited to 127 bytes.");
         }
         else if (version < 14)
         {
             throw Unsupported("Ordinary attachments require PDF 1.4 or newer.");
+        }
+
+        var attachments = payloads.Select(payload => EncodeNames(payload, version, archival, parameter)).ToArray();
+        var keys = attachments.OrderBy(attachment => attachment.Key, NameTreeKeyOrder).ToArray();
+        for (int i = 1; i < keys.Length; i++)
+            if (NameTreeKeyOrder.Compare(keys[i - 1].Key, keys[i].Key) == 0)
+                throw DuplicateName(keys[i].Payload.Request.FileName, "is used by more than one attachment in this update");
+
+        var plan = new AttachmentPlan(this, syntax);
+        if (archival) plan.LocalizePageResources(catalog);
+        return plan.Build(catalog, attachments, options);
+    }
+
+    private static readonly Comparer<PdfString> NameTreeKeyOrder =
+        Comparer<PdfString>.Create((a, b) => a.Bytes.AsSpan().SequenceCompareTo(b.Bytes));
+
+    private static PdfException DuplicateName(string fileName, string reason) =>
+        new(PdfErrorCode.DuplicateAttachment, $"The filename \"{fileName}\" {reason}.");
+
+    private static NewAttachment EncodeNames(AttachmentPayload payload, int version, bool archival, string parameter)
+    {
+        var request = payload.Request;
+        if (archival)
+        {
+            if (request.Relationship is null || request.ModificationTime is null)
+                throw new ArgumentException("The PDF/A-3 workflow requires a relationship and attachment modification time.", parameter);
+            if (request.Relationship.Length > 127 || request.MediaType.Length > 127)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "PDF/A-3 name objects are limited to 127 bytes.");
         }
         else if (request.Relationship != null && version < 20)
         {
@@ -66,9 +95,7 @@ public sealed partial class PdfDocument
             unicodeName = new PdfString(bytes);
         }
 
-        var plan = new AttachmentPlan(this, syntax);
-        if (archival) plan.LocalizePageResources(catalog);
-        return plan.Build(catalog, ascii ? fileName : unicodeName!, fileName, unicodeName, request, options, content, checksum);
+        return new NewAttachment(payload, ascii ? fileName : unicodeName!, fileName, unicodeName);
     }
 
     private sealed partial class AttachmentPlan(PdfDocument document, PdfSyntax syntax)
@@ -76,9 +103,68 @@ public sealed partial class PdfDocument
         private readonly List<PdfWriteObject> objects = [];
         private long nextNumber = document.index.Size;
 
-        public IReadOnlyList<PdfWriteObject> Build(PdfDictionary catalog, PdfString key, PdfString fileName, PdfString? unicodeName,
-            PdfAttachmentRequest request, PdfWriteOptions options, ReadOnlyMemory<byte> content, byte[]? checksum)
+        public IReadOnlyList<PdfWriteObject> Build(PdfDictionary catalog, IReadOnlyList<NewAttachment> attachments, PdfWriteOptions options)
         {
+            var entries = new NameTreeEntry[attachments.Count];
+            for (int i = 0; i < entries.Length; i++)
+                entries[i] = new NameTreeEntry(attachments[i].Key, AddFile(attachments[i]), attachments[i].Payload.Request.FileName);
+            if (options.Conversion is { } conversion)
+                return ConvertCarrier(catalog, entries, conversion, options.ReplacementXmp!.Value);
+
+            var originalNames = Entry(catalog, "Names");
+            var names = originalNames == null ? new PdfDictionary(new Dictionary<string, PdfValue>()) : document.Dictionary(originalNames, syntax);
+            var originalTree = Entry(names, "EmbeddedFiles");
+            var sorted = entries.OrderBy(entry => entry.Key, NameTreeKeyOrder).ToArray();
+            PdfValue updatedTree;
+            if (originalTree == null)
+            {
+                updatedTree = Add(new PdfDictionary(new Dictionary<string, PdfValue>
+                {
+                    ["Names"] = new PdfArray(sorted.SelectMany(entry => new PdfValue[] { entry.Key, entry.File }).ToArray())
+                }));
+            }
+            else
+            {
+                var discovery = new AttachmentDiscovery(document, syntax, syntax.Cancellation);
+                var ranges = discovery.ValidateTree(originalTree, requireIndirect: options.IsPdfA3);
+                updatedTree = Insert(originalTree, sorted, ranges, root: true);
+            }
+
+            var changedCatalog = new Dictionary<string, PdfValue>(catalog.Entries);
+            var changedNames = Set(names, "EmbeddedFiles", updatedTree);
+            changedCatalog["Names"] = CopyOnWrite(originalNames, changedNames);
+            var associated = attachments.Zip(entries, (attachment, entry) => (attachment.Payload.Request.Relationship, entry.File))
+                .Where(file => file.Relationship != null).Select(file => file.File).ToArray();
+            if (associated.Length > 0)
+            {
+                var oldAf = Entry(catalog, "AF");
+                var items = oldAf == null ? new List<PdfValue>() : Array(oldAf).Items.ToList();
+                foreach (var item in items)
+                {
+                    syntax.Cancellation.ThrowIfCancellationRequested();
+                    if (item is PdfDictionary direct && (!options.IsPdfA3 || Entry(direct, "EF") == null)) continue;
+                    if (item is not PdfRef reference)
+                        throw Malformed("Expected a Filespec reference in the associated-files array.");
+                    _ = document.Dictionary(reference, syntax);
+                }
+                items.AddRange(associated);
+                changedCatalog["AF"] = CopyOnWrite(oldAf, new PdfArray(items));
+            }
+            if (options.ReplacementXmp is { } xmp)
+            {
+                changedCatalog["Metadata"] = Add(new PdfDictionary(new Dictionary<string, PdfValue>
+                {
+                    ["Type"] = new PdfName("Metadata"), ["Subtype"] = new PdfName("XML"),
+                }), xmp);
+            }
+            objects.Add(new PdfWriteObject(document.index.Root, new PdfDictionary(changedCatalog)));
+            return objects;
+        }
+
+        private PdfRef AddFile(NewAttachment attachment)
+        {
+            syntax.Cancellation.ThrowIfCancellationRequested();
+            var (request, content, checksum) = attachment.Payload;
             var stream = new Dictionary<string, PdfValue>
             {
                 ["Type"] = new PdfName("EmbeddedFile"),
@@ -107,10 +193,10 @@ public sealed partial class PdfDocument
             var file = new Dictionary<string, PdfValue>
             {
                 ["Type"] = new PdfName("Filespec"),
-                ["F"] = fileName,
+                ["F"] = attachment.FileName,
                 ["EF"] = new PdfDictionary(ef),
             };
-            if (unicodeName != null)
+            if (attachment.UnicodeName is { } unicodeName)
             {
                 file["UF"] = unicodeName;
                 ef["UF"] = embedded;
@@ -118,57 +204,13 @@ public sealed partial class PdfDocument
             if (request.Relationship != null) file["AFRelationship"] = new PdfName(request.Relationship);
             if (request.Description is { } description)
                 file["Desc"] = new PdfString([0xfe, 0xff, .. UnicodeNameEncoding.GetBytes(description)]);
-            var fileRef = Add(new PdfDictionary(file));
-
-            if (options.Conversion is { } conversion)
-                return ConvertCarrier(catalog, key, fileRef, conversion, options.ReplacementXmp!.Value);
-
-            var originalNames = Entry(catalog, "Names");
-            var names = originalNames == null ? new PdfDictionary(new Dictionary<string, PdfValue>()) : document.Dictionary(originalNames, syntax);
-            var originalTree = Entry(names, "EmbeddedFiles");
-            PdfValue updatedTree;
-            if (originalTree == null)
-            {
-                updatedTree = Add(new PdfDictionary(new Dictionary<string, PdfValue> { ["Names"] = new PdfArray([key, fileRef]) }));
-            }
-            else
-            {
-                new AttachmentDiscovery(document, syntax, syntax.Cancellation).ValidateTree(originalTree, requireIndirect: options.IsPdfA3);
-                updatedTree = Insert(originalTree, key, fileRef, root: true);
-            }
-
-            var changedCatalog = new Dictionary<string, PdfValue>(catalog.Entries);
-            var changedNames = Set(names, "EmbeddedFiles", updatedTree);
-            changedCatalog["Names"] = CopyOnWrite(originalNames, changedNames);
-            if (request.Relationship != null)
-            {
-                var oldAf = Entry(catalog, "AF");
-                var items = oldAf == null ? new List<PdfValue>() : Array(oldAf).Items.ToList();
-                foreach (var item in items)
-                {
-                    syntax.Cancellation.ThrowIfCancellationRequested();
-                    if (item is PdfDictionary direct && (!options.IsPdfA3 || Entry(direct, "EF") == null)) continue;
-                    if (item is not PdfRef reference)
-                        throw Malformed("Expected a Filespec reference in the associated-files array.");
-                    _ = document.Dictionary(reference, syntax);
-                }
-                items.Add(fileRef);
-                changedCatalog["AF"] = CopyOnWrite(oldAf, new PdfArray(items));
-            }
-            if (options.ReplacementXmp is { } xmp)
-            {
-                changedCatalog["Metadata"] = Add(new PdfDictionary(new Dictionary<string, PdfValue>
-                {
-                    ["Type"] = new PdfName("Metadata"), ["Subtype"] = new PdfName("XML"),
-                }), xmp);
-            }
-            objects.Add(new PdfWriteObject(document.index.Root, new PdfDictionary(changedCatalog)));
-            return objects;
+            return Add(new PdfDictionary(file));
         }
 
-        // Copy the chosen branch so other uses of shared indirect dictionaries and
+        // Copy each chosen branch once so other uses of shared indirect dictionaries and
         // arrays still see their original contents. Sibling references stay intact.
-        private PdfValue Insert(PdfValue original, PdfString key, PdfRef fileRef, bool root)
+        private PdfValue Insert(PdfValue original, ReadOnlySpan<NameTreeEntry> entries,
+            Dictionary<PdfRef, (PdfString Low, PdfString High)> ranges, bool root)
         {
             syntax.Cancellation.ThrowIfCancellationRequested();
             var node = document.Dictionary(original, syntax);
@@ -178,59 +220,61 @@ public sealed partial class PdfDocument
             if (Entry(node, "Kids") is { } kids)
             {
                 var children = Array(kids).Items.ToList();
-                // The validation pass checked that child ranges are ordered and disjoint.
-                int first = 0;
-                int last = children.Count - 1;
-                while (first < last)
+                // The validation pass checked that child ranges are ordered and disjoint, and the entries are
+                // sorted. Each child takes the keys up to its upper limit. The last one also takes all greater keys.
+                int start = 0;
+                for (int child = 0; start < entries.Length; child++)
                 {
                     syntax.Cancellation.ThrowIfCancellationRequested();
-                    int middle = first + (last - first) / 2;
-                    var child = document.Dictionary(children[middle], syntax);
-                    var (_, high) = Limits(child);
-                    if (Compare(key, high) <= 0) last = middle;
-                    else first = middle + 1;
+                    var reference = (PdfRef)children[child];
+                    var high = ranges[reference].High;
+                    int end = child == children.Count - 1 ? entries.Length : start;
+                    while (end < entries.Length && Compare(entries[end].Key, high) <= 0) end++;
+                    if (end == start) continue;
+                    children[child] = Insert(reference, entries[start..end], ranges, root: false);
+                    start = end;
                 }
-                children[first] = Insert(children[first], key, fileRef, root: false);
                 changed["Kids"] = CopyOnWrite(kids, new PdfArray(children));
             }
             else
             {
                 var names = Entry(node, "Names") ?? throw Malformed("Missing name-tree leaf entries.");
-                var items = Array(names).Items.ToList();
-                int i = 0;
-                for (; i < items.Count; i += 2)
+                var items = Array(names).Items; // Validated by attachment discovery.
+                var merged = new List<PdfValue>(checked(items.Count + 2 * entries.Length));
+                int next = 0;
+                for (int i = 0; i < items.Count; i += 2)
                 {
                     if ((i & 255) == 0) syntax.Cancellation.ThrowIfCancellationRequested();
-                    var other = (PdfString)items[i]; // Validated by attachment discovery.
-                    int comparison = Compare(key, other);
-                    if (comparison == 0)
-                        throw new PdfException(PdfErrorCode.DuplicateAttachment, "The EmbeddedFiles tree already contains this key.");
-                    if (comparison < 0) break;
+                    var other = (PdfString)items[i];
+                    for (; next < entries.Length; next++)
+                    {
+                        int comparison = Compare(entries[next].Key, other);
+                        if (comparison == 0) throw DuplicateName(entries[next].DisplayName, ExistingName);
+                        if (comparison > 0) break;
+                        merged.AddRange([entries[next].Key, entries[next].File]);
+                    }
+                    merged.AddRange([other, items[i + 1]]);
                 }
-                items.InsertRange(i, [key, fileRef]);
-                changed["Names"] = CopyOnWrite(names, new PdfArray(items));
+                foreach (var entry in entries[next..]) merged.AddRange([entry.Key, entry.File]);
+                changed["Names"] = CopyOnWrite(names, new PdfArray(merged));
             }
             if (!root)
             {
-                var (low, high) = Limits(node);
-                if (Compare(key, low) < 0 || Compare(key, high) > 0)
+                var (low, high) = ranges[(PdfRef)original];
+                var (first, last) = (entries[0].Key, entries[^1].Key);
+                if (Compare(first, low) < 0 || Compare(last, high) > 0)
                     changed["Limits"] = CopyOnWrite(Entry(node, "Limits"),
-                        new PdfArray([Compare(key, low) < 0 ? key : low, Compare(key, high) > 0 ? key : high]));
+                        new PdfArray([Compare(first, low) < 0 ? first : low, Compare(last, high) > 0 ? last : high]));
             }
             return CopyOnWrite(original, new PdfDictionary(changed));
         }
 
-        private (PdfString Low, PdfString High) Limits(PdfDictionary node)
-        {
-            if (Entry(node, "Limits") is { } limits && Array(limits).Items is [PdfString low, PdfString high])
-                return (low, high);
-            throw Malformed("Missing or invalid EmbeddedFiles limits.");
-        }
+        private const string ExistingName = "already identifies an attachment in this PDF";
 
         private PdfArray Array(PdfValue value) =>
             document.Value(value, syntax) as PdfArray ?? throw Malformed("Expected a PDF array.");
 
-        private static int Compare(PdfString a, PdfString b) => a.Bytes.AsSpan().SequenceCompareTo(b.Bytes);
+        private static int Compare(PdfString a, PdfString b) => NameTreeKeyOrder.Compare(a, b);
 
         private static PdfValue? Entry(PdfDictionary dict, string name) =>
             dict.Entries.GetValueOrDefault(name) is { } value and not PdfNull ? value : null;

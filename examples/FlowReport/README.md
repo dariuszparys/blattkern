@@ -21,9 +21,18 @@ verapdf --flavour 3b --format text artifacts/flow/report.pdf
 
 The append adds `method.txt` as `text/plain` with role `Supplement` in a new revision. Both files have explicit modification times. **report.pdf** starts with all the bytes of **data.pdf**. The example reopens it, checks the original XMP, finds each attachment by name, verifies both registrations and roles, and compares each extracted payload byte for byte with the corresponding input. Check the second PASS before distributing the report.
 
+## Attach both files at once
+
+When both files are ready before you convert the pages, `complete` attaches them in one update and writes **complete.pdf**. It needs one validation instead of two.
+
+```sh
+dotnet run --project examples/FlowReport -c Release --no-build -- complete artifacts/flow
+verapdf --flavour 3b --format text artifacts/flow/complete.pdf
+```
+
 ## Independent checks
 
-After `dotnet build Blattkern.slnx -c Release`, run `python3 tests/report_conformance.py artifacts/report-checks` with Docker, qpdf and Poppler. This runs the example in a fresh directory, checks both revisions against the original text and rendered page, and compares the embedded files and colour profile with the inputs. The pinned veraPDF container checks each revision. A copy with only the XMP part number changed to 2 must fail [rule 6.6.4-2](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-664-2). Each XML report records the SHA-256 of the PDF in its input filename.
+After `dotnet build Blattkern.slnx -c Release`, run `python3 tests/report_conformance.py artifacts/report-checks` with Docker, qpdf and Poppler. This runs the example in a fresh directory, checks all three reports against the original text and rendered page, and compares the embedded files and colour profile with the inputs. The pinned veraPDF container checks each report. A copy with only the XMP part number changed to 2 must fail [rule 6.6.4-2](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-664-2). Each XML report records the SHA-256 of the PDF in its input filename.
 
 ## Inputs
 

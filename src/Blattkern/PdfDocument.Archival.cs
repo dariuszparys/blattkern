@@ -42,7 +42,7 @@ public sealed partial class PdfDocument
             }
         }
 
-        private IReadOnlyList<PdfWriteObject> ConvertCarrier(PdfDictionary catalog, PdfString key, PdfRef addition,
+        private IReadOnlyList<PdfWriteObject> ConvertCarrier(PdfDictionary catalog, IReadOnlyList<NameTreeEntry> additions,
             PdfA3ConversionOptions conversion, ReadOnlyMemory<byte> packet)
         {
             var changed = new Dictionary<string, PdfValue>(catalog.Entries);
@@ -54,7 +54,7 @@ public sealed partial class PdfDocument
             var oldAf = Entry(catalog, "AF");
             var oldNames = Entry(catalog, "Names");
             var tree = Entry(names, "EmbeddedFiles");
-            pairs.Add((key, addition));
+            pairs.AddRange(additions.Select(entry => (entry.Key, (PdfValue)entry.File)));
             pairs.Sort((a, b) => Compare(a.Key, b.Key));
             var sorted = new List<PdfValue>(checked(2 * pairs.Count));
             PdfString? previous = null;
@@ -62,7 +62,11 @@ public sealed partial class PdfDocument
             {
                 syntax.Cancellation.ThrowIfCancellationRequested();
                 if (previous is not null && Compare(previous, pair.Key) == 0)
+                {
+                    foreach (var entry in additions)
+                        if (Compare(entry.Key, pair.Key) == 0) throw DuplicateName(entry.DisplayName, ExistingName);
                     throw new PdfException(PdfErrorCode.DuplicateAttachment, "A duplicate EmbeddedFiles key prevents archival registration.");
+                }
                 sorted.Add(pair.Key);
                 sorted.Add(pair.File);
                 previous = pair.Key;
@@ -73,7 +77,7 @@ public sealed partial class PdfDocument
             // Add invoice-specific entries only to private copies of those containers.
             var changedNames = Set(names, "EmbeddedFiles", CopyOnWrite(tree, updatedTree));
             changed["Names"] = CopyOnWrite(oldNames, changedNames);
-            associated.Add(addition);
+            associated.AddRange(additions.Select(entry => (PdfValue)entry.File));
             changed["AF"] = CopyOnWrite(oldAf, new PdfArray(associated));
             var metadata = new PdfDictionary(new Dictionary<string, PdfValue>
             {

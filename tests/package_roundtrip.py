@@ -38,11 +38,12 @@ def generate_pdfs(executable, mode, directory, offline):
             raise ValueError(f"{mode} did not generate a complete {name}")
         return dict(**environment, sha256=digest(pdf))
 
-    # FlowReport reopens both revisions and verifies registrations, roles and payloads.
+    # FlowReport reopens each report and verifies registrations, roles and payloads.
     # Check actual XMP values here independently of the library's packet generator.
     packet = (output / "report.xmp").read_bytes()
     check_xmp(packet)
-    return evidence("searchable.pdf"), dict(**evidence("report.pdf"), xmpSha256=digest(packet))
+    return evidence("searchable.pdf"), dict(**evidence("report.pdf"), xmpSha256=digest(packet),
+                                            completeSha256=evidence("complete.pdf")["sha256"])
 
 
 def native_format(executable, rid):
@@ -147,7 +148,7 @@ def main():
                 backendChecks=["extract", "preflight", "archival-write", "page-evidence", "per-document-parser-limit",
                                "carrier-repairs", "font-embedding", "object-offsets", "pdf-headers", "indirect-names",
                                "cross-references", "direct-attachments", "empty-unicode-mappings", "inline-images",
-                               "page-inheritance", "signature-history"],
+                               "page-inheritance", "signature-history", "attachment-sets"],
                 nativeFormat=file_type,
                 inputSha256=digest(original.read_bytes()), invoiceSha256=expected,
                 addedPayloadSha256=digest(payload), outputSha256=results,
@@ -155,7 +156,7 @@ def main():
                 reportInputSha256=inputs, flowReport=flow_report)
     args.report.write_text(json.dumps(data, indent=2) + "\n")
     print(args.report.read_text(), end="")
-    if any(flow_report["jit"][field] != flow_report["native-aot"][field] for field in ("sha256", "xmpSha256")):
+    if any(flow_report["jit"][field] != flow_report["native-aot"][field] for field in ("sha256", "xmpSha256", "completeSha256")):
         raise ValueError("Flow report PDF or XMP differs between JIT and Native AOT.")
 
 

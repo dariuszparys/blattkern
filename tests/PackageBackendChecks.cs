@@ -19,6 +19,7 @@ internal static class PackageBackendChecks
                 File.WriteAllBytes(Path.Combine(output, "searchable.pdf"), TextDrawingFixture.Create(fixtures));
                 FlowReport.Create(fixtures, output);
                 FlowReport.Append(fixtures, output);
+                FlowReport.CreateComplete(fixtures, output);
                 using (var report = PdfDocument.Open(Path.Combine(output, "report.pdf")))
                 using (var packet = File.Create(Path.Combine(output, "report.xmp")))
                 {
@@ -50,6 +51,7 @@ internal static class PackageBackendChecks
         PageResourceChecks.Run();
         PreflightChecks.Run();
         SignatureChecks.Run(fixtures);
+        BatchAttachmentChecks.Run(fixtures);
         byte[] carrier = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "carrier.pdf"));
         byte[] expected = File.ReadAllBytes(Path.Combine(root, "pilot", "fixtures", "factur-x.xml"));
         using var oracle = PdfDocument.Open(Path.Combine(root, "pilot", "reports", "invoice.pdf"));

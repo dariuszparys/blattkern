@@ -113,6 +113,8 @@ def main():
                       "PageResourceChecks", "PreflightChecks", "SignatureChecks"):
             shutil.copy2(ROOT / f"tests/ReaderChecks/{check}.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/TestFontFile.cs", consumer)
+        shutil.copy2(ROOT / "tests/WriterChecks/TestStreams.cs", consumer)
+        shutil.copy2(ROOT / "tests/WriterChecks/BatchAttachmentChecks.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/TextDrawingFixture.cs", consumer)
         shutil.copy2(ROOT / "examples/FlowReport/FlowReport.cs", consumer)
         project = ET.fromstring("""<Project Sdk="Microsoft.NET.Sdk">

@@ -25,10 +25,7 @@ internal static class FlowReport
         using var pdf = PdfDocument.Open(pages);
         using var data = new MemoryStream(csv);
         string path = Path.Combine(output, "data.pdf");
-        pdf.WriteWithAttachment(new PdfAttachmentRequest("flow.csv", "text/csv", data, data.Length)
-        {
-            Relationship = "Data", ModificationTime = Measured
-        }, path, new PdfWriteOptions
+        pdf.WriteWithAttachment(DataRequest(data), path, new PdfWriteOptions
         {
             Conversion = new PdfA3ConversionOptions(profile) { Metadata = Metadata }
         });
@@ -36,6 +33,36 @@ internal static class FlowReport
         using var report = PdfDocument.Open(path);
         Verify(report, csv);
     }
+
+    // Attach both files while converting the pages, so the report needs one revision and one validation.
+    internal static void CreateComplete(string fixtures, string output)
+    {
+        Directory.CreateDirectory(output);
+        byte[] csv = File.ReadAllBytes(Path.Combine(fixtures, "report", "flow.csv"));
+        byte[] method = File.ReadAllBytes(Path.Combine(fixtures, "report", "method.txt"));
+        byte[] profile = File.ReadAllBytes(Path.Combine(fixtures, "report", "sRGB-v2-magic.icc"));
+        using var pdf = PdfDocument.Open(Draw(File.ReadAllBytes(Path.Combine(fixtures, "fonts", "Lato-Regular.ttf")), csv));
+        using var data = new MemoryStream(csv);
+        using var supplement = new MemoryStream(method);
+        string path = Path.Combine(output, "complete.pdf");
+        pdf.WriteWithAttachments([DataRequest(data), MethodRequest(supplement)], path, new PdfWriteOptions
+        {
+            Conversion = new PdfA3ConversionOptions(profile) { Metadata = Metadata }
+        });
+
+        using var report = PdfDocument.Open(path);
+        Verify(report, csv, method);
+    }
+
+    private static PdfAttachmentRequest DataRequest(Stream content) => new("flow.csv", "text/csv", content, content.Length)
+    {
+        Relationship = "Data", ModificationTime = Measured
+    };
+
+    private static PdfAttachmentRequest MethodRequest(Stream content) => new("method.txt", "text/plain", content, content.Length)
+    {
+        Relationship = "Supplement", ModificationTime = new DateTimeOffset(2026, 4, 1, 8, 0, 0, TimeSpan.Zero)
+    };
 
     // Only use IsPdfA3 on a carrier that has already passed independent validation.
     internal static void Append(string fixtures, string output)
@@ -46,10 +73,7 @@ internal static class FlowReport
         Verify(report, csv);
         using var supplement = new MemoryStream(method);
         string path = Path.Combine(output, "report.pdf");
-        report.WriteWithAttachment(new PdfAttachmentRequest("method.txt", "text/plain", supplement, supplement.Length)
-        {
-            Relationship = "Supplement", ModificationTime = new DateTimeOffset(2026, 4, 1, 8, 0, 0, TimeSpan.Zero)
-        }, path, new PdfWriteOptions { IsPdfA3 = true });
+        report.WriteWithAttachment(MethodRequest(supplement), path, new PdfWriteOptions { IsPdfA3 = true });
 
         using var final = PdfDocument.Open(path);
         Verify(final, csv, method);

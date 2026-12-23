@@ -6,6 +6,10 @@ namespace Blattkern;
 
 public sealed partial class PdfDocument
 {
+    private const long MaxAddedContentBytes = 256L << 20;
+
+    private sealed record AttachmentPayload(PdfAttachmentRequest Request, byte[] Content, byte[]? Checksum);
+
     public bool TryCopyCatalogXmpTo(Stream destination, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -26,16 +30,37 @@ public sealed partial class PdfDocument
 
     /// <summary>Writes an incremental update to an empty destination. All caller streams stay open.</summary>
     public void WriteWithAttachment(PdfAttachmentRequest request, Stream destination, PdfWriteOptions? options = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        WriteAttachments([request], destination, options, cancellationToken, nameof(request));
+
+    /// <summary>Writes a set of files in one incremental update to an empty destination. All caller streams stay open.</summary>
+    /// <remarks>Every request is checked before any content is read. Each needs its own content stream. The files can
+    /// contain up to 64 MiB each and 256 MiB together. A filename that repeats within the set or matches an existing
+    /// name-tree key raises <see cref="PdfErrorCode.DuplicateAttachment"/>.</remarks>
+    public void WriteWithAttachments(IReadOnlyList<PdfAttachmentRequest> requests, Stream destination, PdfWriteOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        WriteAttachments(requests, destination, options, cancellationToken, nameof(requests));
+
+    private void WriteAttachments(IReadOnlyList<PdfAttachmentRequest> requests, Stream destination, PdfWriteOptions? options,
+        CancellationToken cancellationToken, string parameter)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         EnsureWritable();
-        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(requests, parameter);
         ArgumentNullException.ThrowIfNull(destination);
-        ArgumentNullException.ThrowIfNull(request.Content);
-        if (!request.Content.CanRead || IsSource(request.Content))
-            throw new ArgumentException("Attachment content must be readable and separate from the PDF source.", nameof(request));
-        if (!destination.CanWrite || IsSource(destination) || ShareStorage(request.Content, destination) ||
+        requests = [.. requests];
+        if (requests.Count == 0) throw new ArgumentException("Expected at least one attachment.", parameter);
+        var contents = new HashSet<Stream>(ReferenceEqualityComparer.Instance);
+        foreach (var request in requests)
+        {
+            ArgumentNullException.ThrowIfNull(request, parameter);
+            ArgumentNullException.ThrowIfNull(request.Content);
+            if (!request.Content.CanRead || IsSource(request.Content))
+                throw new ArgumentException("Attachment content must be readable and separate from the PDF source.", parameter);
+            if (!contents.Add(request.Content))
+                throw new ArgumentException("Each attachment requires its own content stream.", parameter);
+        }
+        if (!destination.CanWrite || IsSource(destination) || contents.Any(content => ShareStorage(content, destination)) ||
             (destination.CanSeek && (destination.Position != 0 || destination.Length != 0)))
             throw new ArgumentException("The whole-PDF destination must be empty, at offset zero, writable and separate from the inputs.", nameof(destination));
 
@@ -57,7 +82,7 @@ public sealed partial class PdfDocument
                 throw new ArgumentException("Generated metadata cannot be combined with replacement XMP or prevalidated PDF/A mode.", nameof(options));
             options = options with { ReplacementXmp = metadata.CreateXmp() };
         }
-        ValidateRequest(request, options);
+        ValidateRequests(requests, options, parameter);
         using var syntax = CreateSyntax(cancellationToken);
         PdfWriteProtection.Check(index, syntax);
         bool archival = options.IsPdfA3 || options.Conversion is not null;
@@ -73,31 +98,52 @@ public sealed partial class PdfDocument
             if (inspection.Findings.Count != 0)
                 throw Unsupported(inspection.Findings[0].Message);
         }
-        var content = new byte[(int)request.ContentLength];
-        byte[]? checksum = options.Conversion is null ? null : new byte[16];
-        var objects = PlanAttachment(request, options, content, syntax, checksum);
+        var payloads = requests.Select(request => new AttachmentPayload(request, new byte[(int)request.ContentLength],
+            options.Conversion is null ? null : new byte[16])).ToArray();
+        // The content and checksum buffers have their final lengths before any input is read.
+        var objects = PlanAttachments(payloads, options, syntax, parameter);
         if (options.IsPdfA3)
         {
             var invalidSpacing = new Dictionary<int, PdfA3Delimiter>();
             index.CheckPdfA3ObjectSpacing(syntax, invalidSpacing);
             CheckPdfA3ObjectSpacing(invalidSpacing, objects);
         }
-        for (int position = 0; position < content.Length;)
+        PdfRevisionWriter.Write(index, syntax, objects, destination, options, () => ReadAttachments(payloads, cancellationToken));
+    }
+
+    private static void ReadAttachments(AttachmentPayload[] payloads, CancellationToken cancellationToken)
+    {
+        foreach (var (request, content, checksum) in payloads)
         {
+            for (int position = 0; position < content.Length;)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int count = request.Content.Read(content, position, Math.Min(64 * 1024, content.Length - position));
+                if (count == 0) throw new EndOfStreamException("The attachment ended before its declared length.");
+                position += count;
+            }
             cancellationToken.ThrowIfCancellationRequested();
-            int count = request.Content.Read(content, position, Math.Min(64 * 1024, content.Length - position));
-            if (count == 0) throw new EndOfStreamException("The attachment ended before its declared length.");
-            position += count;
+            // ISO 32000-1 Table 46 specifies MD5 for the optional embedded-file /CheckSum field.
+            if (checksum is not null) MD5.HashData(content, checksum);
         }
-        cancellationToken.ThrowIfCancellationRequested();
-        // ISO 32000-1 Table 46 specifies MD5 for the optional embedded-file /CheckSum field.
-        if (checksum is not null) MD5.HashData(content, checksum);
-        PdfRevisionWriter.Write(index, syntax, objects, destination, options);
     }
 
     /// <summary>Publishes a new PDF at the destination path. An existing file is never overwritten.</summary>
     public void WriteWithAttachment(PdfAttachmentRequest request, string destination, PdfWriteOptions? options = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        PublishAttachments([request], destination, options, cancellationToken, nameof(request));
+
+    /// <summary>Publishes a new PDF with a set of files added in one incremental update. An existing file is never
+    /// overwritten, and a failed or cancelled update publishes nothing.</summary>
+    /// <remarks>Every request is checked before any content is read. Each needs its own content stream. The files can
+    /// contain up to 64 MiB each and 256 MiB together. A filename that repeats within the set or matches an existing
+    /// name-tree key raises <see cref="PdfErrorCode.DuplicateAttachment"/>.</remarks>
+    public void WriteWithAttachments(IReadOnlyList<PdfAttachmentRequest> requests, string destination, PdfWriteOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        PublishAttachments(requests, destination, options, cancellationToken, nameof(requests));
+
+    private void PublishAttachments(IReadOnlyList<PdfAttachmentRequest> requests, string destination, PdfWriteOptions? options,
+        CancellationToken cancellationToken, string parameter)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         EnsureWritable();
@@ -109,7 +155,7 @@ public sealed partial class PdfDocument
         var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
-            using (output) WriteWithAttachment(request, output, options, cancellationToken);
+            using (output) WriteAttachments(requests, output, options, cancellationToken, parameter);
             cancellationToken.ThrowIfCancellationRequested();
             PdfFilePublication.Publish(temporary, path);
         }
@@ -125,9 +171,8 @@ public sealed partial class PdfDocument
         if (readOnly) throw new PdfException(PdfErrorCode.ProtectedDocument, "This document was opened for reading only.");
     }
 
-    private void ValidateRequest(PdfAttachmentRequest request, PdfWriteOptions options)
+    private void ValidateRequests(IReadOnlyList<PdfAttachmentRequest> requests, PdfWriteOptions options, string parameter)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(request.ContentLength);
         if (options.Conversion is { } conversion)
         {
             if (options.IsPdfA3 || options.ReplacementXmp is null)
@@ -135,11 +180,26 @@ public sealed partial class PdfDocument
             if (conversion.FallbackSrgbProfile.Length > PdfStreams.MaxDecodedBytes)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Fallback ICC profile exceeds the stream limit.");
         }
+        long total = 0;
+        foreach (var request in requests)
+        {
+            ValidateRequest(request, parameter);
+            total += request.ContentLength;
+            if (total > MaxAddedContentBytes)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "The attachments exceed the combined size limit of 256 MiB.");
+        }
+        if (options.ReplacementXmp?.Length > PdfA3Metadata.MaxPacketBytes ||
+            input.Length + total + (options.ReplacementXmp?.Length ?? 0) > PdfIndex.MaxPdfBytes)
+            throw new PdfException(PdfErrorCode.LimitExceeded, "The metadata or output exceeds the write limit.");
+    }
+
+    private static void ValidateRequest(PdfAttachmentRequest request, string parameter)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(request.ContentLength);
+        if (request.ContentLength > PdfStreams.MaxDecodedBytes)
+            throw new PdfException(PdfErrorCode.LimitExceeded, "The attachment exceeds the size limit of 64 MiB.");
         if (request.Description?.Length > 16_382)
             throw new PdfException(PdfErrorCode.LimitExceeded, "Attachment description exceeds the archival text string limit.");
-        if (request.ContentLength > PdfStreams.MaxDecodedBytes || options.ReplacementXmp?.Length > PdfA3Metadata.MaxPacketBytes ||
-            input.Length + request.ContentLength + (options.ReplacementXmp?.Length ?? 0) > PdfIndex.MaxPdfBytes)
-            throw new PdfException(PdfErrorCode.LimitExceeded, "The attachment, metadata or output exceeds the write limit.");
         ArgumentException.ThrowIfNullOrEmpty(request.FileName);
         if (request.FileName.Length > 1 << 20)
             throw new PdfException(PdfErrorCode.LimitExceeded, "Attachment filename exceeds the PDF string limit.");
@@ -147,7 +207,7 @@ public sealed partial class PdfDocument
         while (!name.IsEmpty)
         {
             if (Rune.DecodeFromUtf16(name, out var scalar, out int consumed) != OperationStatus.Done || Rune.IsControl(scalar))
-                throw new ArgumentException("Filename contains a control character or invalid Unicode.", nameof(request));
+                throw new ArgumentException("Filename contains a control character or invalid Unicode.", parameter);
             name = name[consumed..];
         }
 
@@ -155,10 +215,10 @@ public sealed partial class PdfDocument
         int slash = request.MediaType.IndexOf('/');
         if (slash < 1 || !IsMediaTypePart(request.MediaType.AsSpan(0, slash)) ||
             !IsMediaTypePart(request.MediaType.AsSpan(slash + 1)))
-            throw new ArgumentException("Expected a parameter-free MIME type, such as text/xml.", nameof(request));
+            throw new ArgumentException("Expected a parameter-free MIME type, such as text/xml.", parameter);
         if (request.Relationship is { } relationship &&
             (relationship.Length == 0 || relationship.Any(ch => ch < '!' || ch > '~' || ch == '/')))
-            throw new ArgumentException("Expected an associated-file relationship name without a leading slash.", nameof(request));
+            throw new ArgumentException("Expected an associated-file relationship name without a leading slash.", parameter);
     }
 
     private static bool IsMediaTypePart(ReadOnlySpan<char> value)

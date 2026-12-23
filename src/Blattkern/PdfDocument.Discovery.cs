@@ -47,11 +47,16 @@ public sealed partial class PdfDocument
             return result.AsReadOnly();
         }
 
-        public void ValidateTree(PdfValue tree, bool requireIndirect) =>
-            VisitNode(tree, 1, collectAttachments: false, requireIndirect: requireIndirect);
+        public Dictionary<PdfRef, (PdfString Low, PdfString High)> ValidateTree(PdfValue tree, bool requireIndirect)
+        {
+            var ranges = new Dictionary<PdfRef, (PdfString Low, PdfString High)>();
+            VisitNode(tree, 1, ranges, requireIndirect);
+            return ranges;
+        }
 
         // Return the first key in this subtree. lastKey tracks its final key, even across siblings.
-        private byte[]? VisitNode(PdfValue value, int depth, bool collectAttachments = true, bool requireIndirect = false)
+        private byte[]? VisitNode(PdfValue value, int depth,
+            Dictionary<PdfRef, (PdfString Low, PdfString High)>? ranges = null, bool requireIndirect = false)
         {
             ChargeVisit();
             if (depth > 64)
@@ -72,7 +77,7 @@ public sealed partial class PdfDocument
                 foreach (var child in children.Items)
                 {
                     if (child is not PdfRef) throw Malformed("Expected an indirect EmbeddedFiles child.");
-                    var firstChildKey = VisitNode(child, depth + 1, collectAttachments, requireIndirect);
+                    var firstChildKey = VisitNode(child, depth + 1, ranges, requireIndirect);
                     firstKey ??= firstChildKey;
                 }
             }
@@ -90,7 +95,7 @@ public sealed partial class PdfDocument
                         throw Malformed("EmbeddedFiles keys must be distinct and in byte order.");
                     firstKey ??= key.Bytes;
                     lastKey = key.Bytes;
-                    if (!collectAttachments) continue;
+                    if (ranges is not null) continue;
                     var candidate = Register(fileSpec);
                     candidate.Sources |= PdfAttachmentSources.EmbeddedFiles;
                     candidate.Keys.Add(new PdfAttachmentKey(key.Bytes, specifications ? DecodeTextString(key.Bytes) : TryDecodeText(key.Bytes), keyPosition++));
@@ -104,6 +109,8 @@ public sealed partial class PdfDocument
                     ArrayValue(limits).Items is not [PdfString lower, PdfString upper] ||
                     !firstKey.AsSpan().SequenceEqual(lower.Bytes) || !lastKey.AsSpan().SequenceEqual(upper.Bytes))
                     throw Malformed("EmbeddedFiles Limits must match the subtree's first and last keys.");
+                // Every non-root child is indirect. Keep only the checked bounds for insertion.
+                if (depth > 1) ranges?.Add((PdfRef)value, (lower, upper));
             }
             return firstKey;
         }

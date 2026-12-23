@@ -17,22 +17,39 @@ env:
   DOTNET_VERSION: '10.0.403'
 
 jobs:
-  build:
-    name: ${{ matrix.job }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: windows-2025
-            job: Build, test and pack (win-x64)
-            cli: Blattkern.Cli.exe
-            python: python
-          - runner: ubuntu-24.04
-            job: Build and test (linux-x64)
-            cli: Blattkern.Cli
-            python: python3
-    runs-on: ${{ matrix.runner }}
+  changes:
+    name: Check for a documentation-only pull request
+    runs-on: ubuntu-24.04
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2 # Include the PR merge commit's first parent (the base).
+      - name: Look for changes outside documentation
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          # The checks read Markdown under fixtures/, and the package contains src/Blattkern/README.md.
+          # Count both sides of renames. A missing base or any other diff error runs every check.
+          if git diff --quiet --no-renames HEAD^1 HEAD -- . ':!*.md' &&
+            git diff --quiet --no-renames HEAD^1 HEAD -- fixtures src; then
+            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  # Main requires the build and consumer checks by name. A skipped job satisfies its required check, but a skipped
+  # matrix job never expands its names and leaves them pending. So each platform is its own job with shared steps.
+  build-windows:
+    name: Build, test and pack (win-x64)
+    needs: changes
+    # Run every check unless the change detection succeeded and found only documentation.
+    if: &run-checks ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: windows-2025
+    env:
+      CLI: src/Blattkern.Cli/bin/Release/net10.0/Blattkern.Cli.exe
+      PYTHON: python
+    steps: &build-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -42,7 +59,7 @@ jobs:
       - name: Build the Release solution
         run: dotnet build Blattkern.slnx -c Release
       - name: Test page-writing benchmark runner and evidence checks
-        run: ${{ matrix.python }} -m unittest discover -s benchmarks/page-writer
+        run: '"$PYTHON" -m unittest discover -s benchmarks/page-writer'
       - name: Check reader and writer APIs
         run: |
           dotnet run --project tests/ReaderChecks -c Release --no-build -- fixtures
@@ -84,9 +101,6 @@ jobs:
           name: Blattkern-report-validation
           path: artifacts/report-checks/
       - name: Check fixture hashes, diagnostics and writer limits
-        env:
-          CLI: src/Blattkern.Cli/bin/Release/net10.0/${{ matrix.cli }}
-          PYTHON: ${{ matrix.python }}
         run: |
           "$PYTHON" tests/smoke.py "$CLI"
           "$PYTHON" tests/writer_bounds.py "$CLI"
@@ -111,21 +125,25 @@ jobs:
           path: artifacts/package/
           if-no-files-found: error
 
-  consumer:
-    name: Package consumer (${{ matrix.rid }})
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - rid: linux-x64
-            runner: ubuntu-24.04
-          - rid: osx-arm64
-            runner: macos-15
-          - rid: win-x64
-            runner: windows-2025
-    runs-on: ${{ matrix.runner }}
-    steps:
+  build-linux:
+    name: Build and test (linux-x64)
+    needs: changes
+    if: *run-checks
+    runs-on: ubuntu-24.04
+    env:
+      CLI: src/Blattkern.Cli/bin/Release/net10.0/Blattkern.Cli
+      PYTHON: python3
+    steps: *build-steps
+
+  # The default condition also looks at the change detection and would skip these required checks if it failed.
+  consumer-linux:
+    name: Package consumer (linux-x64)
+    needs: [build-windows, build-linux]
+    if: &run-consumers ${{ !cancelled() && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' }}
+    runs-on: ubuntu-24.04
+    env:
+      RID: linux-x64
+    steps: &consumer-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -157,13 +175,31 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success() || (failure() && hashFiles('artifacts/consumer/report.json') != '')
         with:
-          name: consumer-${{ matrix.rid }}
+          name: consumer-${{ env.RID }}
           path: artifacts/consumer/report.json
           if-no-files-found: error
 
+  consumer-macos:
+    name: Package consumer (osx-arm64)
+    needs: [build-windows, build-linux]
+    if: *run-consumers
+    runs-on: macos-15
+    env:
+      RID: osx-arm64
+    steps: *consumer-steps
+
+  consumer-windows:
+    name: Package consumer (win-x64)
+    needs: [build-windows, build-linux]
+    if: *run-consumers
+    runs-on: windows-2025
+    env:
+      RID: win-x64
+    steps: *consumer-steps
+
   compare:
     name: Compare fresh pages and PDF/A reports across six consumers
-    needs: consumer
+    needs: [consumer-linux, consumer-macos, consumer-windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

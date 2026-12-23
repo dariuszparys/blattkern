@@ -17,7 +17,9 @@ public sealed partial class PdfDocument : IDisposable
     private readonly int maximumParsedValues;
     private readonly PdfIndex index;
     private readonly object handleOwner = new();
+    private readonly Dictionary<PdfRef, PdfAttachmentHandle> handles = [];
     private IReadOnlyList<PdfAttachment>? attachments;
+    private IReadOnlyList<PdfPageAttachments>? pageAttachments;
     private bool disposed;
 
     private PdfDocument(Stream input, bool leaveOpen, CancellationToken cancellationToken, PdfOpenOptions? options,
@@ -89,6 +91,22 @@ public sealed partial class PdfDocument : IDisposable
         return attachments = new AttachmentDiscovery(this, syntax, cancellationToken).Read();
     }
 
+    /// <summary>Lists the embedded files in the /AF array of every page, with an empty list for a page without one.
+    /// Includes files that ListAttachments omits because only a page refers to them.</summary>
+    /// <remarks>A file has the same handle here and in ListAttachments, so match files by handle.
+    /// Sources combines all places that refer to the file, including PageAf. A file linked from several pages is
+    /// listed on each, and a repeated reference on one page is listed once. Entries on page tree nodes are not
+    /// inherited, and links from page content, annotations or structure elements are not read.</remarks>
+    public IReadOnlyList<PdfPageAttachments> ListPageAttachments(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (pageAttachments != null) return pageAttachments;
+
+        using var syntax = CreateSyntax(cancellationToken);
+        return pageAttachments = new AttachmentDiscovery(this, syntax, cancellationToken).ReadPages();
+    }
+
     /// <summary>Lists all document-level file specifications, including direct dictionaries and references
     /// without embedded data. Tree key positions follow stored traversal order even in an unsorted tree.
     /// Payload and media metadata are not resolved during this operation.</summary>
@@ -143,6 +161,15 @@ public sealed partial class PdfDocument : IDisposable
         return PdfStreams.DecodeEmbedded(target, syntax, r => index.Resolve(r, syntax));
     }
 
+    // Every listing returns the same handle for an indirect Filespec. Each direct dictionary is its own occurrence.
+    private PdfAttachmentHandle Handle(PdfValue reference)
+    {
+        if (reference is not PdfRef key) return new PdfAttachmentHandle(handleOwner, reference);
+        if (!handles.TryGetValue(key, out var handle))
+            handles.Add(key, handle = new PdfAttachmentHandle(handleOwner, key));
+        return handle;
+    }
+
     private void ValidateHandle(PdfAttachmentHandle handle)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -170,6 +197,8 @@ public sealed partial class PdfDocument : IDisposable
         if (disposed) return;
         disposed = true;
         attachments = null;
+        pageAttachments = null;
+        handles.Clear();
         index.Security?.Dispose();
         if (!leaveOpen) input.Dispose();
     }

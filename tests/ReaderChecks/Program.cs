@@ -61,6 +61,7 @@ CrossReferenceChecks.Run(args[0]);
 HeaderChecks.Run(args[0]);
 IndirectNameChecks.Run();
 DirectAttachmentChecks.Run(args[0]);
+PageAttachmentChecks.Run(args[0]);
 ParserLimitChecks.Run(args[0]);
 CarrierRepairChecks.Run();
 CarrierFontChecks.Run(args[0]);

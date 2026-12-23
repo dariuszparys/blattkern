@@ -104,6 +104,10 @@ def describe(path, password=None):
         packet = metadata.read_bytes() if metadata is not None else None
         facts["xmp"] = None if packet is None else {"bytes": len(packet), "sha256": sha256(packet)}
         facts.update(describe_files(pdf.Root))
+        page_files = {str(number): [str(spec.get("/UF", spec.get("/F"))) for spec in page.obj.AF]
+                      for number, page in enumerate(pdf.pages, 1) if "/AF" in page.obj}
+        if page_files:
+            facts["pageAttachments"] = page_files
     reader = pypdf.PdfReader(path, password=password)
     facts["pypdfText"] = [squeeze(page.extract_text()) for page in reader.pages]
     return facts

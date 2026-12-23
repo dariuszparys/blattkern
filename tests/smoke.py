@@ -35,13 +35,13 @@ def verify_selection(executable, xml):
     source = FIXTURES / "reader" / "tree-associated.pdf"
     expected = [
         {"index": 0, "displayName": "factur-x.xml", "mediaType": "text/xml",
-         "declaredSize": len(xml), "relationship": "Alternative"},
+         "declaredSize": len(xml), "relationship": "Alternative", "pages": []},
         {"index": 1, "displayName": "duplicate.xml", "mediaType": None,
-         "declaredSize": None, "relationship": None},
+         "declaredSize": None, "relationship": None, "pages": []},
         {"index": 2, "displayName": "duplicate.xml", "mediaType": "text/plain",
-         "declaredSize": None, "relationship": "Data"},
+         "declaredSize": None, "relationship": "Data", "pages": []},
         {"index": 3, "displayName": "annexe-é(1).xml", "mediaType": "application/octet-stream",
-         "declaredSize": None, "relationship": "Supplement"},
+         "declaredSize": None, "relationship": "Supplement", "pages": []},
     ]
     for args in [("--json", source), (source, "--json")]:
         if listing(executable, *args) != expected:
@@ -65,6 +65,36 @@ def verify_selection(executable, xml):
     expect_failure(extract(executable, source, "FACTUR-X.XML"), 3, b"AttachmentNotFound:")
 
 
+def verify_pages(executable):
+    source = FIXTURES / "corpus" / "files" / "itext-page-files.pdf"
+    payloads = {"method.txt": b"Synthetic method.\n", "flow.csv": b"time,flow\n0,1.000\n",
+                "pressure.csv": b"time,pressure\n0,2.500\n"}
+    # The document-level file keeps index 0. Files found only on pages follow it.
+    rows = [(row["index"], row["displayName"], row["pages"]) for row in listing(executable, "--json", source)]
+    if rows != [(0, "method.txt", [1, 3]), (1, "flow.csv", [1]), (2, "pressure.csv", [3])]:
+        raise RuntimeError(f"Unexpected pages in the JSON listing: {rows}")
+    for index, name, _ in rows:
+        for result in [extract(executable, source, name), run(executable, "extract", "--index", str(index), source)]:
+            if result.returncode or result.stderr or result.stdout != payloads[name]:
+                raise RuntimeError(f"Extraction of a page file failed: {result!r}")
+    expect_failure(run(executable, "extract", "--index", "3", source), 3, b"AttachmentNotFound:")
+
+    # A damaged page tree must not hide the document-level attachments.
+    with TemporaryDirectory() as temp_dir:
+        damaged = Path(temp_dir) / "damaged-pages.pdf"
+        data = (FIXTURES / "classic-invoice.pdf").read_bytes()
+        if data.count(b"/Kids [3 0 R]") != 1:
+            raise RuntimeError("Expected page tree was not found")
+        damaged.write_bytes(data.replace(b"/Kids [3 0 R]", b"/Kids [2 0 R]"))
+        result = run(executable, "list", "--json", damaged)
+        if result.returncode or not result.stderr.startswith(b"PagesUnavailable: MalformedPdf:") or \
+                [(row["displayName"], row["pages"]) for row in json.loads(result.stdout)] != [("factur-x.xml", None)]:
+            raise RuntimeError(f"Listing with a damaged page tree failed: {result!r}")
+        result = extract(executable, damaged)
+        if result.returncode or result.stderr:
+            raise RuntimeError("Extraction of a document-level file must not visit pages")
+
+
 def verify(executable):
     xml = (FIXTURES / "factur-x.xml").read_bytes()
     expected_hash = (FIXTURES / "factur-x.xml.sha256").read_text().split()[0]
@@ -75,6 +105,7 @@ def verify(executable):
     if hashlib.sha256(result.stdout).hexdigest() != expected_hash:
         raise RuntimeError("Extracted SHA-256 differs from the recorded hash")
     verify_selection(executable, xml)
+    verify_pages(executable)
 
     expect_failure(extract(executable, FIXTURES / "no-attachment.pdf"), 3, b"AttachmentNotFound:")
     expect_failure(extract(executable, source, "absent.xml"), 3, b"AttachmentNotFound:")
@@ -130,7 +161,7 @@ def verify(executable):
     for file, (code, diagnostic) in failures.items():
         expect_failure(extract(executable, reader / file), code, diagnostic)
     print(f"Verified {len(invoice_files) + 1} invoice extractions (SHA-256 {expected_hash}), "
-          "JSON listings, name and index selection, binary extraction and expected diagnostics.")
+          "JSON listings, page files, name and index selection, binary extraction and expected diagnostics.")
 
 
 if __name__ == "__main__":

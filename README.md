@@ -71,7 +71,12 @@ cli=artifacts/cli/Blattkern.Cli
 has a zero-based `index`, `displayName`, `mediaType`, `declaredSize` in bytes and `relationship`.
 Missing metadata is `null`. A PDF without attachments returns `[]`.
 
-Extraction by name requires an exact, unique match. If names repeat, use the index from
+`pages` lists the one-based numbers of the pages that refer to the file. Files that only pages refer to
+follow the document’s own attachments. If the pages cannot be read, `pages` is `null`, those files are missing
+and standard error explains why.
+
+Extraction by name requires an exact, unique match. The document’s own attachments take precedence
+over files that only pages refer to. If names repeat, use the index from
 the same PDF. Both forms write raw bytes to standard output and diagnostics to standard error.
 
 | Exit code | Meaning |

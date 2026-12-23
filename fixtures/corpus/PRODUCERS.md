@@ -1,6 +1,6 @@
 # Reproduce the producer cases
 
-The [manifest](manifest.json) pins the input bytes for every checked-in file. The four Poppler and LibTIFF outputs use only a blank Blattkern test page and a grayscale ramp. Four small structural controls isolate individual parser rules. These eight files and the generator are original test material under the repository’s [Apache-2.0 license](../../LICENSE). No printer driver, proprietary library, customer document or proprietary sample PDF is included.
+The [manifest](manifest.json) pins the input bytes for every checked-in file. The four Poppler and LibTIFF outputs use only a blank Blattkern test page and a grayscale ramp. The iText output has blank pages and three short text files. Four small structural controls isolate individual parser rules. These nine files and the generator are original test material under the repository’s [Apache-2.0 license](../../LICENSE). No printer driver, proprietary library, customer document or proprietary sample PDF is included.
 
 ## Poppler and LibTIFF
 
@@ -24,7 +24,34 @@ python3 fixtures/corpus/verify.py tools
 | `control-xref-self-lf` | One blank page. The xref stream’s type 1 self-row points to byte 208 (LF). `startxref` points exactly to byte 209 (object 4). [Offset checks](../../tests/ReaderChecks/OffsetChecks.cs) reject a wrong object number or generation and a displaced section pointer. |
 | `control-flate-contents` | A one-pixel Flate image and a second content stream with the text “left EI right”. One image, no extra operators. [#61](https://github.com/dariuszparys/blattkern/issues/61) |
 
-The two recipes below reproduce producer behavior locally. Their outputs are outside the 40-file report. Use the vendor’s software under its own terms. Keep generated files local as they can include machine, user or driver metadata. The committed controls contain only synthetic PDF objects.
+## iText Core 9.8.2
+
+`itext-page-files` checks links from pages to files written by an independent PDF library. Page 1 refers to `flow.csv` and `method.txt`, page 2 to no file and page 3 to `pressure.csv` and `method.txt`. Only `method.txt` is also in the EmbeddedFiles name tree. Create a console project outside the solution, add the [itext](https://www.nuget.org/packages/itext/9.8.2) and [itext.bouncy-castle-adapter](https://www.nuget.org/packages/itext.bouncy-castle-adapter/9.8.2) packages in version 9.8.2, and run this program with the output path. iText is available under the AGPL and is not part of this repository. New runs differ in their dates and trailer ID.
+
+```csharp
+using System.Text;
+using iText.Kernel.Pdf;
+using iText.Kernel.Pdf.Filespec;
+
+using var pdf = new PdfDocument(new PdfWriter(args[0]));
+PdfFileSpec File(string name, string type, string content) => PdfFileSpec.CreateEmbeddedFileSpec(
+    pdf, Encoding.ASCII.GetBytes(content), null, name, new PdfName(type), null, PdfName.Data);
+var flow = File("flow.csv", "text/csv", "time,flow\n0,1.000\n");
+var pressure = File("pressure.csv", "text/csv", "time,pressure\n0,2.500\n");
+var method = File("method.txt", "text/plain", "Synthetic method.\n");
+var first = pdf.AddNewPage();
+pdf.AddNewPage();
+var third = pdf.AddNewPage();
+first.AddAssociatedFile(flow);
+// A description also registers the file in the document's EmbeddedFiles name tree.
+first.AddAssociatedFile("method.txt", method);
+third.AddAssociatedFile(pressure);
+third.AddAssociatedFile(method);
+```
+
+## Local producer recipes
+
+The two recipes below reproduce producer behavior locally. Their outputs are outside the 41-file report. Use the vendor’s software under its own terms. Keep generated files local as they can include machine, user or driver metadata. The committed controls contain only synthetic PDF objects.
 
 ## FreeSpire.PDF 12.4.0
 

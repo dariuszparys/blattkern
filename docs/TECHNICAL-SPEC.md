@@ -1,6 +1,6 @@
 # Blattkern — Native AOT PDF Library Technical Specification
 
-**Package** `Blattkern` `0.8.0` · **Target** .NET 10 / C# 14 · **License** Apache-2.0
+**Package** `Blattkern` ([releases](https://github.com/dariuszparys/blattkern/releases)) · **Target** .NET 10 / C# 14 · **License** Apache-2.0
 
 [Create a PDF/A-3b report](#create-a-report-from-new-pages) with searchable pages, [generated XMP](#standard-pdfa-3b-metadata) and associated source files. The [flow report example](../examples/FlowReport/README.md) includes sample inputs and independent validation commands.
 

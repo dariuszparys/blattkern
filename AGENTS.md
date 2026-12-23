@@ -43,6 +43,10 @@ and [supported inputs](src/Blattkern/README.md) describe the PDF operations and 
 Keep the library dependency-free, deterministic and compatible with Native AOT. Use synthetic
 or redistributable fixtures. Follow [SECURITY.md](SECURITY.md) for private reports.
 
+Before you commit a change to `src/`, follow the verify skill in
+[.claude/skills/verify/SKILL.md](.claude/skills/verify/SKILL.md). Read that file directly if the
+skill named `verify` in your session belongs to another repository.
+
 Build with `dotnet build Blattkern.slnx -c Release`. Run the relevant reader, writer and corpus
 checks from [package verification](.github/workflows/ci.yml). Keep the independent PDF/A,
 rendering, resource limit and packed consumer checks in the release workflow.

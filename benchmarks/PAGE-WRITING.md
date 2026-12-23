@@ -14,7 +14,7 @@ Each time is the median of 31 batch averages per operation. End to end is a sepa
 
 The [13 December comparison](FONT-SUBSETTING.md) measures the implemented subset writer against full embedding on the same host, with carrier stream compression disabled in both runs.
 
-These measurements provide the baseline for [font subsetting and stream compression in 0.6.0](../ROADMAP.md#060-smaller-generated-pdfs).
+These measurements provide the baseline for [font subsetting and stream compression in 0.6.0](https://github.com/dariuszparys/blattkern/releases/tag/v0.6.0).
 
 - **Size.** Every carrier contains the full 656,568-byte Lato Regular program. Everything else in the one-page carrier occupies 4,168 bytes, and in the sixteen-page carrier 247,242 bytes. The attachment step appends 9,875 bytes, so the font is still 97.91% of the one-page hybrid invoice.
 - **Unused font data.** The workloads draw between 54 and 66 distinct characters. The font holds 3,023 glyphs. Its `glyf` outlines occupy 60.62% of the font and its `GPOS` positioning table 32.07%. The writer applies no kerning or shaping, so it reads neither `GPOS` nor `GSUB`. [Font and text contract](../docs/PAGE-WRITING.md#fonts-and-text)

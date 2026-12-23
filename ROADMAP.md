@@ -7,17 +7,11 @@ that produced the report is gone.
 
 ## Current focus
 
-**Make it easy to create a PDF/A-3b report with its source data.** A developer should be able
-to create searchable pages, attach a CSV file as data and include the test procedure as a
-supplement. Blattkern should produce the standard archival metadata from the values the
-developer supplies, so a simple report needs no handwritten XML. Applications stay in
-control of custom metadata. An independent validator checks the finished PDF.
-
-## Next
-
 **Add a set of files in one update.** A lab may collect dozens of readings for a single
 report. It should be able to attach them together, catch conflicting names before publishing
 and keep the original PDF bytes and earlier attachments intact.
+
+## Next
 
 **Help recipients tell files apart.** When two attachments have the same name, a recipient
 should be able to compare their descriptions, roles and recorded dates, then extract the

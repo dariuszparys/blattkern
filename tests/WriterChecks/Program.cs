@@ -30,9 +30,10 @@ CheckLinearized(LinearizedCarrier(), 0);
 CheckMetadata(carrier);
 MetadataChecks.Run();
 CheckFilePublication(carrier);
+BatchAttachmentChecks.Run(args[0]);
 CheckSizeLimits(carrier);
 CheckWholeOutputLimit(carrier);
-Console.WriteLine("Verified fresh PDF pages, lines and searchable text, TrueType registration and text metrics, writer API streams, Unicode, versions, metadata, linearized carriers, atomic publishing and size limits.");
+Console.WriteLine("Verified fresh PDF pages, lines and searchable text, TrueType registration and text metrics, writer API streams, Unicode, versions, metadata, linearized carriers, atomic publishing, attachment sets and size limits.");
 
 static void CheckStreamsAndUnicode(byte[] carrier)
 {

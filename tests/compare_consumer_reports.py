@@ -50,6 +50,7 @@ def compare_reports(root):
     outputs = set()
     archives = set()
     packets = set()
+    complete_reports = set()
     for rid in RIDS:
         path = root / f"consumer-{rid}" / "report.json"
         try:
@@ -75,15 +76,17 @@ def compare_reports(root):
             digest = sha256(modes[mode].get("sha256"), f"{rid} {mode} fresh PDF")
             archive = sha256(reports[mode].get("sha256"), f"{rid} {mode} flow report")
             packet = sha256(reports[mode].get("xmpSha256"), f"{rid} {mode} flow report XMP")
-            print(f"{rid} {mode} {culture} {digest} report {archive} XMP {packet}", flush=True)
+            complete = sha256(reports[mode].get("completeSha256"), f"{rid} {mode} complete report")
+            print(f"{rid} {mode} {culture} {digest} report {archive} XMP {packet} complete {complete}", flush=True)
             outputs.add(digest)
             archives.add(archive)
             packets.add(packet)
+            complete_reports.add(complete)
     if len(set(packages.values())) != 1:
         raise ValueError(f"Consumer packages differ: {packages}")
     if len(outputs) != 1:
         raise ValueError("Fresh PDF digests differ across consumers. See the six digests above.")
-    if len(archives) != 1 or len(packets) != 1:
+    if len(archives) != 1 or len(packets) != 1 or len(complete_reports) != 1:
         raise ValueError("Flow report PDF or XMP digests differ across consumers. See the six results above.")
 
 

@@ -8,4 +8,9 @@ else if (args is ["append", var directory])
     FlowReport.Append("fixtures", directory);
     Console.WriteLine("Recovered flow.csv and method.txt. Validate report.pdf as PDF/A-3b.");
 }
-else throw new ArgumentException("Run from the repository root with create or append and an output directory.");
+else if (args is ["complete", var target])
+{
+    FlowReport.CreateComplete("fixtures", target);
+    Console.WriteLine("Recovered flow.csv and method.txt. Validate complete.pdf as PDF/A-3b.");
+}
+else throw new ArgumentException("Run from the repository root with create, append or complete and an output directory.");

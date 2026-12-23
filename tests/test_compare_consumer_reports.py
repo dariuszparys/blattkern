@@ -21,7 +21,7 @@ class ConsumerReportComparison(unittest.TestCase):
             report = dict(rid=rid, package="Blattkern.1.0.nupkg", packageSha256="a" * 64,
                           fontSha256=FONT_SHA256, offlineGeneration=True, freshPdf=fresh,
                           reportInputSha256=REPORT_INPUTS,
-                          flowReport={mode: dict(entry, sha256="f" * 64, xmpSha256="e" * 64)
+                          flowReport={mode: dict(entry, sha256="f" * 64, xmpSha256="e" * 64, completeSha256="9" * 64)
                                       for mode, entry in fresh.items()})
             path.write_text(json.dumps(report), encoding="utf-8")
         self.windows = self.root / "consumer-win-x64" / "report.json"
@@ -41,11 +41,11 @@ class ConsumerReportComparison(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(result.stdout.splitlines()), 6)
         self.assertIn(f"win-x64 native-aot de-DE {'b' * 64}", result.stdout)
-        self.assertIn(f"report {'f' * 64} XMP {'e' * 64}", result.stdout)
+        self.assertIn(f"report {'f' * 64} XMP {'e' * 64} complete {'9' * 64}", result.stdout)
 
     def test_missing_or_differing_report_digests(self):
         original = self.windows.read_text(encoding="utf-8")
-        for field in ("sha256", "xmpSha256"):
+        for field in ("sha256", "xmpSha256", "completeSha256"):
             with self.subTest(field=field):
                 report = json.loads(original)
                 modes = report["flowReport"]

@@ -118,6 +118,37 @@ Ordinary updates preserve direct file specifications in the name tree and catalo
 
 The writer copies the input as the exact prefix of the output and appends one revision. Write to a new file path or to a separate, empty stream. Set `PdfWriteOptions.ReplacementXmp` to replace the catalog metadata, and `IsPdfA3` with a relationship and modification time on the request to register a PDF/A-3 associated file. `TryCopyCatalogXmpTo` reads the existing packet. `ReadInformation` returns the text fields and dates of the document information dictionary, so you can keep them in step with the XMP.
 
+### Attach several files in one update
+
+`WriteWithAttachments` adds a set of files in a single revision. This .NET 10 console example attaches every CSV file in the `readings` directory to `carrier.pdf`.
+
+```csharp
+using Blattkern;
+
+using var pdf = PdfDocument.Open("carrier.pdf");
+var files = Directory.GetFiles("readings", "*.csv").Select(File.OpenRead).ToList();
+try
+{
+    pdf.WriteWithAttachments(
+        [.. files.Select(file => new PdfAttachmentRequest(Path.GetFileName(file.Name), "text/csv", file, file.Length))],
+        "report.pdf");
+}
+finally
+{
+    foreach (var file in files) file.Dispose();
+}
+```
+
+A PDF can hold at most 64 revisions, so adding dozens of files one at a time can reach that limit. A set uses one revision however many files it contains.
+
+- Blattkern checks every request, name and declared size before it reads any content. If a filename repeats within the set or already identifies an attachment in the PDF, `DuplicateAttachment` names the file. When a path-based update fails or is cancelled, no PDF is published.
+- Each request needs its own content stream and keeps its own media type, description, relationship and modification time. New associated files follow the request order.
+- The set shares one `PdfWriteOptions`, so `Conversion` and `IsPdfA3` work as they do for one file. In both modes every request needs a relationship and a modification time.
+- A set can contain up to 256 MiB, with up to 64 MiB per file. The writer holds the whole set in memory.
+- Listing more than about 15,000 attachments can require a higher [`MaximumParsedValues`](#limits-and-errors).
+
+### Prepare a PDF/A-3 update
+
 `InspectPdfA3Carrier` reports content that prevents a PDF/A-3b attachment update, such as unembedded fonts, forbidden actions or device colour without an output intent. A `DigitallySigned` finding means a revision contains a certification signature, document timestamp or signed field, or its signature status is unclear. For example, the writer refuses a page widget missing from the form’s field tree. A declared empty signature field alone is allowed. `PdfWriteOptions.Conversion` adds an output intent and archival registrations to a carrier you have checked. Validate the result with an external PDF/A validator such as veraPDF.
 
 ## Repair a carrier before attaching a file
@@ -293,7 +324,7 @@ using var pdf = PdfDocument.Open("carrier.pdf", options: options);
 var inspection = pdf.InspectPdfA3Carrier();
 ```
 
-Blattkern enforces independent byte, depth and object limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. A [repeatable fuzz run](https://github.com/dariuszparys/blattkern/blob/main/fixtures/fuzz/README.md) checks the reader on every build. The reader accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB. Each filter stage can produce up to 64 MiB and counts toward that total. ASCIIHex, ASCII85, LZW and multi-filter attachments also have a 64 MiB encoded-input limit. The writer accepts attachments up to 64 MiB and output up to 512 MiB.
+Blattkern enforces independent byte, depth and object limits so that a malformed or hostile PDF fails with an error instead of exhausting memory. A [repeatable fuzz run](https://github.com/dariuszparys/blattkern/blob/main/fixtures/fuzz/README.md) checks the reader on every build. The reader accepts PDFs up to 512 MiB, 64 revisions and 250,000 cross-reference entries. Each operation may decode up to 256 MiB. Each filter stage can produce up to 64 MiB and counts toward that total. ASCIIHex, ASCII85, LZW and multi-filter attachments also have a 64 MiB encoded-input limit. The writer accepts attachments up to 64 MiB each and 256 MiB per update, and output up to 512 MiB.
 
 PDF processing failures raise `PdfException`. Its `Code` is `MalformedPdf`, `UnsupportedFeature`, `LimitExceeded`, `ProtectedDocument` or `DuplicateAttachment`. Reader and incremental writer operations accept a `CancellationToken`. When measuring or drawing text, `PdfTextException` identifies an unsupported scalar, missing glyph or malformed UTF-16 sequence and gives its UTF-16 index.
 

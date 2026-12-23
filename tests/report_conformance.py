@@ -14,6 +14,8 @@ FILES = {
     "flow.csv": ("/Data", "/text/csv", "D:20260514093000+02'00'"),
     "method.txt": ("/Supplement", "/text/plain", "D:20260401080000Z"),
 }
+# Conversion keeps the supplied offset. Registration on an existing report writes UTC.
+CONVERTED = {**FILES, "method.txt": ("/Supplement", "/text/plain", "D:20260401080000+00'00'")}
 
 
 def validate(pdf, control=False):
@@ -47,7 +49,7 @@ def validate(pdf, control=False):
     print(f"{name} verified, failed rules: {failures}", flush=True)
 
 
-def check_archive(pdf, expected):
+def check_archive(pdf, expected, files=FILES):
     state = inspect(pdf)
     assert sorted(state["attachments"]) == expected
     objects = state["qpdf"][1]
@@ -58,7 +60,7 @@ def check_archive(pdf, expected):
     assert pairs[::2] == ["u:" + key for key in expected]
     assert sorted(pairs[1::2]) == sorted(obj_value(objects, catalog["/AF"]))
     for key, ref in zip(expected, pairs[1::2], strict=True):
-        role, mime, stamp = FILES[key]
+        role, mime, stamp = files[key]
         spec = objects["obj:" + ref]["value"]
         assert spec["/Type"] == "/Filespec" and spec["/AFRelationship"] == role
         assert spec["/F"] == spec["/UF"] == "u:" + key
@@ -92,7 +94,8 @@ def appearance(pdf):
 def main(output):
     output.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(dir=output))
-    pages, data, report, control = (directory / f"{name}.pdf" for name in ("pages", "data", "report", "part2"))
+    pages, data, report, complete, control = (
+        directory / f"{name}.pdf" for name in ("pages", "data", "report", "complete", "part2"))
     example = ["dotnet", "run", "--project", "examples/FlowReport", "-c", "Release", "--no-build", "--"]
     subprocess.run([*example, "create", directory], cwd=ROOT, check=True)
     original = appearance(pages)
@@ -105,6 +108,13 @@ def main(output):
     assert final.startswith(data.read_bytes()) and appearance(report) == original
     assert check_archive(report, sorted(FILES)) == packet
     validate(report)
+
+    subprocess.run([*example, "complete", directory], cwd=ROOT, check=True)
+    combined = complete.read_bytes()
+    assert combined.startswith(pages.read_bytes()) and appearance(complete) == original
+    assert combined.count(b"startxref") == data.read_bytes().count(b"startxref")
+    assert check_archive(complete, sorted(FILES), CONVERTED) == packet
+    validate(complete)
 
     # Change one byte in the actual catalog packet, keeping lengths, xref and all other bytes fixed.
     part = b'pdfaid:part="3"'

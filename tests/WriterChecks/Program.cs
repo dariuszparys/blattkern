@@ -521,7 +521,6 @@ static void CheckWholeOutputLimit(byte[] carrier)
         int xref = carrier.AsSpan().IndexOf("xref\n"u8);
         int startOfOffset = carrier.AsSpan().LastIndexOf("startxref\n"u8) + "startxref\n"u8.Length;
         int endOfOffset = startOfOffset + carrier.AsSpan(startOfOffset).IndexOf((byte)'\n');
-        var request = Request("boundary");
         long baseline = maxBytes - 4096;
         long overhead = TryAppend(baseline, shouldFit: true) - baseline;
         Check(TryAppend(maxBytes - overhead, shouldFit: true) == maxBytes, "Exact whole-PDF limit");
@@ -541,8 +540,11 @@ static void CheckWholeOutputLimit(byte[] carrier)
             Check(source.Length == sourceLength, "Exact sparse carrier length");
             using var pdf = PdfDocument.Open(source, leaveOpen: true);
             using var sink = new CountingOutput();
+            using var content = new MemoryStream([65]);
+            var request = new PdfAttachmentRequest("boundary", "text/plain", content, 1);
             if (shouldFit) pdf.WriteWithAttachment(request, sink);
             else ExpectPdf(PdfErrorCode.LimitExceeded, () => pdf.WriteWithAttachment(request, sink));
+            Check(content.Position == (shouldFit ? 1 : 0), "Check the complete revision size before reading content");
             return sink.Written;
         }
     }

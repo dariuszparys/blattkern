@@ -100,7 +100,7 @@ public sealed partial class PdfDocument
         }
         var payloads = requests.Select(request => new AttachmentPayload(request, new byte[(int)request.ContentLength],
             options.Conversion is null ? null : new byte[16])).ToArray();
-        // The plan refers to the content and checksum buffers, which are filled once every check has passed.
+        // The content and checksum buffers have their final lengths before any input is read.
         var objects = PlanAttachments(payloads, options, syntax, parameter);
         if (options.IsPdfA3)
         {
@@ -108,6 +108,11 @@ public sealed partial class PdfDocument
             index.CheckPdfA3ObjectSpacing(syntax, invalidSpacing);
             CheckPdfA3ObjectSpacing(invalidSpacing, objects);
         }
+        PdfRevisionWriter.Write(index, syntax, objects, destination, options, () => ReadAttachments(payloads, cancellationToken));
+    }
+
+    private static void ReadAttachments(AttachmentPayload[] payloads, CancellationToken cancellationToken)
+    {
         foreach (var (request, content, checksum) in payloads)
         {
             for (int position = 0; position < content.Length;)
@@ -121,7 +126,6 @@ public sealed partial class PdfDocument
             // ISO 32000-1 Table 46 specifies MD5 for the optional embedded-file /CheckSum field.
             if (checksum is not null) MD5.HashData(content, checksum);
         }
-        PdfRevisionWriter.Write(index, syntax, objects, destination, options);
     }
 
     /// <summary>Publishes a new PDF at the destination path. An existing file is never overwritten.</summary>

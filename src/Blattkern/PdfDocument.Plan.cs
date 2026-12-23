@@ -125,8 +125,9 @@ public sealed partial class PdfDocument
             }
             else
             {
-                new AttachmentDiscovery(document, syntax, syntax.Cancellation).ValidateTree(originalTree, requireIndirect: options.IsPdfA3);
-                updatedTree = Insert(originalTree, sorted, root: true);
+                var discovery = new AttachmentDiscovery(document, syntax, syntax.Cancellation);
+                var ranges = discovery.ValidateTree(originalTree, requireIndirect: options.IsPdfA3);
+                updatedTree = Insert(originalTree, sorted, ranges, root: true);
             }
 
             var changedCatalog = new Dictionary<string, PdfValue>(catalog.Entries);
@@ -208,7 +209,8 @@ public sealed partial class PdfDocument
 
         // Copy each chosen branch once so other uses of shared indirect dictionaries and
         // arrays still see their original contents. Sibling references stay intact.
-        private PdfValue Insert(PdfValue original, ReadOnlySpan<NameTreeEntry> entries, bool root)
+        private PdfValue Insert(PdfValue original, ReadOnlySpan<NameTreeEntry> entries,
+            Dictionary<PdfRef, (PdfString Low, PdfString High)> ranges, bool root)
         {
             syntax.Cancellation.ThrowIfCancellationRequested();
             var node = document.Dictionary(original, syntax);
@@ -220,18 +222,16 @@ public sealed partial class PdfDocument
                 var children = Array(kids).Items.ToList();
                 // The validation pass checked that child ranges are ordered and disjoint, and the entries are
                 // sorted. Each child takes the keys up to its upper limit. The last one also takes all greater keys.
-                int child = 0;
-                for (int start = 0; start < entries.Length;)
+                int start = 0;
+                for (int child = 0; start < entries.Length; child++)
                 {
-                    child = FindChild(children, child, entries[start].Key);
-                    int end = child == children.Count - 1 ? entries.Length : start + 1;
-                    if (end < entries.Length)
-                    {
-                        var (_, high) = Limits(document.Dictionary(children[child], syntax));
-                        while (end < entries.Length && Compare(entries[end].Key, high) <= 0) end++;
-                    }
-                    children[child] = Insert(children[child], entries[start..end], root: false);
-                    child++;
+                    syntax.Cancellation.ThrowIfCancellationRequested();
+                    var reference = (PdfRef)children[child];
+                    var high = ranges[reference].High;
+                    int end = child == children.Count - 1 ? entries.Length : start;
+                    while (end < entries.Length && Compare(entries[end].Key, high) <= 0) end++;
+                    if (end == start) continue;
+                    children[child] = Insert(reference, entries[start..end], ranges, root: false);
                     start = end;
                 }
                 changed["Kids"] = CopyOnWrite(kids, new PdfArray(children));
@@ -260,7 +260,7 @@ public sealed partial class PdfDocument
             }
             if (!root)
             {
-                var (low, high) = Limits(node);
+                var (low, high) = ranges[(PdfRef)original];
                 var (first, last) = (entries[0].Key, entries[^1].Key);
                 if (Compare(first, low) < 0 || Compare(last, high) > 0)
                     changed["Limits"] = CopyOnWrite(Entry(node, "Limits"),
@@ -270,28 +270,6 @@ public sealed partial class PdfDocument
         }
 
         private const string ExistingName = "already identifies an attachment in this PDF";
-
-        // Find the first child from the given position whose upper limit reaches the key, or the last child.
-        private int FindChild(List<PdfValue> children, int first, PdfString key)
-        {
-            int last = children.Count - 1;
-            while (first < last)
-            {
-                syntax.Cancellation.ThrowIfCancellationRequested();
-                int middle = first + (last - first) / 2;
-                var (_, high) = Limits(document.Dictionary(children[middle], syntax));
-                if (Compare(key, high) <= 0) last = middle;
-                else first = middle + 1;
-            }
-            return first;
-        }
-
-        private (PdfString Low, PdfString High) Limits(PdfDictionary node)
-        {
-            if (Entry(node, "Limits") is { } limits && Array(limits).Items is [PdfString low, PdfString high])
-                return (low, high);
-            throw Malformed("Missing or invalid EmbeddedFiles limits.");
-        }
 
         private PdfArray Array(PdfValue value) =>
             document.Value(value, syntax) as PdfArray ?? throw Malformed("Expected a PDF array.");

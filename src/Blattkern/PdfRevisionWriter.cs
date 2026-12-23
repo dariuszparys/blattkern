@@ -13,7 +13,7 @@ internal static class PdfRevisionWriter
     private readonly record struct XrefRow(PdfRef Reference, long Offset);
 
     internal static void Write(PdfIndex index, PdfSyntax syntax, IReadOnlyList<PdfWriteObject> objects,
-        Stream destination, PdfWriteOptions options)
+        Stream destination, PdfWriteOptions options, Action? readAttachments = null)
     {
         syntax.Cancellation.ThrowIfCancellationRequested();
         index.CheckAppendCapacity(checked(objects.Count + (index.UsesXrefStream ? 1 : 0)));
@@ -21,8 +21,8 @@ internal static class PdfRevisionWriter
         var existingId = PermanentId(index, syntax, options.IsPdfA3);
         var parts = new List<ReadOnlyMemory<byte>> { LineFeed };
         var rows = new List<XrefRow>();
+        var conversionHeaders = new List<(int Part, PdfRef Reference, PdfDictionary Header)>();
         long offset = syntax.Length + 1;
-        bool binary = index.UsesXrefStream;
         foreach (var obj in objects.OrderBy(obj => obj.Reference.Number))
         {
             syntax.Cancellation.ThrowIfCancellationRequested();
@@ -34,16 +34,16 @@ internal static class PdfRevisionWriter
                 if (obj.Value is not PdfDictionary dictionary)
                     throw new InvalidOperationException("A stream object needs a dictionary.");
                 var fields = new Dictionary<string, PdfValue>(dictionary.Entries) { ["Length"] = new PdfInteger(data.Length) };
-                Add(EncodeObject(obj.Reference, new PdfDictionary(fields), "\nstream\n"));
+                var header = new PdfDictionary(fields);
+                if (options.Conversion is not null) conversionHeaders.Add((parts.Count, obj.Reference, header));
+                Add(EncodeObject(obj.Reference, header, "\nstream\n"));
                 Add(data);
                 Add(StreamEnd);
-                if (!binary) binary = HasBinaryData(data.Span, syntax.Cancellation);
             }
             else Add(EncodeObject(obj.Reference, obj.Value, "\nendobj\n"));
         }
         if (rows.Count == 0) throw new InvalidOperationException("No revised objects were planned.");
-        if (binary && !archival && !HasBinaryMarker(index, syntax))
-            throw new PdfException(PdfErrorCode.UnsupportedFeature, "A binary revision requires a binary header comment.");
+        if (!archival && index.UsesXrefStream) RequireBinaryMarker(index, syntax);
 
         long size = Math.Max(index.Size, (long)rows[^1].Reference.Number + 1);
         long xrefOffset = offset;
@@ -59,6 +59,19 @@ internal static class PdfRevisionWriter
         byte[] preview = Tail(index, rows, size, xrefOffset, existingId ?? placeholder, placeholder);
         CheckSize(xrefOffset + preview.Length);
         index.CheckAppendedSection(preview, xrefOffset, syntax.Cancellation);
+
+        // Only now consume caller streams. Parts already refer to the content buffers, but conversion
+        // headers contain hex copies of the fixed-width checksums and need their final values.
+        readAttachments?.Invoke();
+        foreach (var (part, reference, header) in conversionHeaders)
+        {
+            syntax.Cancellation.ThrowIfCancellationRequested();
+            parts[part] = EncodeObject(reference, header, "\nstream\n");
+        }
+        if (!archival && !index.UsesXrefStream && objects.Any(obj =>
+            obj.Data is { } data && HasBinaryData(data.Span, syntax.Cancellation)))
+            RequireBinaryMarker(index, syntax);
+
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[(int)Math.Min(ChunkSize, syntax.Length)];
         for (long position = 0; position < syntax.Length;)
@@ -131,13 +144,14 @@ internal static class PdfRevisionWriter
         return false;
     }
 
-    private static bool HasBinaryMarker(PdfIndex index, PdfSyntax syntax)
+    private static void RequireBinaryMarker(PdfIndex index, PdfSyntax syntax)
     {
         var catalog = (PdfDictionary)index.Resolve(index.Root, syntax).Value;
         var version = catalog.Entries.GetValueOrDefault("Version");
         if (version is PdfRef reference) version = index.Resolve(reference, syntax).Value;
         bool strict = index.HeaderVersion >= 20 || version is PdfName { Value: "2.0" };
-        return syntax.HasBinaryMarker(index.SecondLineOffset, strict);
+        if (!syntax.HasBinaryMarker(index.SecondLineOffset, strict))
+            throw new PdfException(PdfErrorCode.UnsupportedFeature, "A binary revision requires a binary header comment.");
     }
 
     private static byte[] Tail(PdfIndex index, List<XrefRow> rows, long size, long offset, byte[] firstId, byte[] secondId)

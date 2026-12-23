@@ -210,8 +210,9 @@ public sealed partial class PdfDocument : IDisposable
         if (destination is MemoryStream targetMemory && targetMemory.TryGetBuffer(out var target))
         {
             if (input is ReadOnlyPdfMemory borrowed && borrowed.Overlaps(target.Array!)) return true;
+            // Independent expandable streams can share Array.Empty<byte>() until their first write.
             if (input is MemoryStream sourceMemory && sourceMemory.TryGetBuffer(out var source))
-                return ReferenceEquals(source.Array, target.Array);
+                return target.Array is { Length: > 0 } && ReferenceEquals(source.Array, target.Array);
         }
         if (input is FileStream sourceFile && destination is FileStream targetFile && Path.IsPathFullyQualified(sourceFile.Name))
             return string.Equals(sourceFile.Name, targetFile.Name,

@@ -15,8 +15,11 @@ internal static class BatchAttachmentChecks
         CheckManyFiles(File.ReadAllBytes(Path.Combine(fixtures, "reader", "xref-png-12.pdf")));
         CheckManyFiles(File.ReadAllBytes(Path.Combine(fixtures, "reader", "object-stream.pdf")));
         CheckNameTree();
+        CheckWideNameTree();
         CheckArchivalSets(fixtures);
         CheckAssociations();
+        CheckEmptyStreams(carrier);
+        CheckSerializedLimits(carrier);
         CheckRefusals(carrier);
         CheckPublication(carrier);
         CheckCombinedLimit(carrier);
@@ -87,6 +90,34 @@ internal static class BatchAttachmentChecks
         string update = Encoding.Latin1.GetString(Write(pdf, Requests(new() { ["e"] = "1", ["ee"] = "2" })).AsSpan(carrier.Length));
         Check(Count(update, " 0 obj\n") == 2 * 2 + 3 + 1 && update.Contains("8 0 R 11 0 R]", StringComparison.Ordinal),
             "Expected two files, one copy of the changed branch and the catalog.");
+    }
+
+    private static void CheckWideNameTree()
+    {
+        // Each leaf has 150 aliases for the old file. Parsing whole leaves on each search for /Limits
+        // exhausts the default value budget before a single new key per leaf can be inserted.
+        const int leaves = 100, keysPerLeaf = 150;
+        static string Key(int leaf, int key) => FormattableString.Invariant($"{leaf:D3}-{key:D3}");
+        var objects = new List<string>
+        {
+            "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>",
+            $"<< /Kids [{string.Join(' ', Enumerable.Range(7, leaves).Select(n => FormattableString.Invariant($"{n} 0 R")))}] >>",
+            "<< /Type /Filespec /F (old) /EF << /F 6 0 R >> >>",
+            "<< /Type /EmbeddedFile /Length 3 >>\nstream\nold\nendstream",
+        };
+        for (int i = 0; i < leaves; i++)
+        {
+            var pairs = Enumerable.Range(1, keysPerLeaf).Select(k => $"({Key(i, k)}) 5 0 R");
+            objects.Add($"<< /Names [{string.Join(' ', pairs)}] /Limits [({Key(i, 1)}) ({Key(i, keysPerLeaf)})] >>");
+        }
+        using var pdf = PdfDocument.Open(TestPdfFile.Build(objects.ToArray(), version: "1.7"));
+        var added = Enumerable.Range(0, leaves).ToDictionary(i => Key(i, 0), i => "new " + Key(i, 0));
+        using var reopened = PdfDocument.Open(Write(pdf, Requests(added)));
+        CheckContents(reopened, added.Append(new KeyValuePair<string, string>("old", "old")));
+        Check(reopened.ListAttachments().Single(file => file.DisplayName == "old").NameTreeKeys.Count == leaves * keysPerLeaf,
+            "All original aliases survive insertion across the entire tree.");
     }
 
     private static void CheckArchivalSets(string fixtures)
@@ -191,6 +222,56 @@ internal static class BatchAttachmentChecks
         var files = reopened.ListAttachments().ToDictionary(file => file.DisplayName);
         Check(files["plain"] is { Relationship: null, Sources: PdfAttachmentSources.EmbeddedFiles } &&
             files["data"] is { Relationship: "Data" } data && data.Sources == BothRegistrations, "Only the related file joins /AF.");
+
+        // Each '#' expands to three bytes in a PDF name, taking the last relationship over 65,536 bytes.
+        var oversized = Requests(new() { ["first"] = "1", ["last"] = "2" });
+        oversized[1] = oversized[1] with { Relationship = new string('#', 21_846) };
+        ExpectUnreadLimit(pdf, oversized);
+    }
+
+    private static void CheckEmptyStreams(byte[] carrier)
+    {
+        using var pdf = PdfDocument.Open(carrier);
+        using var empty = new MemoryStream();
+        using var output = new MemoryStream();
+        var request = new PdfAttachmentRequest("empty", "text/plain", empty, 0);
+        Expect<ArgumentException>(() => pdf.WriteWithAttachments([request], empty));
+        Expect<ArgumentException>(() => pdf.WriteWithAttachments([request, request with { FileName = "same" }], output));
+
+        byte[] storage = new byte[32];
+        using var source = new MemoryStream(storage, 0, 1, writable: false, publiclyVisible: true);
+        using var target = new MemoryStream(storage, 0, storage.Length, writable: true, publiclyVisible: true);
+        target.SetLength(0);
+        Expect<ArgumentException>(() => pdf.WriteWithAttachments([request with { Content = source, ContentLength = 1 }], target));
+
+        pdf.WriteWithAttachments([request, .. Requests(new() { ["other"] = "data" })], output);
+        using var reopened = PdfDocument.Open(output.ToArray());
+        CheckContents(reopened, new Dictionary<string, string> { ["empty"] = "", ["other"] = "data" });
+        using var single = new MemoryStream();
+        pdf.WriteWithAttachment(request, single);
+        using var one = PdfDocument.Open(single.ToArray());
+        CheckContents(one, new Dictionary<string, string> { ["empty"] = "" });
+    }
+
+    private static void CheckSerializedLimits(byte[] carrier)
+    {
+        using var pdf = PdfDocument.Open(carrier);
+        // Each Filespec fits, but the three hex-encoded Unicode keys together exceed 4 MiB.
+        string prefix = new('ö', 350_000);
+        ExpectUnreadLimit(pdf, Requests(new() { [prefix + "a"] = "1", [prefix + "b"] = "2", [prefix + "c"] = "3" }));
+
+        for (int revision = 1; revision < 64; revision++)
+            carrier = TestPdfFile.Revise(carrier, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+        using var full = PdfDocument.Open(carrier);
+        ExpectUnreadLimit(full, Requests(new() { ["first"] = "1", ["last"] = "2" }));
+    }
+
+    private static void ExpectUnreadLimit(PdfDocument pdf, PdfAttachmentRequest[] requests)
+    {
+        using var output = new MemoryStream();
+        ExpectPdf(PdfErrorCode.LimitExceeded, () => pdf.WriteWithAttachments(requests, output));
+        Check(output.Length == 0 && requests.All(request => request.Content.Position == 0),
+            "A revision that cannot be serialized must leave all input and output streams untouched.");
     }
 
     private static void CheckRefusals(byte[] carrier)

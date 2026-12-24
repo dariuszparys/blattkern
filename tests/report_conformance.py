@@ -125,7 +125,9 @@ def check_pump_report(directory):
 
 def check_pump_failures(example, pdf):
     """Edit the generated report, letting qpdf's fix-qdf repair stream lengths and offsets."""
-    qdf = run("qpdf", "--qdf", "--object-streams=disable", "--normalize-content=n", pdf, "-")
+    # PDF/A-3 requires a line break outside the data before each endstream (6.1.7.1).
+    qdf = run("qpdf", "--qdf", "--deterministic-id", "--newline-before-endstream",
+              "--object-streams=disable", "--normalize-content=n", pdf, "-")
     [ref] = inspect(pdf)["pages"][1]["contents"]
     [result] = [line for line in file_bytes(pdf, ref).splitlines() if b" 22 Tf " in line]
     assert result.startswith(b"BT ") and qdf.count(result) == 1
@@ -154,6 +156,8 @@ def check_pump_failures(example, pdf):
                        ("hidden-with-overlay", hidden + b"\n" + overlay),
                        ("conflicting", result + b"\n" + overlay), ("duplicate", result + b"\n" + result)):
         reject(name, qdf.replace(result, line), "Page 2 needs one visible result in the expected position.")
+    # An invisible result can contradict the visible one even in a conforming report.
+    validate(pdf.with_name("hidden-with-overlay.pdf"))
 
 
 def page_files(pdf):

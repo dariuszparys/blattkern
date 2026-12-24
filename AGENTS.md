@@ -50,3 +50,15 @@ skill named `verify` in your session belongs to another repository.
 Build with `dotnet build Blattkern.slnx -c Release`. Run the relevant reader, writer and corpus
 checks from [package verification](.github/workflows/ci.yml). Keep the independent PDF/A,
 rendering, resource limit and packed consumer checks in the release workflow.
+
+## Pull requests
+
+- Before you open a pull request, commit the change, run `git fetch origin main` and review with
+  `/code-review medium --include-nits origin/main...HEAD` in this repository; without the flag,
+  broken rules from this file can be left out. If you don't have that command, review the same
+  diff for bugs and broken rules in this file. Fix each confirmed finding and rerun the checks it
+  affects. Review again after later commits that change behaviour.
+- In the description, say what the review found, what you fixed and why you left anything open.
+  If the review didn't run, say so. Approving and merging stay with the maintainer.
+- Keep a vulnerability in a published version out of the pull request, commit messages and issues.
+  Tell the maintainer privately and follow [SECURITY.md](SECURITY.md).

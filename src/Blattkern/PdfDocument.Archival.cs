@@ -19,27 +19,38 @@ public sealed partial class PdfDocument
 
     private sealed partial class AttachmentPlan
     {
-        public void LocalizePageResources(PdfDictionary catalog)
+        /// <summary>Revises pages for an archival update, sets aside the pages to link and returns the page count.</summary>
+        public int PreparePages(PdfDictionary catalog, bool archival, HashSet<int> linked)
         {
-            // PDF/A-3 §6.2.2. Make the nearest inherited dictionary explicit without
-            // decoding page content or duplicating a direct dictionary for every sibling.
             var shared = new Dictionary<PdfDictionary, PdfRef>(ReferenceEqualityComparer.Instance);
             var reader = new PdfInspectionObjects(document.index, syntax);
+            int number = 0;
             foreach (var page in PdfA3ContentInspector.Pages(reader, catalog))
             {
-                if (page.InheritedResources is not { } resources) continue;
+                bool link = linked.Contains(++number);
+                var resources = archival ? page.InheritedResources : null;
+                if (resources is null && !link) continue;
                 if (page.Token is not PdfRef pageRef) throw Malformed("Expected an indirect page.");
-                if (resources is PdfDictionary direct)
+                var revised = page.Dictionary;
+                if (resources is not null)
                 {
-                    if (!shared.TryGetValue(direct, out var reference))
+                    // PDF/A-3 §6.2.2. Make the nearest inherited dictionary explicit without
+                    // decoding page content or duplicating a direct dictionary for every sibling.
+                    if (resources is PdfDictionary direct)
                     {
-                        reference = Add(direct);
-                        shared.Add(direct, reference);
+                        if (!shared.TryGetValue(direct, out var reference))
+                        {
+                            reference = Add(direct);
+                            shared.Add(direct, reference);
+                        }
+                        resources = reference;
                     }
-                    resources = reference;
+                    revised = Set(revised, "Resources", resources);
                 }
-                objects.Add(new PdfWriteObject(pageRef, Set(page.Dictionary, "Resources", resources)));
+                if (link) linkedPages.Add(number, (pageRef, revised));
+                else objects.Add(new PdfWriteObject(pageRef, revised));
             }
+            return number;
         }
 
         private IReadOnlyList<PdfWriteObject> ConvertCarrier(PdfDictionary catalog, IReadOnlyList<NameTreeEntry> additions,

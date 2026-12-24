@@ -7,6 +7,11 @@ public sealed record PdfAttachmentRequest(string FileName, string MediaType, Str
     public DateTimeOffset? ModificationTime { get; init; }
     /// <summary>Optional human-readable Filespec description.</summary>
     public string? Description { get; init; }
+    /// <summary>One-based numbers of the pages this file belongs to, as in <see cref="PdfPageAttachments.Number"/>.
+    /// The file joins the /AF array of each page and keeps its registration in the document.</summary>
+    /// <remarks>Requires a relationship, and an effective PDF 2.0 carrier or a PDF/A-3 mode. A repeated number adds
+    /// one link. A number outside the document raises <see cref="ArgumentOutOfRangeException"/>.</remarks>
+    public IReadOnlyList<int> PageNumbers { get; init; } = [];
 }
 
 public sealed record PdfWriteOptions

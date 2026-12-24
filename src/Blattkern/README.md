@@ -164,6 +164,32 @@ A PDF can hold at most 64 revisions, so adding dozens of files one at a time can
 - A set can contain up to 256 MiB, with up to 64 MiB per file. The writer holds the whole set in memory.
 - Listing more than about 15,000 attachments can require a higher [`MaximumParsedValues`](#limits-and-errors).
 
+### Link files to the pages they explain
+
+Set `PageNumbers` on a request to record which pages show the results of a file. This .NET 10 console example adds two files to `report.pdf`, a validated PDF/A-3b report with at least three pages.
+
+```csharp
+using Blattkern;
+
+using var pdf = PdfDocument.Open("report.pdf");
+using var flow = File.OpenRead("flow.csv");
+using var pressure = File.OpenRead("pressure.csv");
+var recorded = new DateTimeOffset(2026, 5, 14, 9, 30, 0, TimeSpan.FromHours(2));
+pdf.WriteWithAttachments(
+[
+    new("flow.csv", "text/csv", flow, flow.Length)
+        { Relationship = "Data", ModificationTime = recorded, PageNumbers = [2] },
+    new("pressure.csv", "text/csv", pressure, pressure.Length)
+        { Relationship = "Data", ModificationTime = recorded, PageNumbers = [2, 3] }
+], "linked.pdf", new PdfWriteOptions { IsPdfA3 = true });
+```
+
+- Numbers start at 1 and match [`ListPageAttachments`](#list-the-files-that-belong-to-a-page), which reads the links again. New files follow the ones a page already has, in request order. A repeated number adds one link.
+- A linked file is also attached to the document, so `ListAttachments` and other PDF readers still find it. Leave `PageNumbers` empty for a file that belongs to the whole document.
+- Links work with `Conversion`, with `IsPdfA3` and on ordinary PDF 2.0 files. Every linked file needs a relationship. Other PDFs raise `UnsupportedFeature`, because their version does not define links between pages and files.
+- A page number outside the document raises `ArgumentOutOfRangeException` before any content is read.
+- You can link a file only when you attach it.
+
 ### Prepare a PDF/A-3 update
 
 `InspectPdfA3Carrier` reports content that prevents a PDF/A-3b attachment update, such as unembedded fonts, forbidden actions or device colour without an output intent. A `DigitallySigned` finding means a revision contains a certification signature, document timestamp or signed field, or its signature status is unclear. For example, the writer refuses a page widget missing from the form’s field tree. A declared empty signature field alone is allowed. `PdfWriteOptions.Conversion` adds an output intent and archival registrations to a carrier you have checked. Validate the result with an external PDF/A validator such as veraPDF.

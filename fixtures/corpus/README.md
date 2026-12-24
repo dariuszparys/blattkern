@@ -1,6 +1,6 @@
 # Reader corpus
 
-The 41 PDFs include 32 upstream examples, five outputs from Poppler, LibTIFF and iText, and four synthetic controls. The controls isolate specific byte layouts, including those from FreeSpire.PDF and Microsoft Print to PDF. [Manifest](manifest.json) · [Results by operation](RESULTS.md) · [Producer versions and reproduction](PRODUCERS.md)
+The 41 PDFs include 32 upstream examples, five outputs from Poppler, LibTIFF and Apache PDFBox, and four synthetic controls. The controls isolate specific byte layouts, including those from FreeSpire.PDF and Microsoft Print to PDF. [Manifest](manifest.json) · [Results by operation](RESULTS.md) · [Producer versions and reproduction](PRODUCERS.md)
 
 ## Results
 
@@ -77,7 +77,7 @@ The 32 upstream files are unmodified copies pinned to public repository commits.
 
 | Source and pinned commit | Fixtures | Terms | Attribution |
 | --- | --- | --- | --- |
-| [Blattkern generator](producers.py) | 9 files named `poppler-*`, `libtiff-*`, `itext-*` and `control-*` | [Apache-2.0](../../LICENSE) | Blattkern contributors |
+| [Blattkern generator](producers.py) | 9 files named `poppler-*`, `libtiff-*`, `pdfbox-*` and `control-*` | [Apache-2.0](../../LICENSE) | Blattkern contributors |
 | [py-pdf/sample-files](https://github.com/py-pdf/sample-files/tree/ef81aaf7595f8662f063375a9cd5cb6671ffb295) | 16: `pdftex-*`, `libreoffice-*`, `imagemagick-lzw`, `reportlab-inline-image`, `skia-google-docs`, `weasyprint-arabic`, `ghostscript-pdfa`, `qt-wkhtmltopdf`, `fpdf2-annotations`, `pypdf-attachment`, `pypdf2-overlay`, `pymupdf-xmp`, `script-tagged-2.0` | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The repository README places every PDF under this license. | py-pdf sample-files contributors |
 | [pdf-association/pdf20examples](https://github.com/pdf-association/pdf20examples/tree/c20f2c17bfcc4baab7cfe62e70fae64caf14d5fa) | 4: `pdfa-*` | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), stated in the repository's `LICENSE.md` | PDF Association |
 | [veraPDF/veraPDF-corpus](https://github.com/veraPDF/veraPDF-corpus/tree/bb75f4f0073d9350dfd058c0162a367e6fadf25e) | 5: `verapdf-*` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), stated in the repository README | veraPDF Consortium |

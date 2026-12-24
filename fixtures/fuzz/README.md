@@ -76,29 +76,29 @@ The run found one defect. A Flate stream whose zlib header requests a preset dic
 | Seeds 2 to 13, 2,000,000 cases each, with the fix and both regression cases as seeds | 24,000,000 | No defect |
 | Seed 1, cases 0 to 199,999, the default run | 200,000 | No defect |
 
-The default run includes a corpus file with page attachments. About 41% of the cases open and 23% reach a successful update that passes the round-trip check. The new seed set changes the generated inputs.
+The default run includes a corpus file with page attachments. About 41% of the cases open and 22% reach a successful update that passes the round-trip check. The new seed set changes the generated inputs.
 
 ```text
-Seeds: 73 files up to 100000 bytes, SHA-256 1563bd96ec056fb31b67c374ba6cfe9cd96ef265a1ed1b3fea757a9bda307736
+Seeds: 73 files up to 100000 bytes, SHA-256 53dcc930640b93a8e89b0e3e7caa32c5cf02b859f4aa7e4d50ff4f7f9597162b
 Regression cases replayed: 2
 Run seed 1, cases 0 to 199999
 
 | Operation | ok | MalformedPdf | UnsupportedFeature | LimitExceeded | ProtectedDocument | DuplicateAttachment |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Open` | 82888 | 108659 | 2094 | 446 | 5913 | 0 |
-| `OpenReadOnlyWithEmptyPassword` | 488 | 805 | 0 | 0 | 4620 | 0 |
-| `ListAttachments` | 59781 | 23133 | 97 | 365 | 0 | 0 |
-| `ReadAttachment + CopyAttachmentTo` | 38741 | 2300 | 708 | 0 | 0 | 0 |
-| `ListFileSpecifications` | 64498 | 18473 | 42 | 363 | 0 | 0 |
-| `ReadEmbeddedFile` | 45214 | 6028 | 621 | 2 | 0 | 0 |
-| `TryCopyCatalogXmpTo` | 76739 | 6627 | 10 | 0 | 0 | 0 |
-| `ReadInformation` | 81978 | 1397 | 1 | 0 | 0 | 0 |
-| `ReadPageEvidence` | 64757 | 18609 | 10 | 0 | 0 | 0 |
-| `InspectPdfA3Carrier` | 33656 | 46927 | 2773 | 20 | 0 | 0 |
-| `WriteWithAttachment` | 45742 | 7423 | 8128 | 331 | 21752 | 0 |
-| `ListPageAttachments` | 55829 | 27176 | 13 | 358 | 0 | 0 |
+| `Open` | 81922 | 109605 | 2123 | 445 | 5905 | 0 |
+| `OpenReadOnlyWithEmptyPassword` | 488 | 807 | 0 | 0 | 4610 | 0 |
+| `ListAttachments` | 58678 | 23260 | 107 | 365 | 0 | 0 |
+| `ReadAttachment + CopyAttachmentTo` | 36051 | 2326 | 665 | 0 | 0 | 0 |
+| `ListFileSpecifications` | 63401 | 18594 | 52 | 363 | 0 | 0 |
+| `ReadEmbeddedFile` | 44279 | 6036 | 617 | 2 | 0 | 0 |
+| `TryCopyCatalogXmpTo` | 75730 | 6670 | 10 | 0 | 0 | 0 |
+| `ReadInformation` | 81075 | 1334 | 1 | 0 | 0 | 0 |
+| `ReadPageEvidence` | 63886 | 18504 | 20 | 0 | 0 | 0 |
+| `InspectPdfA3Carrier` | 33064 | 46539 | 2787 | 20 | 0 | 0 |
+| `WriteWithAttachment` | 44976 | 7352 | 8083 | 331 | 21668 | 0 |
+| `ListPageAttachments` | 55123 | 26909 | 20 | 358 | 0 | 0 |
 
-Decoded attachment bytes: 55783946. Page glyphs read: 12513781.
+Decoded attachment bytes: 55492971. Page glyphs read: 12520848.
 Defects: 0
 ```
 

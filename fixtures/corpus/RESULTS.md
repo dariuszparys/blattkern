@@ -15,7 +15,6 @@
 | `fpdf2-annotations` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
 | `ghostscript-pdfa` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
 | `imagemagick-lzw` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `itext-page-files` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
 | `libreoffice-form` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
 | `libreoffice-password` | refusal | – | – | – | – | – | – | – | pass | refusal |
 | `libreoffice-writer` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
@@ -27,6 +26,7 @@
 | `pdfa-offset-start-2.0` | refusal | – | – | – | – | – | – | – | pass | – |
 | `pdfa-simple-2.0` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
 | `pdfa-utf8-2.0` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
+| `pdfbox-page-files` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
 | `pdftex-four-pages` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
 | `pdftex-minimal` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
 | `poppler-split-1` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
@@ -96,7 +96,6 @@ None.
 | `fpdf2-annotations` | produced by FPDF2 | PDF 1.6, classic xref table | 0 files | no packet | 1 page, 37 glyphs, 0 images | FontNotEmbedded, ForbiddenAnnotation ×3 |
 | `ghostscript-pdfa` | GPL Ghostscript 10.00.0 | PDF 1.4, classic xref table | 0 files | 1486 bytes | 1 page, 729 glyphs, 0 images | no findings |
 | `imagemagick-lzw` | https://imagemagick.org | PDF 1.7, classic xref table | 0 files | no packet | 1 page, 0 glyphs, 1 image | ForbiddenFilter ×2 |
-| `itext-page-files` | iText Core 9.8.2 | PDF 1.7, classic xref table, /AF on two of three pages | 1 file | no packet | 3 pages, 0 glyphs, 0 images | no findings |
 | `libreoffice-form` | LibreOffice 6.4 | PDF 1.5, classic xref table | 0 files | no packet | 1 page, 106 glyphs, 0 images | ForbiddenFormSetting |
 | `libreoffice-password` | LibreOffice 6.4 | PDF 1.5, classic xref table, encrypted (Standard revision 3) | – | – | – | – |
 | `libreoffice-writer` | LibreOffice 6.4 | PDF 1.5, classic xref table | 0 files | no packet | 1 page, 591 glyphs, 0 images | no findings |
@@ -108,6 +107,7 @@ None.
 | `pdfa-offset-start-2.0` | Hand-edited example | PDF 2.0, header at offset 656, xref stream | – | – | – | – |
 | `pdfa-simple-2.0` | Datalogics example, hand-edited | PDF 2.0, classic xref table | 0 files | 2351 bytes | 1 page, 11 glyphs, 0 images | FontNotEmbedded |
 | `pdfa-utf8-2.0` | By hand | PDF 2.0, classic xref table | 0 files | no packet | 1 page, 107 glyphs, 1 image | FontNotEmbedded |
+| `pdfbox-page-files` | Apache PDFBox 3.0.8 | PDF 1.6, xref stream and object stream, /AF on two of three pages | 1 file | no packet | 3 pages, 0 glyphs, 0 images | no findings |
 | `pdftex-four-pages` | pdfTeX-1.40.23 | PDF 1.5, xref stream, object streams | 0 files | no packet | 4 pages, 11849 glyphs, 0 images | no findings |
 | `pdftex-minimal` | pdfTeX-1.40.23 | PDF 1.5, xref stream, object streams | 0 files | no packet | 1 page, 494 glyphs, 0 images | no findings |
 | `poppler-split-1` | Poppler 26.12.0 | PDF 1.7, classic subsections 0 1 and 5 3, Size 8 | 0 files | no packet | 1 page, 0 glyphs, 0 images | no findings |

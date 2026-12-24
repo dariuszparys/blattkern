@@ -55,7 +55,7 @@ internal static class PageAttachmentChecks
         CheckTree();
         CheckLimits();
         CheckUpdate(carrier);
-        CheckIndependentFile(File.ReadAllBytes(Path.Combine(fixtures, "corpus", "files", "itext-page-files.pdf")));
+        CheckIndependentFile(File.ReadAllBytes(Path.Combine(fixtures, "corpus", "files", "pdfbox-page-files.pdf")));
     }
 
     /// <summary>Nested nodes keep page order, and their /AF is not inherited.</summary>
@@ -126,7 +126,7 @@ internal static class PageAttachmentChecks
         Check(updated.ListAttachments().Count == 3, "Expected the appended file.");
     }
 
-    /// <summary>iText wrote this file. The producer script registers its files on pages through the iText API.</summary>
+    /// <summary>Apache PDFBox wrote this file with object streams. The program is in fixtures/corpus/PRODUCERS.md.</summary>
     private static void CheckIndependentFile(byte[] bytes)
     {
         using var pdf = PdfDocument.Open(bytes);

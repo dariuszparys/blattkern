@@ -1,6 +1,6 @@
 # Reproduce the producer cases
 
-The [manifest](manifest.json) pins the input bytes for every checked-in file. The four Poppler and LibTIFF outputs use only a blank Blattkern test page and a grayscale ramp. The iText output has blank pages and three short text files. Four small structural controls isolate individual parser rules. These nine files and the generator are original test material under the repository’s [Apache-2.0 license](../../LICENSE). No printer driver, proprietary library, customer document or proprietary sample PDF is included.
+The [manifest](manifest.json) pins the input bytes for every checked-in file. The four Poppler and LibTIFF outputs use only a blank Blattkern test page and a grayscale ramp. The PDFBox output has blank pages and three short text files. Four small structural controls isolate individual parser rules. These nine files and the generator are original test material under the repository’s [Apache-2.0 license](../../LICENSE). No printer driver, proprietary library, customer document or proprietary sample PDF is included.
 
 ## Poppler and LibTIFF
 
@@ -24,29 +24,74 @@ python3 fixtures/corpus/verify.py tools
 | `control-xref-self-lf` | One blank page. The xref stream’s type 1 self-row points to byte 208 (LF). `startxref` points exactly to byte 209 (object 4). [Offset checks](../../tests/ReaderChecks/OffsetChecks.cs) reject a wrong object number or generation and a displaced section pointer. |
 | `control-flate-contents` | A one-pixel Flate image and a second content stream with the text “left EI right”. One image, no extra operators. [#61](https://github.com/dariuszparys/blattkern/issues/61) |
 
-## iText Core 9.8.2
+## Apache PDFBox 3.0.8
 
-`itext-page-files` checks links from pages to files written by an independent PDF library. Page 1 refers to `flow.csv` and `method.txt`, page 2 to no file and page 3 to `pressure.csv` and `method.txt`. Only `method.txt` is also in the EmbeddedFiles name tree. Create a console project outside the solution, add the [itext](https://www.nuget.org/packages/itext/9.8.2) and [itext.bouncy-castle-adapter](https://www.nuget.org/packages/itext.bouncy-castle-adapter/9.8.2) packages in version 9.8.2, and run this program with the output path. iText is available under the AGPL and is not part of this repository. New runs differ in their dates and trailer ID.
+`pdfbox-page-files` checks links from pages to files in a PDF written by an independent library. Page 1 refers to `flow.csv` and `method.txt`, page 2 to no file and page 3 to `pressure.csv` and `method.txt`. Only `method.txt` is also in the EmbeddedFiles name tree. PDFBox stores the pages and file specifications in an object stream.
 
-```csharp
-using System.Text;
-using iText.Kernel.Pdf;
-using iText.Kernel.Pdf.Filespec;
+Save the program as `PageFiles.java` next to `pdfbox-app-3.0.8.jar` from the [PDFBox archive](https://archive.apache.org/dist/pdfbox/3.0.8/) and run it with Java 21. PDFBox is available under the Apache License 2.0 and is not part of this repository. New runs differ in the trailer ID.
 
-using var pdf = new PdfDocument(new PdfWriter(args[0]));
-PdfFileSpec File(string name, string type, string content) => PdfFileSpec.CreateEmbeddedFileSpec(
-    pdf, Encoding.ASCII.GetBytes(content), null, name, new PdfName(type), null, PdfName.Data);
-var flow = File("flow.csv", "text/csv", "time,flow\n0,1.000\n");
-var pressure = File("pressure.csv", "text/csv", "time,pressure\n0,2.500\n");
-var method = File("method.txt", "text/plain", "Synthetic method.\n");
-var first = pdf.AddNewPage();
-pdf.AddNewPage();
-var third = pdf.AddNewPage();
-first.AddAssociatedFile(flow);
-// A description also registers the file in the document's EmbeddedFiles name tree.
-first.AddAssociatedFile("method.txt", method);
-third.AddAssociatedFile(pressure);
-third.AddAssociatedFile(method);
+```sh
+java -cp pdfbox-app-3.0.8.jar PageFiles.java pdfbox-page-files.pdf
+```
+
+```java
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDDocumentNameDictionary;
+import org.apache.pdfbox.pdmodel.PDEmbeddedFilesNameTreeNode;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDResources;
+import org.apache.pdfbox.pdmodel.common.filespecification.PDComplexFileSpecification;
+import org.apache.pdfbox.pdmodel.common.filespecification.PDEmbeddedFile;
+
+public class PageFiles {
+    static PDComplexFileSpecification file(PDDocument pdf, String name, String type, String text) throws Exception {
+        byte[] bytes = text.getBytes(StandardCharsets.US_ASCII);
+        var embedded = new PDEmbeddedFile(pdf, new ByteArrayInputStream(bytes));
+        embedded.setSubtype(type);
+        embedded.setSize(bytes.length);
+        var spec = new PDComplexFileSpecification();
+        spec.setFile(name);
+        spec.setFileUnicode(name);
+        spec.setEmbeddedFile(embedded);
+        spec.setEmbeddedFileUnicode(embedded);
+        spec.getCOSObject().setName("AFRelationship", "Data");
+        return spec;
+    }
+
+    // PDFBox has no page method for associated files, so set the entry on the page dictionary.
+    static void link(PDPage page, PDComplexFileSpecification... files) {
+        var array = new COSArray();
+        for (var file : files) array.add(file);
+        page.getCOSObject().setItem(COSName.getPDFName("AF"), array);
+    }
+
+    public static void main(String[] args) throws Exception {
+        try (var pdf = new PDDocument()) {
+            var flow = file(pdf, "flow.csv", "text/csv", "time,flow\n0,1.000\n");
+            var pressure = file(pdf, "pressure.csv", "text/csv", "time,pressure\n0,2.500\n");
+            var method = file(pdf, "method.txt", "text/plain", "Synthetic method.\n");
+            for (int i = 0; i < 3; i++) {
+                var page = new PDPage();
+                page.setResources(new PDResources());
+                pdf.addPage(page);
+            }
+            link(pdf.getPage(0), flow, method);
+            link(pdf.getPage(2), pressure, method);
+
+            var tree = new PDEmbeddedFilesNameTreeNode();
+            tree.setNames(Map.of("method.txt", method));
+            var names = new PDDocumentNameDictionary(pdf.getDocumentCatalog());
+            names.setEmbeddedFiles(tree);
+            pdf.getDocumentCatalog().setNames(names);
+            pdf.save(args[0]);
+        }
+    }
+}
 ```
 
 ## Local producer recipes

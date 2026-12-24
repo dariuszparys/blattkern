@@ -66,7 +66,7 @@ def verify_selection(executable, xml):
 
 
 def verify_pages(executable):
-    source = FIXTURES / "corpus" / "files" / "itext-page-files.pdf"
+    source = FIXTURES / "corpus" / "files" / "pdfbox-page-files.pdf"
     payloads = {"method.txt": b"Synthetic method.\n", "flow.csv": b"time,flow\n0,1.000\n",
                 "pressure.csv": b"time,pressure\n0,2.500\n"}
     # The document-level file keeps index 0. Files found only on pages follow it.

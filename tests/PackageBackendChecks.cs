@@ -20,6 +20,7 @@ internal static class PackageBackendChecks
                 FlowReport.Create(fixtures, output);
                 FlowReport.Append(fixtures, output);
                 FlowReport.CreateComplete(fixtures, output);
+                PumpReport.Create(fixtures, output);
                 using (var report = PdfDocument.Open(Path.Combine(output, "report.pdf")))
                 using (var packet = File.Create(Path.Combine(output, "report.xmp")))
                 {

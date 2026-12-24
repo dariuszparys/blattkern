@@ -2,7 +2,7 @@
 
 **Package** `Blattkern` ([releases](https://github.com/dariuszparys/blattkern/releases)) · **Target** .NET 10 / C# 14 · **License** Apache-2.0
 
-[Create a PDF/A-3b report](#create-a-report-from-new-pages) with searchable pages, [generated XMP](#standard-pdfa-3b-metadata) and associated source files. The [flow report example](../examples/FlowReport/README.md) includes sample inputs and independent validation commands.
+[Create a PDF/A-3b report](#create-a-report-from-new-pages) with searchable pages, [generated XMP](#standard-pdfa-3b-metadata) and associated source files. The [flow report example](../examples/FlowReport/README.md) includes sample inputs and independent validation commands. The [pump report example](../examples/PumpReport/README.md) links each page to its own data.
 
 Version 0.7.0 reads direct file specifications, sparse and split initial tables, PyMuPDF’s object-zero variant and unambiguous missing xref stream self-entries. Page evidence preserves empty Unicode mappings and handles Flate inline images before other uses of `EI`. [Reader rules](#reader-rules) · [Independent results](../fixtures/corpus/RESULTS.md) · [TrueType carrier repair](#truetype-carrier-repair)
 

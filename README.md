@@ -51,7 +51,8 @@ unchanged and appends one revision. The writer refuses signed or encrypted input
 For an archival report, run the [PDF/A-3b example](examples/FlowReport/README.md) from
 this checkout. It calculates the flow rate from the CSV, attaches the measurements and
 test procedure, and checks both files byte for byte. The guide includes veraPDF commands
-to validate each revision.
+to validate each revision. The [pump report example](examples/PumpReport/README.md) links
+each result page to its own measurements and checks the printed results against them.
 
 ## List and extract attachments
 

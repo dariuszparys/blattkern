@@ -12,6 +12,8 @@ FONT_SHA256 = "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251"
 REPORT_INPUTS = {
     "flow.csv": "d114598b02c3e2ac2d243681d506212ebde52bc5d2570793e4169c719f127477",
     "method.txt": "d799402aace349eab12d59d9dc4e97cb01cbdb913426023b1401c1d8a0db1b2b",
+    "pressure.csv": "3d9711e7c04c51cd27389a935029c72cb09ae0f28876a4a8f0e8ffcc64526d50",
+    "procedure.txt": "747bb641594ddbf51aaac20df91b65857ac9ede2d4b593d4f3207e7dfd439392",
     "sRGB-v2-magic.icc": "af4efe28f6d311799865f325ba39184a2e978b113ca74124d60af7de22b105f4",
 }
 
@@ -51,6 +53,7 @@ def compare_reports(root):
     archives = set()
     packets = set()
     complete_reports = set()
+    page_reports = set()
     for rid in RIDS:
         path = root / f"consumer-{rid}" / "report.json"
         try:
@@ -77,17 +80,19 @@ def compare_reports(root):
             archive = sha256(reports[mode].get("sha256"), f"{rid} {mode} flow report")
             packet = sha256(reports[mode].get("xmpSha256"), f"{rid} {mode} flow report XMP")
             complete = sha256(reports[mode].get("completeSha256"), f"{rid} {mode} complete report")
-            print(f"{rid} {mode} {culture} {digest} report {archive} XMP {packet} complete {complete}", flush=True)
+            pump = sha256(reports[mode].get("pumpSha256"), f"{rid} {mode} pump report")
+            print(f"{rid} {mode} {culture} {digest} report {archive} XMP {packet} complete {complete} pump {pump}", flush=True)
             outputs.add(digest)
             archives.add(archive)
             packets.add(packet)
             complete_reports.add(complete)
+            page_reports.add(pump)
     if len(set(packages.values())) != 1:
         raise ValueError(f"Consumer packages differ: {packages}")
     if len(outputs) != 1:
         raise ValueError("Fresh PDF digests differ across consumers. See the six digests above.")
-    if len(archives) != 1 or len(packets) != 1 or len(complete_reports) != 1:
-        raise ValueError("Flow report PDF or XMP digests differ across consumers. See the six results above.")
+    if len(archives) != 1 or len(packets) != 1 or len(complete_reports) != 1 or len(page_reports) != 1:
+        raise ValueError("Report PDF or XMP digests differ across consumers. See the six results above.")
 
 
 if __name__ == "__main__":

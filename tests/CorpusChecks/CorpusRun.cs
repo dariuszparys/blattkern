@@ -217,6 +217,17 @@ internal static class CorpusRun
                 if (!Squeeze(glyphs.ToString()).Contains(Squeeze(snippet.Value.GetString()!), StringComparison.Ordinal))
                     return Mismatch($"page {snippet.Name}: the glyphs do not spell {Show(snippet.Value.GetString())}");
             }
+        var linked = pdf.ListPageAttachments();
+        if (!linked.Select(page => page.Number).SequenceEqual(pages.Select(page => page.Number)))
+            return Mismatch($"expected page attachments for {pages.Count} pages, found {linked.Count}");
+        foreach (var page in linked)
+        {
+            var names = expected.TryGetProperty("pageAttachments", out var byPage) && byPage.TryGetProperty(page.Number.ToString(), out var entry)
+                ? entry.EnumerateArray().Select(name => name.GetString()!) : [];
+            if (!page.Attachments.Select(file => file.DisplayName).SequenceEqual(names))
+                return Mismatch($"page {page.Number}: expected files {string.Join(", ", names.Select(Show))}, " +
+                                $"found {string.Join(", ", page.Attachments.Select(file => Show(file.DisplayName)))}");
+        }
         int count = pages.Sum(page => page.Glyphs.Count), images = pages.Sum(page => page.ImageCount);
         if (expected.TryGetProperty("images", out var wanted) && images != wanted.GetInt32())
             return Mismatch($"expected {wanted.GetInt32()} images, found {images}");

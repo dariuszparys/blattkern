@@ -104,6 +104,23 @@ ReadOnlyMemory<byte> xml = pdf.ReadAttachment(invoice.Handle);
 
 `ListAttachments` walks the catalog's EmbeddedFiles name tree in key order, then its `/AF` array. Each direct dictionary has its own handle, even when two files share a name and embedded stream. An indirect file specification registered in both places has one handle, and `Sources` says where it was found. `ListAttachments` reads the MIME type and declared size from the embedded stream header when available. `ListFileSpecifications` also lists specifications without embedded data. It returns the filenames and AF relationship and leaves `MediaType` and `DeclaredSize` unset. `ReadEmbeddedFile` returns null for a specification without a payload.
 
+### List the files that belong to a page
+
+A PDF can also link files to single pages. `ListPageAttachments` returns one entry per page in page order, with the page's files in the order of its `/AF` array.
+
+```csharp
+using var report = PdfDocument.Open("report.pdf");
+foreach (var page in report.ListPageAttachments())
+    foreach (var file in page.Attachments)
+        Console.WriteLine($"Page {page.Number}: {file.DisplayName}, {report.ReadAttachment(file.Handle).Length} bytes");
+```
+
+- A page without files has an empty list. `Number` starts at 1 and matches `ReadPageEvidence`.
+- A file has the same handle here and in `ListAttachments`, so match files by `Handle`. A file linked from several pages is listed on each of them. A repeated reference on one page counts once.
+- `Sources` includes `PageAf` and, for files registered in the document, `EmbeddedFiles` or `CatalogAf`. `ListAttachments` never visits pages, so it omits files that only a page refers to and never reports `PageAf`.
+- Links without embedded data are skipped. An `/AF` entry on a page tree node does not apply to the pages below it. Links from annotations, structure elements and page content are not read.
+- A malformed page tree, `/AF` entry or document-level registration raises `MalformedPdf`. Long documents can require a higher [`MaximumParsedValues`](#limits-and-errors).
+
 ## Append an attachment
 
 ```csharp

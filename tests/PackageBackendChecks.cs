@@ -46,6 +46,7 @@ internal static class PackageBackendChecks
         IndirectNameChecks.Run();
         CrossReferenceChecks.Run(fixtures);
         DirectAttachmentChecks.Run(fixtures);
+        PageAttachmentChecks.Run(fixtures);
         PageEvidenceChecks.Run(fixtures);
         InlineImageChecks.Run();
         PageResourceChecks.Run();

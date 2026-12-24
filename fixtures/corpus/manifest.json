@@ -619,6 +619,49 @@
       }
     },
     {
+      "id": "pdfbox-page-files",
+      "file": "files/pdfbox-page-files.pdf",
+      "source": "generated",
+      "producer": "Apache PDFBox 3.0.8",
+      "producerEvidence": "Program in PRODUCERS.md",
+      "structure": "PDF 1.6, xref stream and object stream, /AF on two of three pages",
+      "bytes": 1284,
+      "sha256": "b14c9eada1d6a6acc6e33d16d18568975d705164c205fff3464d7e0b766fcb4b",
+      "expected": {
+        "open": "ok",
+        "pages": 3,
+        "information": {
+          "title": null,
+          "author": null,
+          "subject": null,
+          "keywords": null,
+          "creator": null,
+          "producer": null
+        },
+        "xmp": null,
+        "attachments": [
+          {
+            "displayName": "method.txt",
+            "relationship": "Data",
+            "sha256": "fafe87535a9e84398057098aa7cb7d5103a0db77ed77e2549ab887f807ba0e43",
+            "mediaType": "text/plain",
+            "declaredSize": 18,
+            "bytes": 18
+          }
+        ],
+        "pageAttachments": {
+          "1": [
+            "flow.csv",
+            "method.txt"
+          ],
+          "3": [
+            "pressure.csv",
+            "method.txt"
+          ]
+        }
+      }
+    },
+    {
       "id": "pdftex-four-pages",
       "file": "files/pdftex-four-pages.pdf",
       "source": "py-pdf",

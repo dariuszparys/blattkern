@@ -6,6 +6,8 @@ public enum PdfAttachmentSources
     None = 0,
     EmbeddedFiles = 1,
     CatalogAf = 2,
+    /// <summary>The /AF array of at least one page. Only ListPageAttachments reports it.</summary>
+    PageAf = 4,
 }
 
 /// <summary>A name-tree key, its original string bytes and its zero-based position in tree order.</summary>
@@ -21,3 +23,7 @@ public sealed record PdfAttachment(PdfAttachmentHandle Handle, string DisplayNam
     public string? MediaType { get; internal init; }
     public long? DeclaredSize { get; internal init; }
 }
+
+/// <summary>The embedded files in one page's /AF array, in array order. Number starts at 1 and
+/// matches PdfPageEvidence.Number.</summary>
+public sealed record PdfPageAttachments(int Number, IReadOnlyList<PdfAttachment> Attachments);

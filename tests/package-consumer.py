@@ -109,7 +109,7 @@ def main():
         shutil.copy2(ROOT / "tests/PackageBackendChecks.cs", consumer)
         for check in ("CarrierRepairChecks", "CarrierFontChecks", "ParserLimitChecks", "TestPdfFile",
                       "OffsetChecks", "HeaderChecks", "IndirectNameChecks", "PageEvidenceChecks",
-                      "CrossReferenceChecks", "DirectAttachmentChecks", "InlineImageChecks",
+                      "CrossReferenceChecks", "DirectAttachmentChecks", "PageAttachmentChecks", "InlineImageChecks",
                       "PageResourceChecks", "PreflightChecks", "SignatureChecks"):
             shutil.copy2(ROOT / f"tests/ReaderChecks/{check}.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/TestFontFile.cs", consumer)

@@ -59,6 +59,20 @@ static int ListJson(string path, CancellationToken token)
 {
     using var pdf = PdfDocument.Open(path, token);
     var attachments = pdf.ListAttachments(token);
+    // Attachments stay listable when the page tree is damaged or exceeds a limit.
+    Dictionary<PdfAttachmentHandle, List<int>>? pages = null;
+    try
+    {
+        var linked = pdf.ListPageAttachments(token);
+        attachments = [.. attachments, .. PageOnly(linked, attachments)];
+        pages = attachments.ToDictionary(file => file.Handle, _ => new List<int>());
+        foreach (var page in linked)
+            foreach (var file in page.Attachments) pages[file.Handle].Add(page.Number);
+    }
+    catch (PdfException error)
+    {
+        Console.Error.WriteLine($"PagesUnavailable: {error.Code}: {error.Message}");
+    }
     using var output = Console.OpenStandardOutput();
     using var json = new Utf8JsonWriter(output);
     json.WriteStartArray();
@@ -73,11 +87,25 @@ static int ListJson(string path, CancellationToken token)
         if (attachment.DeclaredSize is long size) json.WriteNumber("declaredSize", size);
         else json.WriteNull("declaredSize");
         json.WriteString("relationship", attachment.Relationship);
+        if (pages is null) json.WriteNull("pages");
+        else
+        {
+            json.WriteStartArray("pages");
+            foreach (int number in pages[attachment.Handle]) json.WriteNumberValue(number);
+            json.WriteEndArray();
+        }
         json.WriteEndObject();
         if (json.BytesPending >= 64 * 1024) json.Flush();
     }
     json.WriteEndArray();
     return 0;
+}
+
+// Files that only pages refer to, by first page. They follow the document's attachments, whose indices stay the same.
+static IEnumerable<PdfAttachment> PageOnly(IReadOnlyList<PdfPageAttachments> pages, IReadOnlyList<PdfAttachment> attachments)
+{
+    var known = attachments.Select(file => file.Handle).ToHashSet();
+    return pages.SelectMany(page => page.Attachments).Where(file => known.Add(file.Handle));
 }
 
 static int ExtractByIndex(string path, string value, CancellationToken token)
@@ -90,6 +118,8 @@ static int ExtractByIndex(string path, string value, CancellationToken token)
     using var pdf = PdfDocument.Open(path, token);
     var attachments = pdf.ListAttachments(token);
     if (index >= attachments.Count)
+        attachments = [.. attachments, .. PageOnly(pdf.ListPageAttachments(token), attachments)];
+    if (index >= attachments.Count)
     {
         Console.Error.WriteLine("AttachmentNotFound: no attachment at this index.");
         return 3;
@@ -100,23 +130,23 @@ static int ExtractByIndex(string path, string value, CancellationToken token)
 static int ExtractByName(string path, string name, CancellationToken token)
 {
     using var pdf = PdfDocument.Open(path, token);
-    PdfAttachment? selected = null;
-    foreach (var attachment in pdf.ListAttachments(token))
-    {
-        if (!string.Equals(attachment.DisplayName, name, StringComparison.Ordinal)) continue;
-        if (selected is not null)
-        {
-            Console.Error.WriteLine("AmbiguousAttachment: several files have this display name.");
-            return 3;
-        }
-        selected = attachment;
-    }
-    if (selected is null)
+    var attachments = pdf.ListAttachments(token);
+    var matches = Named(attachments);
+    if (matches.Count == 0) matches = Named(PageOnly(pdf.ListPageAttachments(token), attachments));
+    if (matches.Count == 0)
     {
         Console.Error.WriteLine("AttachmentNotFound: no file has this display name.");
         return 3;
     }
-    return Copy(pdf, selected, token);
+    if (matches.Count > 1)
+    {
+        Console.Error.WriteLine("AmbiguousAttachment: several files have this display name.");
+        return 3;
+    }
+    return Copy(pdf, matches[0], token);
+
+    List<PdfAttachment> Named(IEnumerable<PdfAttachment> files) =>
+        [.. files.Where(file => string.Equals(file.DisplayName, name, StringComparison.Ordinal))];
 }
 
 static int Copy(PdfDocument pdf, PdfAttachment attachment, CancellationToken token)

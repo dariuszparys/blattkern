@@ -6,8 +6,10 @@ public sealed partial class PdfDocument
         bool specifications = false)
     {
         private readonly HashSet<PdfRef> treeNodes = [];
+        private readonly HashSet<PdfRef> pageNodes = [];
         private readonly Dictionary<PdfRef, Candidate> byReference = [];
         private readonly List<Candidate> inDiscoveryOrder = [];
+        private readonly Dictionary<Candidate, PdfAttachment?> described = [];
         private int remainingVisits = 250_000;
         private int keyPosition;
         private byte[]? lastKey;
@@ -21,6 +23,24 @@ public sealed partial class PdfDocument
 
         public IReadOnlyList<PdfAttachment> Read()
         {
+            RegisterDocumentFiles();
+            return DescribeAll(inDiscoveryOrder);
+        }
+
+        // Register the document's files first, so a file it shares with a page keeps its tree keys and sources.
+        public IReadOnlyList<PdfPageAttachments> ReadPages()
+        {
+            var catalog = RegisterDocumentFiles();
+            var pages = new List<List<Candidate>>();
+            VisitPageNode(Entry(catalog, "Pages") ?? throw Malformed("Missing page tree."), 0, pages);
+            var result = new List<PdfPageAttachments>(pages.Count);
+            foreach (var page in pages)
+                result.Add(new PdfPageAttachments(result.Count + 1, DescribeAll(page)));
+            return result.AsReadOnly();
+        }
+
+        private PdfDictionary RegisterDocumentFiles()
+        {
             var catalog = document.Dictionary(document.index.Root, syntax);
             if (document.OptionalName(catalog, "Type", syntax) != "Catalog")
                 throw Malformed("Invalid catalog type.");
@@ -28,21 +48,59 @@ public sealed partial class PdfDocument
                 Entry(document.Dictionary(names, syntax), "EmbeddedFiles") is { } tree)
                 VisitNode(tree, 1);
             if (Entry(catalog, "AF") is { } af)
-            {
                 foreach (var item in ArrayValue(af).Items)
-                {
-                    ChargeVisit();
-                    if (item is not (PdfRef or PdfDictionary))
-                        throw Malformed("Expected a Filespec in the associated-files array.");
-                    Register(item).Sources |= PdfAttachmentSources.CatalogAf;
-                }
-            }
+                    RegisterAssociated(item, PdfAttachmentSources.CatalogAf);
+            return catalog;
+        }
 
-            var result = new List<PdfAttachment>(inDiscoveryOrder.Count);
-            foreach (var candidate in inDiscoveryOrder)
+        // Number pages like ReadPageEvidence. /AF is not inheritable, so ignore it on intermediate nodes.
+        private void VisitPageNode(PdfValue value, int depth, List<List<Candidate>> pages)
+        {
+            ChargeVisit();
+            if (depth > PdfSyntax.MaxDepth)
+                throw new PdfException(PdfErrorCode.LimitExceeded, $"Page tree exceeds {PdfSyntax.MaxDepth} levels.");
+            if (value is not PdfRef reference || !pageNodes.Add(reference))
+                throw Malformed("Invalid or repeated page reference.");
+            var node = document.Dictionary(value, syntax);
+            switch (document.OptionalName(node, "Type", syntax))
+            {
+                case "Pages":
+                    foreach (var kid in ArrayValue(Entry(node, "Kids") ?? throw Malformed("Missing page tree children.")).Items)
+                        VisitPageNode(kid, depth + 1, pages);
+                    break;
+                case "Page":
+                    var files = new List<Candidate>();
+                    var onPage = new HashSet<Candidate>();
+                    if (Entry(node, "AF") is { } af && document.Value(af, syntax) is var associated and not PdfNull)
+                        foreach (var item in ArrayValue(associated).Items)
+                            if (RegisterAssociated(item, PdfAttachmentSources.PageAf) is var file && onPage.Add(file))
+                                files.Add(file);
+                    pages.Add(files);
+                    break;
+                default:
+                    throw Malformed("Invalid page tree node.");
+            }
+        }
+
+        private Candidate RegisterAssociated(PdfValue item, PdfAttachmentSources source)
+        {
+            ChargeVisit();
+            if (item is not (PdfRef or PdfDictionary))
+                throw Malformed("Expected a Filespec in the associated-files array.");
+            var candidate = Register(item);
+            candidate.Sources |= source;
+            return candidate;
+        }
+
+        private IReadOnlyList<PdfAttachment> DescribeAll(List<Candidate> candidates)
+        {
+            var result = new List<PdfAttachment>(candidates.Count);
+            foreach (var candidate in candidates)
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (Describe(candidate) is { } attachment) result.Add(attachment);
+                if (!described.TryGetValue(candidate, out var attachment))
+                    described.Add(candidate, attachment = Describe(candidate));
+                if (attachment is not null) result.Add(attachment);
             }
             return result.AsReadOnly();
         }
@@ -151,7 +209,7 @@ public sealed partial class PdfDocument
                 }
             }
 
-            return new PdfAttachment(new PdfAttachmentHandle(document.handleOwner, candidate.Reference), display ?? string.Empty)
+            return new PdfAttachment(document.Handle(candidate.Reference), display ?? string.Empty)
             {
                 Sources = candidate.Sources,
                 NameTreeKeys = candidate.Keys.AsReadOnly(),

@@ -30,7 +30,7 @@ internal static class FuzzTarget
     [
         "Open", "OpenReadOnlyWithEmptyPassword", "ListAttachments", "ReadAttachment + CopyAttachmentTo",
         "ListFileSpecifications", "ReadEmbeddedFile", "TryCopyCatalogXmpTo", "ReadInformation", "ReadPageEvidence",
-        "InspectPdfA3Carrier", "WriteWithAttachment",
+        "InspectPdfA3Carrier", "WriteWithAttachment", "ListPageAttachments",
     ];
 
     /// <summary>Four times the documented decoded-byte budget of one operation.</summary>
@@ -76,6 +76,17 @@ internal static class FuzzTarget
             Stage(8, tally, () => tally.Glyphs += pdf.ReadPageEvidence().Sum(page => page.Glyphs.Count));
             Stage(9, tally, () => pdf.InspectPdfA3Carrier());
             Stage(10, tally, () => Append(pdf, data, files, payloadHashes));
+
+            IReadOnlyList<PdfPageAttachments>? pages = null;
+            if (Stage(11, tally, () => pages = pdf.ListPageAttachments()) == 0)
+                foreach (var file in pages!.SelectMany(page => page.Attachments).DistinctBy(file => file.Handle).Take(FilesPerCase))
+                {
+                    // ListAttachments can fail on a document-level file that no page refers to.
+                    bool shared = file.Sources != PdfAttachmentSources.PageAf;
+                    if (files is not null && shared != files.Any(known => known.Handle == file.Handle))
+                        throw new FuzzDefect(Stages[11], "different handles", $"sources and handles disagree for {file.DisplayName}");
+                    Stage(3, tally, () => pdf.ReadAttachment(file.Handle));
+                }
         }
     }
 

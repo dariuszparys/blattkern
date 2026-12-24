@@ -131,7 +131,7 @@ def main():
             chained = fixtures / "reader" / "chained-payload.pdf"
             listing = json.loads(subprocess.check_output([exe, "list", "--json", chained], cwd=exe.parent))
             assert listing == [dict(index=0, displayName="factur-x.xml", mediaType="text/xml",
-                                    declaredSize=None, relationship=None)], listing
+                                    declaredSize=None, relationship=None, pages=[])], listing
             assert subprocess.check_output([exe, "extract", "--index", "0", chained], cwd=exe.parent) == invoice
             output = directory / f"{mode}.pdf"
             assert subprocess.check_output([exe, "extract", original, "factur-x.xml"], cwd=exe.parent) == invoice

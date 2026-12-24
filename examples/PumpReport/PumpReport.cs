@@ -4,8 +4,8 @@ using Blattkern;
 
 internal static class PumpReport
 {
-    // Only the result on each page uses this size, so a reader can find it again.
-    private const double ResultSize = 22;
+    private const int PageWidth = 420, PageHeight = 400;
+    private const int ResultSize = 22, ResultRight = 384, ResultBaseline = 298;
     private static readonly DateTimeOffset Measured = new(2026, 9, 8, 14, 0, 0, TimeSpan.FromHours(2));
 
     internal static void Create(string fixtures, string output)
@@ -46,23 +46,56 @@ internal static class PumpReport
     {
         using var report = PdfDocument.Open(path);
         var page = report.ListPageAttachments().SingleOrDefault(page => page.Number == number)
-            ?? throw new ArgumentException($"The report has no page {number}.");
-        var data = page.Attachments.Single(file => file.Relationship == "Data");
+            ?? throw new InvalidDataException($"The report has no page {number}.");
+        if (page.Attachments is not [{ Relationship: "Data" } data])
+            throw new InvalidDataException($"Page {number} needs one linked data file.");
         string csv = Encoding.ASCII.GetString(report.ReadAttachment(data.Handle).Span);
 
         var evidence = report.ReadPageEvidence().Single(page => page.Number == number);
         if (evidence.Error is { } error) throw new InvalidDataException($"Could not read page {number}: {error}");
-        string printed = string.Concat(evidence.Glyphs.Where(glyph => glyph.PointSize == ResultSize).Select(glyph => glyph.Unicode));
-        string calculated = Result(csv);
+        string printed = ReadResult(evidence);
+        string calculated;
+        try { calculated = Result(csv); }
+        catch (Exception parseError) when (parseError is FormatException or ArithmeticException)
+        {
+            throw new InvalidDataException($"Page {number} has invalid readings in {data.DisplayName}.", parseError);
+        }
         if (printed != calculated)
             throw new InvalidDataException($"Page {number} prints {printed}, but {data.DisplayName} gives {calculated}.");
         return $"Page {number}: {data.DisplayName}\n{csv}Printed {printed}, recalculated {calculated}";
+    }
+
+    private static string ReadResult(PdfPageEvidence page)
+    {
+        // Only the result uses 22 pt. Also check other sizes in its area for overlapping text.
+        var line = page.Glyphs.Where(g => g.PointSize == ResultSize ||
+            (g.Start.X >= PageWidth / 2 && Math.Abs(g.Start.Y - ResultBaseline) < ResultSize)).ToArray();
+        if (page.Rotation != 0 || page.CropBox != new PdfPageBounds(0, 0, PageWidth, PageHeight) || line.Length == 0)
+            throw BadResult();
+
+        // Follow the advances back from the right margin, allowing for rounding in the PDF coordinates.
+        double edge = ResultRight;
+        for (int i = line.Length - 1; i >= 0; i--)
+        {
+            var glyph = line[i];
+            if (glyph.PointSize != ResultSize || glyph.RenderingMode != PdfTextRenderingMode.Fill ||
+                glyph.Orientation != PdfGlyphOrientation.Horizontal || glyph.Start.Y != ResultBaseline ||
+                glyph.Start.X < PageWidth / 2 || glyph.Start.X >= glyph.End.X || Math.Abs(glyph.End.X - edge) > 0.000001 ||
+                !glyph.HasUnicodeMapping || glyph.Unicode.Length != 1)
+                throw BadResult();
+            edge = glyph.Start.X;
+        }
+        return string.Concat(line.Select(g => g.Unicode));
+
+        InvalidDataException BadResult() => new($"Page {page.Number} needs one visible result in the expected position.");
     }
 
     // The files have a header and rows of unquoted numbers. The header says which result they support.
     private static string Result(string csv)
     {
         var rows = Rows(csv);
+        if (rows.Length < 2 || rows.Skip(1).Any(row => row.Length != rows[0].Length))
+            throw new InvalidDataException("Expected a header followed by complete rows of readings.");
         return string.Join(',', rows[0]) switch
         {
             "run,volume_ml,seconds" => FormattableString.Invariant($"{Sum(1) * 60 / (Sum(2) * 1000):F3} L/min"),
@@ -96,12 +129,12 @@ internal static class PumpReport
         void Page(int number, string title, string file, byte[] content, params string[] headings)
         {
             string csv = Encoding.ASCII.GetString(content);
-            var page = builder.AddPage(420, 400);
+            var page = builder.AddPage(PageWidth, PageHeight);
             page.DrawText(font, 10, "PUMP TEST PT-07", 36, 356);
             Right("8 September 2026", 384, 356, 10);
             page.DrawLine(36, 344, 384, 344, 1);
             page.DrawText(font, 14, title, 36, 300);
-            Right(Result(csv), 384, 298, ResultSize);
+            Right(Result(csv), ResultRight, ResultBaseline, ResultSize);
             Row(headings, 246);
             page.DrawLine(36, 236, 384, 236, 0.6);
             int y = 214;

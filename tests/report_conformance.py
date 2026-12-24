@@ -117,10 +117,43 @@ def check_pump_report(directory):
         assert qpdf(pdf, "--show-attachment=" + name) == (FIXTURES / "report" / name).read_bytes(), name
     for number, printed in ((1, b"1.000 L/min"), (2, b"2.500 bar")):
         assert printed in run("pdftotext", "-f", str(number), "-l", str(number), "-layout", pdf, "-"), printed
-        # The reader fails if the printed result differs from the readings.
         result = run(*example, "read", pdf, str(number))
         assert b"recalculated " + printed in result, result
     validate(pdf)
+    check_pump_failures(example, pdf)
+
+
+def check_pump_failures(example, pdf):
+    """Edit the generated report, letting qpdf's fix-qdf repair stream lengths and offsets."""
+    qdf = run("qpdf", "--qdf", "--object-streams=disable", "--normalize-content=n", pdf, "-")
+    [ref] = inspect(pdf)["pages"][1]["contents"]
+    [result] = [line for line in file_bytes(pdf, ref).splitlines() if b" 22 Tf " in line]
+    assert result.startswith(b"BT ") and qdf.count(result) == 1
+
+    def reject(name, changed, message):
+        target = pdf.with_name(name + ".pdf")
+        target.write_bytes(subprocess.check_output(["fix-qdf"], input=changed))
+        qpdf(target, "--check")
+        read = subprocess.run([*example, "read", target, "2"], cwd=ROOT, capture_output=True, text=True)
+        assert read.returncode == 1 and not read.stdout and read.stderr.splitlines() == [message], (name, read)
+
+    assert qdf.count(b"1,2.480") == 1
+    reject("changed-reading", qdf.replace(b"1,2.480", b"1,2.780"),
+           "Page 2 prints 2.500 bar, but pressure.csv gives 2.600 bar.")
+    reject("invalid-reading", qdf.replace(b"1,2.480", b"1,error"),
+           "Page 2 has invalid readings in pressure.csv.")
+    reject("missing-reading", qdf.replace(b"1,2.480", b"1"),
+           "Expected a header followed by complete rows of readings.")
+    hidden = b"q BT 3 Tr " + result[3:] + b" Q"
+    # Replace the 5 in 2.500 with the following 0, using the example's four hex digits per glyph.
+    start = result.index(b"<") + 1 + 2 * 4
+    overlay = (result[:start] + result[start + 4:start + 8] + result[start + 4:]).replace(b" 22 Tf ", b" 21 Tf ")
+    assert overlay != result.replace(b" 22 Tf ", b" 21 Tf ")
+    shifted = b"q 1 0 0 1 -2 0 cm " + result + b" Q"
+    for name, line in (("missing", b""), ("hidden", hidden), ("shifted", shifted),
+                       ("hidden-with-overlay", hidden + b"\n" + overlay),
+                       ("conflicting", result + b"\n" + overlay), ("duplicate", result + b"\n" + result)):
+        reject(name, qdf.replace(result, line), "Page 2 needs one visible result in the expected position.")
 
 
 def page_files(pdf):

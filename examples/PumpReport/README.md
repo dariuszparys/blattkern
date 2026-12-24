@@ -28,7 +28,9 @@ run,pressure_bar
 Printed 2.500 bar, recalculated 2.500 bar
 ```
 
-It finds the page's file with `ListPageAttachments`, calculates the mean from the recovered readings and reads the printed result from the page with `ReadPageEvidence`. If the two differ, the command fails and names both values.
+The command finds the page's file with `ListPageAttachments`, calculates the mean from the recovered readings and reads the result with `ReadPageEvidence`. If the values differ, it names both on stderr and exits with code 1.
+
+The check relies on this example's layout. It expects one continuous line of filled, horizontal 22-point text in the result area, aligned to the right edge. Missing, invisible or overlapping result text fails the check. Glyph evidence alone cannot establish what an arbitrary PDF looks like. For example, a shape painted over the result could hide it. Use a renderer to inspect the appearance.
 
 ## What PDF viewers show
 

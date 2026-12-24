@@ -3,6 +3,22 @@
 Blattkern is a standalone .NET PDF library. Its [technical specification](docs/TECHNICAL-SPEC.md)
 and [supported inputs](src/Blattkern/README.md) describe the PDF operations and limits.
 
+## Working agreements
+
+- Start with the outcome, constraints and a reproducible acceptance case. Check the revision,
+  working changes and applicable nested instructions. For multi-step work use a goal or persistent
+  task when available, with explicit pass and stop conditions. Delegate independent investigation,
+  test analysis and review. Use separate worktrees for parallel edits. The lead integrates and reruns
+  the checks. Resolve ordinary failures locally. Escalate missing access, conflicting requirements,
+  consequential design or scope changes and irreversible actions.
+- Follow [the PDF contract](src/Blattkern/README.md#compatibility-across-releases). Keep callers'
+  data intact and failures explicit. Add a synthetic regression for an observable bug. Measure time
+  and allocations before optimizing and preserve reference results.
+- Use this root's [verify](.agents/skills/verify/SKILL.md), [benchmark](.agents/skills/benchmark/SKILL.md),
+  [review](.agents/skills/review/SKILL.md) and [release-readiness](.agents/skills/release-readiness/SKILL.md)
+  instructions. Open the file directly if the session resolves a different skill with the same name.
+  Report the tested SHA, local edits, commands, results and any missing evidence.
+
 ## Release independence
 
 - Finish Blattkern work against its own PDF contract. A new version alone is no reason to
@@ -16,6 +32,9 @@ and [supported inputs](src/Blattkern/README.md) describe the PDF operations and 
 - The [Raitung handoff](docs/PAGE-WRITING.md#verify-the-released-raitung-handoff) checks whether
   an older consumer can read a new file. Keep its historical pins for comparison. It does not
   test replacing the engine inside Raitung.
+- For an authorized joint task read both roots' AGENTS.md files. Each governs its own tree.
+  Verify Blattkern first. Raitung owns the optional package comparison under
+  `.agents/skills/verify-integration/` in its checkout. Keep review, merge and release decisions separate.
 
 ## Project README
 

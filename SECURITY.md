@@ -8,6 +8,18 @@ Blattkern parses PDF files that often come from outside your organization. Treat
 
 A PDF that Blattkern rejects although it is valid, or reads differently from other PDF tools, is a bug, not a vulnerability; report it as an issue. A bounded, repeatable fuzz run checks the reader on every build. It covers the operations listed in its description and cannot show that no such flaw exists. [Fuzz scope and results](fixtures/fuzz/README.md)
 
+## Handling inputs and build artifacts
+
+Treat PDFs, embedded files, font data, metadata and suggested filenames as untrusted. Never use a
+PDF name as an output path or follow embedded references. Apply the [parser and writer limits](src/Blattkern/README.md#limits-and-errors)
+and account for concurrent operations separately. Keep refusal codes, partial page evidence and
+repair permissions visible to the caller. Use synthetic or redistributable fixtures in private scratch
+directories. Do not copy document bytes or extracted data into public logs.
+
+Use an unprivileged build environment without production secrets. Review changes to pinned Actions,
+package sources, validator images, checksums and fixture licenses. Compare the candidate with the
+independently pinned release. Keep publication credentials confined to the release workflow.
+
 ## Supported versions
 
 Only the latest published version receives fixes.

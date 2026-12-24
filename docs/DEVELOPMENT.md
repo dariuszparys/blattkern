@@ -5,6 +5,25 @@ The [package verification workflow](../.github/workflows/ci.yml) lists the check
 Pull requests that change only Markdown skip these checks, except for Markdown under `fixtures/` and `src/`,
 which the checks read or the package contains.
 
+## Prepare a clean worker
+
+Use the SDK version in [package verification](../.github/workflows/ci.yml) and confirm it with
+`dotnet --version` in this root. Restore with `dotnet restore Blattkern.slnx`.
+On Ubuntu 24.04 x64 use Git, Bash, Python 3, clang, zlib1g-dev, qpdf, poppler-utils, fontconfig
+and Docker for the independent checks. The [repair checks](../tests/repair_conformance.py) use
+`fc-match` from fontconfig to confirm which fonts render the original PDF.
+The validator image is pinned in [handoff_conformance.py](../tests/handoff_conformance.py).
+Check that the worker permits the offline isolation used by the package consumer. If unavailable,
+record that gap and retain the CI gate. No invoice checkout is required to build or test the library.
+
+## Review a change
+
+Record the base, head and any uncommitted changes. Review the diff and repeat affected checks after
+fixes. For a PR inspect the current head, any tested merge revision, Actions runs and effective rules
+on the target branch. Check both branch protection and rulesets. Report inaccessible settings as
+unknown. A skipped job supplies no test evidence. Automated Codex review adds a separate opinion.
+Keep required human approvals and CI gates in place. Recheck the head before a merge decision.
+
 ## Check the library
 
 ```sh

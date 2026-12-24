@@ -38,7 +38,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Page glyphs | Crop box, rotation, image count and glyphs in painting order with Unicode, baseline, size, rendering mode and orientation, for simple fonts and Identity-H CID fonts with ToUnicode mappings |
 | Inspection | Ordered findings on encryption, signatures, fonts, colour spaces, output intents, filters, images, forms, annotations, graphics state and actions that block a PDF/A-3b attachment update |
 | Encryption | Read-only: from memory, a Standard security handler revision 6 (AESV3) file with an empty user password on one classic xref, when its permissions allow extraction |
-| Writing | Add one or more document-level attachments per incremental update. Prepare PDF/A-3b with generated standard XMP or a complete caller-supplied packet, an output intent and associated-file registrations |
+| Writing | Add one or more document-level attachments per incremental update and link each to the pages it belongs to. Prepare PDF/A-3b with generated standard XMP or a complete caller-supplied packet, an output intent and associated-file registrations |
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
 
@@ -56,7 +56,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### Out of scope
 
-Blattkern excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations and page-level attachments, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
+Blattkern excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations, including attachment annotations, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
 
 ## 2. Architecture
 
@@ -113,12 +113,12 @@ Reopen the validated report and set only `IsPdfA3 = true` to append a `Supplemen
 
 ### Incremental writer rules
 
-| Carrier | Attachment registration | Filename entries |
-| --- | --- | --- |
-| Ordinary PDF 1.4–1.6 | EmbeddedFiles name tree only | Printable ASCII `/F` |
-| Ordinary PDF 1.7 | EmbeddedFiles name tree only | `/F` and Unicode `/UF` |
-| PDF 2.0 | Name tree, plus catalog `/AF` when a relationship is supplied | `/F` and `/UF` |
-| Explicit PDF/A-3 pilot (PDF 1.7 carrier) | Both registrations and a profile-appropriate relationship | `/F` and `/UF` |
+| Carrier | Attachment registration | Page link | Filename entries |
+| --- | --- | --- | --- |
+| Ordinary PDF 1.4–1.6 | EmbeddedFiles name tree only | Refused | Printable ASCII `/F` |
+| Ordinary PDF 1.7 | EmbeddedFiles name tree only | Refused | `/F` and Unicode `/UF` |
+| PDF 2.0 | Name tree, plus catalog `/AF` when a relationship is supplied | Page `/AF`, with a relationship | `/F` and `/UF` |
+| PDF/A-3 (`IsPdfA3` or `Conversion`) | Both registrations and a profile-appropriate relationship | Page `/AF` | `/F` and `/UF` |
 
 A requested association writes `/AFRelationship` on the same indirect Filespec that both registrations reference. Reject incompatible carrier/relationship combinations before output. Encode the parameter-free MIME type as a PDF name, so `text/xml` becomes `/text#2Fxml`. [PDF Association guidance on associated files](https://pdfa.org/resource/pdf-2-0-application-note-002-associated-files/) · [ISO 32000-2 syntax corrections, Tables 43–45](https://pdf-issues.pdfa.org/32000-2-2020/clause07.html)
 
@@ -127,6 +127,8 @@ A requested association writes `/AFRelationship` on the same indirect Filespec t
 - Write the new and revised objects outside object streams. When the latest primary xref is a table (including hybrid inputs), append a classic table. The previous table still locates its own companion. When the latest primary xref is a stream, append an xref stream with its own entry. Recompute section-specific keys and offsets. Reject values that cannot fit a classic entry. [ISO 32000-1, §§7.5.4–7.5.8](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=48)
 - Use the filename as the new tree key. Encode printable ASCII directly and other supported names as UTF-16BE with a BOM. For a Unicode filename, retain the original in `/UF` and replace each non-ASCII scalar with an underscore in the `/F` fallback. Point both `/EF` entries at the same stream when both names are present. Compare keys by unsigned PDF string bytes after lexical unescaping. A shorter equal prefix sorts first. Reject a key that repeats within the update or already exists with `DuplicateAttachment` and name the file. Maintain non-root `/Limits` and preserve sibling name trees, prior associations and unrelated catalog entries.
 - Write all files of an update in one revision. Allocate their streams and Filespecs in request order and append new `/AF` references in that order. Insert the sorted keys in one pass over the name tree, copying each changed node once. Add shared entries, such as the XMP packet and output intent, once. Plan the whole set before reading any content, so an invalid request leaves every content stream at its original position. A set of one file produces the same bytes as `WriteWithAttachment`. [Attachment set checks](../tests/WriterChecks/BatchAttachmentChecks.cs)
+- With `PdfAttachmentRequest.PageNumbers`, append the Filespec reference to the `/AF` array of each listed page, after the existing entries and in request order. The file keeps its document-level registrations. Number pages from 1 in page tree order, as in `ListPageAttachments`. Revise each linked page once and give it its own copy of a shared `/AF` array. Both PDF/A-3 modes require an indirect reference for each embedded Filespec already in the array. Before reading content, reject a page number outside the document with `ArgumentOutOfRangeException`, a link without a relationship with `ArgumentException` and a carrier that cannot hold associated files with `UnsupportedFeature`. PDF 2.0 requires `/AFRelationship` on every file in an `/AF` array, and an ordinary PDF 1.7 does not define `/AF`. A file that is already attached cannot be linked. [ISO 32000-2 corrections, §14.13.1](https://pdf-issues.pdfa.org/32000-2-2020/clause14.html) · [Page link checks](../tests/WriterChecks/PageLinkChecks.cs)
+- For a write with page links, check the resulting `ListPageAttachments` traversal before reading any payload or writing output. Count each page tree node, each `EmbeddedFiles` node and key, and every entry of the catalog and page `/AF` arrays, including existing entries on untouched pages. A repeated page number on one request adds one link. Refuse more than 250,000 visits with `LimitExceeded`. This limit is independent of `MaximumParsedValues`. A write without links skips this check.
 - Preserve catalog XMP by default. A caller-supplied complete packet goes into a new `/Type /Metadata`, `/Subtype /XML` stream referenced by the updated catalog. The caller owns the packet’s meaning. Preserve the carrier’s output intents, fonts and page content.
 - In both archival modes, give each page with `/Contents` and inherited resources its own `/Resources` entry. Reuse an existing indirect dictionary or allocate one reference for all siblings that inherit the same direct dictionary. Leave local overrides and page content unchanged. [Page resource checks](../tests/ReaderChecks/PageResourceChecks.cs)
 - With `PdfWriteOptions.Conversion` the caller supplies either standard metadata or the complete archival XMP, the relationship and the modification time. The writer updates the shared file specifications, preserves existing embedded payloads and reuses an existing PDF/A output intent or ICC profile before embedding the caller’s fallback sRGB profile. Without a reusable profile or a fallback it refuses the update. Validate the result externally.

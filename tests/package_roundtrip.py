@@ -148,7 +148,7 @@ def main():
                 backendChecks=["extract", "preflight", "archival-write", "page-evidence", "per-document-parser-limit",
                                "carrier-repairs", "font-embedding", "object-offsets", "pdf-headers", "indirect-names",
                                "cross-references", "direct-attachments", "empty-unicode-mappings", "inline-images",
-                               "page-inheritance", "signature-history", "attachment-sets"],
+                               "page-inheritance", "signature-history", "attachment-sets", "page-links"],
                 nativeFormat=file_type,
                 inputSha256=digest(original.read_bytes()), invoiceSha256=expected,
                 addedPayloadSha256=digest(payload), outputSha256=results,

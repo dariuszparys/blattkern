@@ -48,7 +48,15 @@ public sealed partial class PdfDocument
                 throw DuplicateName(keys[i].Payload.Request.FileName, "is used by more than one attachment in this update");
 
         var plan = new AttachmentPlan(this, syntax);
-        if (archival) plan.LocalizePageResources(catalog);
+        var linked = payloads.SelectMany(payload => payload.Request.PageNumbers).ToHashSet();
+        if (archival || linked.Count > 0)
+        {
+            int count = plan.PreparePages(catalog, archival, linked);
+            foreach (var (request, _, _) in payloads)
+                foreach (int number in request.PageNumbers)
+                    if (number > count)
+                        throw PageOutOfRange(request, number, FormattableString.Invariant($"The document's last page is {count}."), parameter);
+        }
         return plan.Build(catalog, attachments, options);
     }
 
@@ -101,6 +109,10 @@ public sealed partial class PdfDocument
     private sealed partial class AttachmentPlan(PdfDocument document, PdfSyntax syntax)
     {
         private readonly List<PdfWriteObject> objects = [];
+        private readonly Dictionary<int, (PdfRef Reference, PdfDictionary Page, List<PdfValue> Files)> linkedPages = [];
+        private readonly Dictionary<PdfRef, PdfArray?> pageArrays = [];
+        private readonly HashSet<PdfRef> checkedFiles = [];
+        private AttachmentDiscovery? pageDiscovery;
         private long nextNumber = document.index.Size;
 
         public IReadOnlyList<PdfWriteObject> Build(PdfDictionary catalog, IReadOnlyList<NewAttachment> attachments, PdfWriteOptions options)
@@ -108,6 +120,7 @@ public sealed partial class PdfDocument
             var entries = new NameTreeEntry[attachments.Count];
             for (int i = 0; i < entries.Length; i++)
                 entries[i] = new NameTreeEntry(attachments[i].Key, AddFile(attachments[i]), attachments[i].Payload.Request.FileName);
+            LinkPages(attachments, entries);
             if (options.Conversion is { } conversion)
                 return ConvertCarrier(catalog, entries, conversion, options.ReplacementXmp!.Value);
 
@@ -116,8 +129,10 @@ public sealed partial class PdfDocument
             var originalTree = Entry(names, "EmbeddedFiles");
             var sorted = entries.OrderBy(entry => entry.Key, NameTreeKeyOrder).ToArray();
             PdfValue updatedTree;
+            pageDiscovery?.ChargeVisits(entries.Length);
             if (originalTree == null)
             {
+                pageDiscovery?.ChargeVisits();
                 updatedTree = Add(new PdfDictionary(new Dictionary<string, PdfValue>
                 {
                     ["Names"] = new PdfArray(sorted.SelectMany(entry => new PdfValue[] { entry.Key, entry.File }).ToArray())
@@ -125,7 +140,8 @@ public sealed partial class PdfDocument
             }
             else
             {
-                var discovery = new AttachmentDiscovery(document, syntax, syntax.Cancellation);
+                // Insertion preserves the existing nodes and keys. ValidateTree charges both.
+                var discovery = pageDiscovery ?? new AttachmentDiscovery(document, syntax, syntax.Cancellation);
                 var ranges = discovery.ValidateTree(originalTree, requireIndirect: options.IsPdfA3);
                 updatedTree = Insert(originalTree, sorted, ranges, root: true);
             }
@@ -138,16 +154,9 @@ public sealed partial class PdfDocument
             if (associated.Length > 0)
             {
                 var oldAf = Entry(catalog, "AF");
-                var items = oldAf == null ? new List<PdfValue>() : Array(oldAf).Items.ToList();
-                foreach (var item in items)
-                {
-                    syntax.Cancellation.ThrowIfCancellationRequested();
-                    if (item is PdfDictionary direct && (!options.IsPdfA3 || Entry(direct, "EF") == null)) continue;
-                    if (item is not PdfRef reference)
-                        throw Malformed("Expected a Filespec reference in the associated-files array.");
-                    _ = document.Dictionary(reference, syntax);
-                }
+                var items = AssociatedFiles(CatalogFiles(oldAf), options.IsPdfA3);
                 items.AddRange(associated);
+                pageDiscovery?.ChargeVisits(items.Count);
                 changedCatalog["AF"] = CopyOnWrite(oldAf, new PdfArray(items));
             }
             if (options.ReplacementXmp is { } xmp)
@@ -159,6 +168,64 @@ public sealed partial class PdfDocument
             }
             objects.Add(new PdfWriteObject(document.index.Root, new PdfDictionary(changedCatalog)));
             return objects;
+        }
+
+        // The catalog can share a page's array. Only pages treat an indirect null as absent.
+        private PdfArray? CatalogFiles(PdfValue? value)
+        {
+            if (value is null) return null;
+            if (value is PdfRef reference && pageArrays.TryGetValue(reference, out var array))
+                return array ?? throw Malformed("Expected a PDF array.");
+            return Array(value);
+        }
+
+        // Count shared arrays once per page, but parse them only once per update.
+        private PdfArray? PageFiles(PdfDictionary page, bool link)
+        {
+            var value = Entry(page, "AF");
+            if (value is null) return null;
+            try
+            {
+                if (value is not PdfRef reference) return Array(value);
+                if (pageArrays.TryGetValue(reference, out var cached)) return cached;
+                var resolved = document.Value(reference, syntax);
+                var array = resolved is PdfNull ? null : resolved as PdfArray ?? throw Malformed("Expected a PDF array.");
+                pageArrays.Add(reference, array);
+                return array;
+            }
+            catch (PdfException error) when (!link && error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature)
+            {
+                // An invalid entry on an untouched page does not prevent linking another page.
+                return null;
+            }
+        }
+
+        private void LinkPages(IReadOnlyList<NewAttachment> attachments, NameTreeEntry[] entries)
+        {
+            if (pageDiscovery is null) return;
+            for (int i = 0; i < entries.Length; i++)
+                foreach (int number in attachments[i].Payload.Request.PageNumbers.Distinct())
+                {
+                    pageDiscovery.ChargeVisits();
+                    linkedPages[number].Files.Add(entries[i].File);
+                }
+            foreach (var (reference, page, files) in linkedPages.Values)
+                objects.Add(new PdfWriteObject(reference, Set(page, "AF", CopyOnWrite(Entry(page, "AF"), new PdfArray(files)))));
+        }
+
+        private List<PdfValue> AssociatedFiles(PdfArray? original, bool requireIndirect)
+        {
+            List<PdfValue> items = original is null ? [] : [.. original.Items];
+            foreach (var item in items)
+            {
+                syntax.Cancellation.ThrowIfCancellationRequested();
+                if (item is PdfDictionary direct && (!requireIndirect || Entry(direct, "EF") == null)) continue;
+                if (item is not PdfRef reference)
+                    throw Malformed("Expected a Filespec reference in the associated-files array.");
+                if (pageDiscovery is null || checkedFiles.Add(reference))
+                    _ = document.Dictionary(reference, syntax);
+            }
+            return items;
         }
 
         private PdfRef AddFile(NewAttachment attachment)

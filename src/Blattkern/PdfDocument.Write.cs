@@ -219,7 +219,16 @@ public sealed partial class PdfDocument
         if (request.Relationship is { } relationship &&
             (relationship.Length == 0 || relationship.Any(ch => ch < '!' || ch > '~' || ch == '/')))
             throw new ArgumentException("Expected an associated-file relationship name without a leading slash.", parameter);
+        ArgumentNullException.ThrowIfNull(request.PageNumbers, parameter);
+        foreach (int number in request.PageNumbers)
+            if (number < 1) throw PageOutOfRange(request, number, "Page numbers start at 1.", parameter);
+        // ISO 32000-2, 14.13.1 requires /AFRelationship on every file in an /AF array.
+        if (request.PageNumbers.Count > 0 && request.Relationship is null)
+            throw new ArgumentException("A file linked to a page requires a relationship.", parameter);
     }
+
+    private static ArgumentOutOfRangeException PageOutOfRange(PdfAttachmentRequest request, int number, string reason, string parameter) =>
+        new(parameter, number, $"The file \"{request.FileName}\" is linked to a page that does not exist. {reason}");
 
     private static bool IsMediaTypePart(ReadOnlySpan<char> value)
     {

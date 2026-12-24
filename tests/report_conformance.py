@@ -91,6 +91,32 @@ def appearance(pdf):
     return text, pixels
 
 
+def check_page_links(directory):
+    """Compare each page's /AF array with the pages that PageLinkChecks.cs requested, using qpdf."""
+    subprocess.run(["dotnet", "run", "--project", "tests/WriterChecks", "-c", "Release", "--no-build", "--",
+                    "--write-page-links", FIXTURES, directory], cwd=ROOT, check=True)
+    converted = [["flow.csv"], ["pressure.csv", "notes.txt"], ["pressure.csv"]]
+    registered = [["flow.csv", "late.csv", "more.csv"], ["pressure.csv", "notes.txt"], ["pressure.csv", "late.csv"]]
+    for name, expected in (("links-converted", converted), ("links-registered", registered)):
+        pdf = directory / f"{name}.pdf"
+        qpdf(pdf, "--check")
+        assert page_files(pdf) == expected, (name, page_files(pdf))
+        validate(pdf)
+
+
+def page_files(pdf):
+    state = inspect(pdf)
+    objects = state["qpdf"][1]
+    catalog = obj_value(objects, objects["trailer"]["value"]["/Root"])
+    registered = obj_value(objects, catalog["/AF"])
+    pages = []
+    for page in state["pages"]:
+        refs = obj_value(objects, objects["obj:" + page["object"]]["value"].get("/AF", []))
+        assert set(refs) <= set(registered), (pdf, "a page file must stay registered in the catalog")
+        pages.append([obj_value(objects, ref)["/UF"].removeprefix("u:") for ref in refs])
+    return pages
+
+
 def main(output):
     output.mkdir(parents=True, exist_ok=True)
     directory = Path(tempfile.mkdtemp(dir=output))
@@ -121,6 +147,8 @@ def main(output):
     assert final.count(packet) == packet.count(part) == 1
     control.write_bytes(final.replace(packet, packet.replace(part, b'pdfaid:part="2"')))
     validate(control, control=True)
+
+    check_page_links(directory)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,7 @@
+Pump test PT-07
+Run the pump at constant speed for three runs of 30 seconds.
+Collect the water from each run and record its volume in millilitres.
+Record the outlet pressure in bar at the end of each run.
+Mean flow rate: total volume divided by total time, times 60, divided by 1000.
+Mean outlet pressure: sum of the readings divided by their number.
+Report both results to three decimal places.

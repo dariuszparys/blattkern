@@ -189,6 +189,7 @@ pdf.WriteWithAttachments(
 - Links work with `Conversion`, with `IsPdfA3` and on ordinary PDF 2.0 files. Every linked file needs a relationship. Other PDFs raise `UnsupportedFeature`, because their version does not define links between pages and files.
 - A page number outside the document raises `ArgumentOutOfRangeException` before any content is read.
 - You can link a file only when you attach it.
+- Common PDF viewers do not show these links. The [pump report example](https://github.com/dariuszparys/blattkern/tree/main/examples/PumpReport) lists the versions tested, and shows how an application recovers the readings for a page and checks the printed result.
 
 ### Prepare a PDF/A-3 update
 

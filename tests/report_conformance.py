@@ -104,6 +104,25 @@ def check_page_links(directory):
         validate(pdf)
 
 
+def check_pump_report(directory):
+    """Recover each page's file from the example report with qpdf alone."""
+    example = ["dotnet", "run", "--project", "examples/PumpReport", "-c", "Release", "--no-build", "--"]
+    subprocess.run([*example, "create", directory], cwd=ROOT, check=True)
+    pdf = directory / "pump.pdf"
+    qpdf(pdf, "--check")
+    assert page_files(pdf) == [["flow.csv"], ["pressure.csv"]], page_files(pdf)
+    names = ["flow.csv", "pressure.csv", "procedure.txt"]
+    assert sorted(inspect(pdf)["attachments"]) == names
+    for name in names:
+        assert qpdf(pdf, "--show-attachment=" + name) == (FIXTURES / "report" / name).read_bytes(), name
+    for number, printed in ((1, b"1.000 L/min"), (2, b"2.500 bar")):
+        assert printed in run("pdftotext", "-f", str(number), "-l", str(number), "-layout", pdf, "-"), printed
+        # The reader fails if the printed result differs from the readings.
+        result = run(*example, "read", pdf, str(number))
+        assert b"recalculated " + printed in result, result
+    validate(pdf)
+
+
 def page_files(pdf):
     state = inspect(pdf)
     objects = state["qpdf"][1]
@@ -149,6 +168,7 @@ def main(output):
     validate(control, control=True)
 
     check_page_links(directory)
+    check_pump_report(directory)
 
 
 if __name__ == "__main__":

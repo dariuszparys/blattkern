@@ -12,6 +12,8 @@ internal static class PageLinkChecks
         CheckArchivalLinks(fixtures);
         CheckExistingArrays();
         CheckMalformedArrays();
+        CheckManyLinks();
+        CheckDiscoveryLimit();
         CheckInheritedResources();
         CheckIndependentFile(File.ReadAllBytes(Path.Combine(fixtures, "corpus", "files", "pdfbox-page-files.pdf")));
         CheckPageNumbers(fixtures);
@@ -82,6 +84,11 @@ internal static class PageLinkChecks
 
         foreach (string empty in new[] { "", "/AF null", "/AF 10 0 R", "/AF []" })
             CheckPages(Write(Carrier(empty, "", ""), [Request("new.csv", 1)]), "new.csv", "", "");
+
+        byte[] shared = Carrier("/AF 9 0 R", "/AF 9 0 R", "", catalog: "/AF 9 0 R");
+        byte[] linked = Write(shared, [Request("new.csv", 1), Request("document.csv")]);
+        CheckPages(linked, "old.csv new.csv", "old.csv", "");
+        CheckDocument(linked, "old.csv", "new.csv", "document.csv");
     }
 
     private static void CheckMalformedArrays()
@@ -92,9 +99,70 @@ internal static class PageLinkChecks
             Refuse<PdfException>(carrier, [Request("new.csv", 1), Request("other.csv", 2)], null, PdfErrorCode.MalformedPdf);
             CheckRevision(carrier, Write(carrier, [Request("new.csv", 1)]));
         }
+        // Seeing a bad entry on an untouched page must not hide it on a later linked page.
+        Refuse<PdfException>(Carrier("/AF 7 0 R", "/AF 7 0 R", ""), [Request("new.csv", 2)], null, PdfErrorCode.MalformedPdf);
+        Refuse<PdfException>(Carrier("/AF 10 0 R", "", "", catalog: "/AF 10 0 R"), [Request("new.csv", 1)], null, PdfErrorCode.MalformedPdf);
         // Archival modes need indirect Filespecs, as in the catalog.
         byte[] direct = Carrier("/AF [<< /Type /Filespec /F (direct.csv) /EF << /F 8 0 R >> >>]", "", "", "1.7");
         Refuse<PdfException>(direct, [Request("new.csv", 1)], Registration, PdfErrorCode.MalformedPdf);
+    }
+
+    private static void CheckManyLinks()
+    {
+        int[] pages = Enumerable.Range(1, 250).ToArray();
+        var builder = new PdfDocumentBuilder();
+        foreach (int _ in pages) builder.AddPage(100, 100);
+        byte[] carrier = builder.Finish();
+        var options = Conversion("profile"u8.ToArray());
+        PdfAttachmentRequest[] Files(int count) => [.. Enumerable.Range(1, count).Select(i => Request($"file{i}.csv", pages))];
+        // 992 files on 250 pages need 250,236 visits including the two document registrations.
+        Refuse<PdfException>(carrier, Files(992), options, PdfErrorCode.LimitExceeded);
+
+        // All pages refer to the same 100 Filespecs. Parsing each one per page exhausts the budget.
+        var files = Files(100);
+        byte[] report = Write(carrier, files, options);
+        byte[] updated = Write(report, [Request("more.csv", pages)], Registration);
+        CheckRevision(report, updated);
+        using var pdf = PdfDocument.Open(updated);
+        var listed = pdf.ListPageAttachments();
+        var names = files.Select(file => file.FileName).Append("more.csv").ToArray();
+        Check(listed.Count == pages.Length && listed.All(page => page.Attachments.Select(file => file.DisplayName).SequenceEqual(names)),
+            "The default parser budget must cover an update of shared page files.");
+    }
+
+    private static void CheckDiscoveryLimit()
+    {
+        // Ten pages share an array. Discovery visits every entry, even on untouched pages.
+        // 249,980 old links + 12 page nodes + 2 name-tree nodes + 2 keys + 2 catalog entries
+        // leave exactly two visits for new links. Conversion flattens the tree, freeing one more.
+        string kids = string.Join(" ", Enumerable.Range(8, 10).Select(i => $"{i} 0 R"));
+        byte[] carrier = TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Kids [4 0 R] >> >> /AF [5 0 R] >>",
+            "<< /Type /Pages /Count 10 /Kids [3 0 R] >>",
+            $"<< /Type /Pages /Parent 2 0 R /Count 10 /Kids [{kids}] >>",
+            "<< /Names [(old.csv) 5 0 R] /Limits [(old.csv) (old.csv)] >>",
+            "<< /Type /Filespec /F (old.csv) /EF << /F 6 0 R >> >>",
+            TestPdfFile.Stream("content of old.csv"),
+            "[" + string.Concat(Enumerable.Repeat("5 0 R ", 24_998)) + "]",
+            .. Enumerable.Repeat("<< /Type /Page /Parent 3 0 R /MediaBox [0 0 100 100] /Resources << >> /AF 7 0 R >>", 10)
+        ], "/ID [<abcd><abcd>]", "1.7");
+        var conversion = new PdfWriteOptions
+        {
+            Conversion = new PdfA3ConversionOptions("profile"u8.ToArray()), ReplacementXmp = "<custom/>"u8.ToArray()
+        };
+        var raised = new PdfOpenOptions { MaximumParsedValues = 2_000_000 };
+        foreach (var (options, count) in new[] { (Registration, 2), (conversion, 3) })
+        {
+            int[] pages = [1, .. Enumerable.Range(1, count)];
+            Refuse<PdfException>(carrier, [Request("new.csv", [.. pages, count + 1])], options, PdfErrorCode.LimitExceeded, raised);
+            byte[] updated = Write(carrier, [Request("new.csv", pages)], options);
+            using var pdf = PdfDocument.Open(updated, options: raised);
+            var listed = pdf.ListPageAttachments();
+            Check(listed.Count == 10 && listed.All(page => page.Attachments.Count == (page.Number <= count ? 2 : 1)),
+                "The reader must list every page at exactly the discovery limit.");
+        }
+        // A document-only update need not walk page associations, even above the limit.
+        CheckRevision(carrier, Write(carrier, [Request("a.csv"), Request("b.csv"), Request("c.csv")], Registration));
     }
 
     /// <summary>One page revision carries both the resources that PDF/A-3 requires and the link.</summary>
@@ -211,9 +279,9 @@ internal static class PageLinkChecks
     }
 
     private static T Refuse<T>(byte[] carrier, PdfAttachmentRequest[] requests, PdfWriteOptions? options = null,
-        PdfErrorCode? code = null) where T : Exception
+        PdfErrorCode? code = null, PdfOpenOptions? openOptions = null) where T : Exception
     {
-        using var pdf = PdfDocument.Open(carrier);
+        using var pdf = PdfDocument.Open(carrier, options: openOptions);
         using var output = new MemoryStream();
         var error = Expect<T>(() => pdf.WriteWithAttachments(requests, output, options));
         Check((error as PdfException)?.Code == code, $"Expected {code}, got {error.Message}");

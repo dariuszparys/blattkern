@@ -174,11 +174,11 @@ internal sealed partial class PdfA3ContentInspector
 
     // Keep the original token as well as the resolved dictionary. Inspection follows the
     // effective resources, while archival updates can reuse an indirect dictionary as-is.
-    internal static IEnumerable<Page> Pages(PdfInspectionObjects objects, PdfDictionary? catalog)
+    internal static IEnumerable<Page> Pages(PdfInspectionObjects objects, PdfDictionary? catalog, HashSet<PdfRef>? visited = null)
     {
         if (catalog?.Entries.GetValueOrDefault("Pages") is not { } root) yield break;
 
-        var visited = new HashSet<PdfRef>();
+        visited ??= [];
         var resources = new Dictionary<PdfRef, PageResources?>();
         var pending = new Stack<(PdfValue Node, PdfRef Owner, PageResources? Resources, int Depth)>();
         pending.Push((root, objects.Root, null, 0));

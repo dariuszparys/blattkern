@@ -47,10 +47,13 @@ looks at what a caller gets, not at whether the checks pass.
 5. Say what you ran and what it showed, including what you could not run and why. If something didn't build or
    start, give the error. Turn each bug you found into a check with a synthetic fixture.
 
-In a Claude Code cloud session, install the tools first and start Docker:
+A Claude Code cloud session may already have the tools from its environment's setup script. Install them if
+`dotnet` or `qpdf` is missing, and start Docker in every session:
 
 ```bash
-apt-get update && apt-get install -y --no-install-recommends dotnet-sdk-10.0 qpdf
+{ command -v dotnet && command -v qpdf; } || {
+  apt-get update && apt-get install -y --no-install-recommends dotnet-sdk-10.0 qpdf
+}
 (dockerd > /tmp/dockerd.log 2>&1 &)
 ```
 

@@ -24,10 +24,14 @@ public sealed partial class PdfDocument
         {
             var shared = new Dictionary<PdfDictionary, PdfRef>(ReferenceEqualityComparer.Instance);
             var reader = new PdfInspectionObjects(document.index, syntax);
+            var visited = new HashSet<PdfRef>();
+            if (linked.Count > 0) pageDiscovery = new AttachmentDiscovery(document, syntax, syntax.Cancellation);
             int number = 0;
-            foreach (var page in PdfA3ContentInspector.Pages(reader, catalog))
+            foreach (var page in PdfA3ContentInspector.Pages(reader, catalog, visited))
             {
                 bool link = linked.Contains(++number);
+                var existing = pageDiscovery is null ? null : PageFiles(page.Dictionary, link);
+                pageDiscovery?.ChargeVisits(existing?.Items.Count ?? 0);
                 var resources = archival ? page.InheritedResources : null;
                 if (resources is null && !link) continue;
                 if (page.Token is not PdfRef pageRef) throw Malformed("Expected an indirect page.");
@@ -47,9 +51,10 @@ public sealed partial class PdfDocument
                     }
                     revised = Set(revised, "Resources", resources);
                 }
-                if (link) linkedPages.Add(number, (pageRef, revised));
+                if (link) linkedPages.Add(number, (pageRef, revised, AssociatedFiles(existing, archival)));
                 else objects.Add(new PdfWriteObject(pageRef, revised));
             }
+            pageDiscovery?.ChargeVisits(visited.Count);
             return number;
         }
 
@@ -89,6 +94,8 @@ public sealed partial class PdfDocument
             var changedNames = Set(names, "EmbeddedFiles", CopyOnWrite(tree, updatedTree));
             changed["Names"] = CopyOnWrite(oldNames, changedNames);
             associated.AddRange(additions.Select(entry => (PdfValue)entry.File));
+            // Conversion emits a single name-tree node and can register previously standalone files.
+            pageDiscovery?.ChargeVisits(1 + pairs.Count + associated.Count);
             changed["AF"] = CopyOnWrite(oldAf, new PdfArray(associated));
             var metadata = new PdfDictionary(new Dictionary<string, PdfValue>
             {
@@ -118,7 +125,7 @@ public sealed partial class PdfDocument
             var treeNodes = new HashSet<PdfRef>();
             var pairs = new List<(PdfString Key, PdfValue File)>();
             var oldAf = Entry(catalog, "AF");
-            List<PdfValue> associated = oldAf is null ? [] : Array(oldAf).Items.ToList();
+            List<PdfValue> associated = CatalogFiles(oldAf)?.Items.ToList() ?? [];
             var registered = associated.OfType<PdfRef>().ToHashSet();
 
             bool promotedAssociation = false;

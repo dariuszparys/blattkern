@@ -56,7 +56,7 @@ public sealed partial class PdfDocument
         // Number pages like ReadPageEvidence. /AF is not inheritable, so ignore it on intermediate nodes.
         private void VisitPageNode(PdfValue value, int depth, List<List<Candidate>> pages)
         {
-            ChargeVisit();
+            ChargeVisits();
             if (depth > PdfSyntax.MaxDepth)
                 throw new PdfException(PdfErrorCode.LimitExceeded, $"Page tree exceeds {PdfSyntax.MaxDepth} levels.");
             if (value is not PdfRef reference || !pageNodes.Add(reference))
@@ -84,7 +84,7 @@ public sealed partial class PdfDocument
 
         private Candidate RegisterAssociated(PdfValue item, PdfAttachmentSources source)
         {
-            ChargeVisit();
+            ChargeVisits();
             if (item is not (PdfRef or PdfDictionary))
                 throw Malformed("Expected a Filespec in the associated-files array.");
             var candidate = Register(item);
@@ -116,7 +116,7 @@ public sealed partial class PdfDocument
         private byte[]? VisitNode(PdfValue value, int depth,
             Dictionary<PdfRef, (PdfString Low, PdfString High)>? ranges = null, bool requireIndirect = false)
         {
-            ChargeVisit();
+            ChargeVisits();
             if (depth > 64)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "EmbeddedFiles tree exceeds 64 levels.");
             if (value is PdfRef reference && !treeNodes.Add(reference))
@@ -145,7 +145,7 @@ public sealed partial class PdfDocument
                 if (pairs.Count % 2 != 0) throw Malformed("Unpaired EmbeddedFiles name-tree key.");
                 for (int i = 0; i < pairs.Count; i += 2)
                 {
-                    ChargeVisit();
+                    ChargeVisits();
                     var fileSpec = pairs[i + 1];
                     if (pairs[i] is not PdfString key || !(fileSpec is PdfRef || !requireIndirect && fileSpec is PdfDictionary))
                         throw Malformed("Invalid EmbeddedFiles name-tree entry.");
@@ -237,11 +237,13 @@ public sealed partial class PdfDocument
         private PdfArray ArrayValue(PdfValue value) =>
             document.Value(value, syntax) as PdfArray ?? throw Malformed("Expected a PDF array.");
 
-        private void ChargeVisit()
+        // A linked write accounts for the same walk as ReadPages, including repeated entries.
+        public void ChargeVisits(int count = 1)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (--remainingVisits < 0)
+            if (count > remainingVisits)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Attachment discovery exceeds the traversal limit.");
+            remainingVisits -= count;
         }
     }
 }

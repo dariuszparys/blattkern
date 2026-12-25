@@ -18,6 +18,8 @@ and [supported inputs](src/Blattkern/README.md) describe the PDF operations and 
   [review](.agents/skills/review/SKILL.md) and [release-readiness](.agents/skills/release-readiness/SKILL.md)
   instructions. Open the file directly if the session resolves a different skill with the same name.
   Report the tested SHA, local edits, commands, results and any missing evidence.
+  The skills live in `.agents/skills/`. `.claude/skills/` holds one symbolic link per skill, so that Claude Code finds
+  them too. When you add a skill, add its link.
 
 ## Release independence
 
@@ -63,7 +65,7 @@ Keep the library dependency-free, deterministic and compatible with Native AOT. 
 or redistributable fixtures. Follow [SECURITY.md](SECURITY.md) for private reports.
 
 Before you commit a change to `src/`, follow the verify skill in
-[.claude/skills/verify/SKILL.md](.claude/skills/verify/SKILL.md). Read that file directly if the
+[.agents/skills/verify/SKILL.md](.agents/skills/verify/SKILL.md). Read that file directly if the
 skill named `verify` in your session belongs to another repository.
 
 Build with `dotnet build Blattkern.slnx -c Release`. Run the relevant reader, writer and corpus

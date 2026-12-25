@@ -7,16 +7,11 @@ and to read them again, offline and without the system that produced them.
 
 ## Current focus
 
-**Link data to the page it explains.** An engineer looks at a pressure curve on page 12 and
-recovers the readings behind that page, without searching through forty attached files. An
-application should be able to record the link when it attaches the readings and list the files
-that belong to a page when it opens the report again.
-
-## Next
-
 **Help recipients tell files apart.** When two attachments have the same name, a recipient
 should be able to compare their descriptions, roles and recorded dates, then extract the
 exact file they chose. A missing date should stay unknown.
+
+## Next
 
 **Link data to a single figure.** When a page shows three charts, each one should lead to its
 own readings.

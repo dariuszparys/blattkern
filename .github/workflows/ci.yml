@@ -1,9 +1,22 @@
 name: Package verification
 
 on:
+  # Filtering this event would leave main's required checks pending.
   pull_request:
   push:
     branches: [main]
+    # Only code and project files start a run; the last matching pattern wins. An unknown file counts as code.
+    # Keep in sync with the PR diff below.
+    paths:
+      - '**'
+      - '!**.md'
+      - '!.agents/**'
+      - '!.claude/**'
+      - '!.gitignore'
+      - '!.github/dependabot.yml'
+      - '!assets/**'
+      - assets/blattkern-icon.png # in the package
+      - fixtures/** # the checks read its Markdown
   workflow_call: # release.yml publishes the package this workflow builds and verifies
 
 permissions:
@@ -18,7 +31,7 @@ env:
 
 jobs:
   changes:
-    name: Check for a documentation-only pull request
+    name: Check for a pull request without code or project changes
     runs-on: ubuntu-24.04
     outputs:
       docs_only: ${{ steps.changes.outputs.docs_only }}
@@ -27,14 +40,16 @@ jobs:
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 2 # Include the PR merge commit's first parent (the base).
-      - name: Look for changes outside documentation
+      - name: Look for code or project changes
         id: changes
         if: github.event_name == 'pull_request'
         run: |
-          # The checks read Markdown under fixtures/, and the package contains src/Blattkern/README.md.
           # Count both sides of renames. A missing base or any other diff error runs every check.
-          if git diff --quiet --no-renames HEAD^1 HEAD -- . ':!*.md' &&
-            git diff --quiet --no-renames HEAD^1 HEAD -- fixtures src; then
+          # The package contains src/Blattkern/README.md, so removing it runs everything, but its text affects no check.
+          if git diff --quiet --no-renames HEAD^1 HEAD -- . ':!*.md' ':!.agents' ':!.claude' ':!.gitignore' \
+              ':!.github/dependabot.yml' ':!assets' &&
+            git diff --quiet --no-renames HEAD^1 HEAD -- assets/blattkern-icon.png fixtures &&
+            test -f src/Blattkern/README.md; then
             echo 'docs_only=true' >> "$GITHUB_OUTPUT"
           fi
 
@@ -43,7 +58,7 @@ jobs:
   build-windows:
     name: Build, test and pack (win-x64)
     needs: changes
-    # Run every check unless the change detection succeeded and found only documentation.
+    # Run every check unless the change detection succeeded and found no code or project changes.
     if: &run-checks ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-2025
     env:

@@ -57,7 +57,9 @@ public sealed partial class PdfDocument
                     if (number > count)
                         throw PageOutOfRange(request, number, FormattableString.Invariant($"The document's last page is {count}."), parameter);
         }
-        return plan.Build(catalog, attachments, options);
+        var objects = plan.Build(catalog, attachments, options);
+        plan.CheckPageReferences();
+        return objects;
     }
 
     private static readonly Comparer<PdfString> NameTreeKeyOrder =
@@ -111,9 +113,11 @@ public sealed partial class PdfDocument
         private readonly List<PdfWriteObject> objects = [];
         private readonly Dictionary<int, (PdfRef Reference, PdfDictionary Page, List<PdfValue> Files)> linkedPages = [];
         private readonly Dictionary<PdfRef, PdfArray?> pageArrays = [];
-        private readonly HashSet<PdfRef> checkedFiles = [];
+        private readonly HashSet<PdfValue> checkedFiles = [];
+        private readonly HashSet<PdfValue> unlinkedFiles = [];
         private AttachmentDiscovery? pageDiscovery;
         private long nextNumber = document.index.Size;
+        private long firstDanglingPageReference = long.MaxValue;
 
         public IReadOnlyList<PdfWriteObject> Build(PdfDictionary catalog, IReadOnlyList<NewAttachment> attachments, PdfWriteOptions options)
         {
@@ -200,11 +204,57 @@ public sealed partial class PdfDocument
             }
         }
 
+        // New objects get consecutive generation-zero numbers starting at /Size. A page must
+        // not acquire a file through an old reference to a new array, Filespec or payload.
+        private void RememberDanglingReference(PdfValue? value)
+        {
+            if (value is PdfRef { Generation: 0 } reference && reference.Number >= document.index.Size)
+                firstDanglingPageReference = Math.Min(firstDanglingPageReference, reference.Number);
+        }
+
+        public void CheckPageReferences()
+        {
+            // The revision writer allocates the cross-reference stream after the planned objects.
+            long size = nextNumber + (document.index.UsesXrefStream ? 1 : 0);
+            if (firstDanglingPageReference < size)
+                throw Malformed("A page has a dangling associated-file reference into the new revision.");
+        }
+
+        private void CheckUnlinkedPage(PdfDictionary page, PdfArray? existing)
+        {
+            RememberDanglingReference(Entry(page, "AF"));
+            if (existing is null) return;
+            foreach (var item in existing.Items)
+            {
+                syntax.Cancellation.ThrowIfCancellationRequested();
+                if (item is not (PdfRef or PdfDictionary) || checkedFiles.Contains(item) || !unlinkedFiles.Add(item)) continue;
+                RememberDanglingReference(item);
+                try
+                {
+                    InspectPageFileStreams(document.Dictionary(item, syntax));
+                }
+                catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature)
+                {
+                    // Leave unrelated damage alone. If a selected page shares this file, check it there.
+                }
+            }
+        }
+
+        private PdfDictionary? InspectPageFileStreams(PdfDictionary file)
+        {
+            if (Entry(file, "EF") is not { } embedded) return null;
+            RememberDanglingReference(embedded);
+            var streams = document.Dictionary(embedded, syntax);
+            RememberDanglingReference(Entry(streams, "F"));
+            RememberDanglingReference(Entry(streams, "UF"));
+            return streams;
+        }
+
         private void LinkPages(IReadOnlyList<NewAttachment> attachments, NameTreeEntry[] entries)
         {
             if (pageDiscovery is null) return;
             for (int i = 0; i < entries.Length; i++)
-                foreach (int number in attachments[i].Payload.Request.PageNumbers.Distinct())
+                foreach (int number in attachments[i].Payload.Request.PageNumbers)
                 {
                     pageDiscovery.ChargeVisits();
                     linkedPages[number].Files.Add(entries[i].File);
@@ -219,11 +269,13 @@ public sealed partial class PdfDocument
             foreach (var item in items)
             {
                 syntax.Cancellation.ThrowIfCancellationRequested();
-                if (item is PdfDictionary direct && (!requireIndirect || Entry(direct, "EF") == null)) continue;
-                if (item is not PdfRef reference)
+                if (item is not (PdfRef or PdfDictionary) ||
+                    (requireIndirect && item is PdfDictionary direct && Entry(direct, "EF") is not null))
                     throw Malformed("Expected a Filespec reference in the associated-files array.");
-                if (pageDiscovery is null || checkedFiles.Add(reference))
-                    _ = document.Dictionary(reference, syntax);
+                if (pageDiscovery is not null && !checkedFiles.Add(item)) continue;
+                var file = document.Dictionary(item, syntax);
+                if (pageDiscovery is not null && InspectPageFileStreams(file) is { } streams)
+                    pageDiscovery.ReadEmbeddedMetadata(streams);
             }
             return items;
         }

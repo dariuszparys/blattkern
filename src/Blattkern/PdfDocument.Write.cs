@@ -48,10 +48,10 @@ public sealed partial class PdfDocument
         EnsureWritable();
         ArgumentNullException.ThrowIfNull(requests, parameter);
         ArgumentNullException.ThrowIfNull(destination);
-        requests = [.. requests];
-        if (requests.Count == 0) throw new ArgumentException("Expected at least one attachment.", parameter);
+        var batch = requests.ToArray();
+        if (batch.Length == 0) throw new ArgumentException("Expected at least one attachment.", parameter);
         var contents = new HashSet<Stream>(ReferenceEqualityComparer.Instance);
-        foreach (var request in requests)
+        foreach (var request in batch)
         {
             ArgumentNullException.ThrowIfNull(request, parameter);
             ArgumentNullException.ThrowIfNull(request.Content);
@@ -82,7 +82,7 @@ public sealed partial class PdfDocument
                 throw new ArgumentException("Generated metadata cannot be combined with replacement XMP or prevalidated PDF/A mode.", nameof(options));
             options = options with { ReplacementXmp = metadata.CreateXmp() };
         }
-        ValidateRequests(requests, options, parameter);
+        ValidateRequests(batch, options, parameter, cancellationToken);
         using var syntax = CreateSyntax(cancellationToken);
         PdfWriteProtection.Check(index, syntax);
         bool archival = options.IsPdfA3 || options.Conversion is not null;
@@ -94,11 +94,13 @@ public sealed partial class PdfDocument
             if (catalog.Entries.GetValueOrDefault("Metadata") is not (null or PdfNull) ||
                 index.Trailer.Entries.GetValueOrDefault("Info") is not (null or PdfNull))
                 throw Unsupported("The carrier already has metadata or document information. Supply a complete replacement XMP packet.");
-            var inspection = InspectPdfA3Carrier(syntax);
+            // Only the actual conversion plan knows which page objects the links will replace.
+            // ConvertCarrier checks the delimiters of every definition that survives the update.
+            var inspection = InspectPdfA3Carrier(syntax, checkSpacing: false);
             if (inspection.Findings.Count != 0)
                 throw Unsupported(inspection.Findings[0].Message);
         }
-        var payloads = requests.Select(request => new AttachmentPayload(request, new byte[(int)request.ContentLength],
+        var payloads = batch.Select(request => new AttachmentPayload(request, new byte[(int)request.ContentLength],
             options.Conversion is null ? null : new byte[16])).ToArray();
         // The content and checksum buffers have their final lengths before any input is read.
         var objects = PlanAttachments(payloads, options, syntax, parameter);
@@ -171,7 +173,8 @@ public sealed partial class PdfDocument
         if (readOnly) throw new PdfException(PdfErrorCode.ProtectedDocument, "This document was opened for reading only.");
     }
 
-    private void ValidateRequests(IReadOnlyList<PdfAttachmentRequest> requests, PdfWriteOptions options, string parameter)
+    private void ValidateRequests(PdfAttachmentRequest[] requests, PdfWriteOptions options, string parameter,
+        CancellationToken cancellationToken)
     {
         if (options.Conversion is { } conversion)
         {
@@ -181,12 +184,33 @@ public sealed partial class PdfDocument
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Fallback ICC profile exceeds the stream limit.");
         }
         long total = 0;
-        foreach (var request in requests)
+        int remainingLinks = AttachmentDiscovery.MaxVisits;
+        for (int i = 0; i < requests.Length; i++)
         {
+            var request = requests[i];
             ValidateRequest(request, parameter);
             total += request.ContentLength;
             if (total > MaxAddedContentBytes)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "The attachments exceed the combined size limit of 256 MiB.");
+
+            // IReadOnlyList can wrap a mutable list. Source stream callbacks must not change the
+            // selection between validation and writing. Snapshot each distinct link just once.
+            ArgumentNullException.ThrowIfNull(request.PageNumbers, parameter);
+            if (request.PageNumbers is int[] { Length: 0 }) continue;
+            var seen = new HashSet<int>();
+            var pages = new List<int>();
+            foreach (int number in request.PageNumbers)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (number < 1) throw PageOutOfRange(request, number, "Page numbers start at 1.", parameter);
+                if (!seen.Add(number)) continue;
+                if (--remainingLinks < 0)
+                    throw new PdfException(PdfErrorCode.LimitExceeded, "Attachment discovery exceeds the traversal limit.");
+                pages.Add(number);
+            }
+            if (pages.Count > 0 && request.Relationship is null)
+                throw new ArgumentException("A file linked to a page requires a relationship.", parameter);
+            requests[i] = request with { PageNumbers = pages };
         }
         if (options.ReplacementXmp?.Length > PdfA3Metadata.MaxPacketBytes ||
             input.Length + total + (options.ReplacementXmp?.Length ?? 0) > PdfIndex.MaxPdfBytes)
@@ -219,12 +243,6 @@ public sealed partial class PdfDocument
         if (request.Relationship is { } relationship &&
             (relationship.Length == 0 || relationship.Any(ch => ch < '!' || ch > '~' || ch == '/')))
             throw new ArgumentException("Expected an associated-file relationship name without a leading slash.", parameter);
-        ArgumentNullException.ThrowIfNull(request.PageNumbers, parameter);
-        foreach (int number in request.PageNumbers)
-            if (number < 1) throw PageOutOfRange(request, number, "Page numbers start at 1.", parameter);
-        // ISO 32000-2, 14.13.1 requires /AFRelationship on every file in an /AF array.
-        if (request.PageNumbers.Count > 0 && request.Relationship is null)
-            throw new ArgumentException("A file linked to a page requires a relationship.", parameter);
     }
 
     private static ArgumentOutOfRangeException PageOutOfRange(PdfAttachmentRequest request, int number, string reason, string parameter) =>

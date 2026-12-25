@@ -97,11 +97,38 @@ def check_page_links(directory):
                     "--write-page-links", FIXTURES, directory], cwd=ROOT, check=True)
     converted = [["flow.csv"], ["pressure.csv", "notes.txt"], ["pressure.csv"]]
     registered = [["flow.csv", "late.csv", "more.csv"], ["pressure.csv", "notes.txt"], ["pressure.csv", "late.csv"]]
-    for name, expected in (("links-converted", converted), ("links-registered", registered)):
+    for name, expected in (("links-converted", converted), ("links-registered", registered),
+                           ("links-replaced", [["flow.csv"], []])):
         pdf = directory / f"{name}.pdf"
         qpdf(pdf, "--check")
         assert page_files(pdf) == expected, (name, page_files(pdf))
         validate(pdf)
+
+    original = directory / "links-original.pdf"
+    text = run("pdftotext", "-layout", original, "-")
+    pixels = run("pdftoppm", "-r", "144", original)
+    previous = original.read_bytes()
+    for name, expected in (("links-first", [[], ["Prüfung.csv"], ["Prüfung.csv"]]),
+                           ("links-second", [["late.csv"], ["Prüfung.csv"], ["Prüfung.csv", "late.csv"]])):
+        pdf = directory / f"{name}.pdf"
+        data = pdf.read_bytes()
+        assert data.startswith(previous) and data[len(previous):].count(b"startxref") == 1
+        previous = data
+        qpdf(pdf, "--check")
+        assert run("pdftotext", "-layout", pdf, "-") == text
+        assert run("pdftoppm", "-r", "144", pdf) == pixels
+        assert page_files(pdf) == expected
+        state = inspect(pdf)
+        objects = state["qpdf"][1]
+        catalog = obj_value(objects, objects["trailer"]["value"]["/Root"])
+        refs = obj_value(objects, catalog["/AF"])
+        linked = {file for page in expected for file in page}
+        assert set(state["attachments"]) == linked | {"method.txt"}
+        assert len(refs) == len(linked)
+        for key, file in state["attachments"].items():
+            assert (file["filespec"] in refs) == (key in linked)
+            # qpdf displays the Unicode key but name lookup can miss its UTF-16BE spelling.
+            assert file_bytes(pdf, file["preferredcontents"]) == ("content of " + key).encode()
 
 
 def check_pump_report(directory):

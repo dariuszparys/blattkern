@@ -32,6 +32,7 @@ public sealed partial class PdfDocument
                 bool link = linked.Contains(++number);
                 var existing = pageDiscovery is null ? null : PageFiles(page.Dictionary, link);
                 pageDiscovery?.ChargeVisits(existing?.Items.Count ?? 0);
+                if (pageDiscovery is not null && !link) CheckUnlinkedPage(page.Dictionary, existing);
                 var resources = archival ? page.InheritedResources : null;
                 if (resources is null && !link) continue;
                 if (page.Token is not PdfRef pageRef) throw Malformed("Expected an indirect page.");

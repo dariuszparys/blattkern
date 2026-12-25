@@ -10,7 +10,8 @@ public sealed partial class PdfDocument
         private readonly Dictionary<PdfRef, Candidate> byReference = [];
         private readonly List<Candidate> inDiscoveryOrder = [];
         private readonly Dictionary<Candidate, PdfAttachment?> described = [];
-        private int remainingVisits = 250_000;
+        public const int MaxVisits = 250_000;
+        private int remainingVisits = MaxVisits;
         private int keyPosition;
         private byte[]? lastKey;
 
@@ -187,28 +188,7 @@ public sealed partial class PdfDocument
             string? display = unicodeName ?? fileName ?? candidate.Keys.FirstOrDefault()?.Text;
             if (display is null && !specifications) throw Unsupported("The Filespec has no supported display name.");
 
-            // Only inspect stream headers for metadata. Extraction validates the selected stream's data.
-            string? mediaType = null;
-            long? declaredSize = null;
-            if (!specifications)
-            {
-                var streams = document.Dictionary(embedded!, syntax);
-                var standard = OptionalRef(streams, "F");
-                var unicode = OptionalRef(streams, "UF");
-                var payload = unicode ?? standard;
-                if (payload is not null && (standard is null || unicode is null || standard == unicode))
-                {
-                    var target = document.index.Resolve(payload, syntax);
-                    if (target.StreamOffset is null || target.Value is not PdfDictionary header)
-                        throw Malformed("Embedded-file reference does not identify a stream.");
-                    mediaType = document.OptionalName(header, "Subtype", syntax);
-                    if (Entry(header, "Params") is { } parameters &&
-                        Entry(document.Dictionary(parameters, syntax), "Size") is { } size)
-                        declaredSize = document.Value(size, syntax) is PdfInteger { Value: >= 0 } integer
-                            ? integer.Value : throw Malformed("Invalid declared embedded-file size.");
-                }
-            }
-
+            var metadata = specifications ? default : ReadEmbeddedMetadata(document.Dictionary(embedded!, syntax));
             return new PdfAttachment(document.Handle(candidate.Reference), display ?? string.Empty)
             {
                 Sources = candidate.Sources,
@@ -216,10 +196,30 @@ public sealed partial class PdfDocument
                 FileName = fileName,
                 UnicodeFileName = unicodeName,
                 Relationship = document.OptionalName(file, "AFRelationship", syntax),
-                MediaType = mediaType,
-                DeclaredSize = declaredSize,
+                MediaType = metadata.MediaType,
+                DeclaredSize = metadata.DeclaredSize,
             };
+        }
 
+        // Listing and linked updates inspect only stream headers. Extraction validates the data.
+        public (string? MediaType, long? DeclaredSize) ReadEmbeddedMetadata(PdfDictionary streams)
+        {
+            var standard = OptionalRef(streams, "F");
+            var unicode = OptionalRef(streams, "UF");
+            var payload = unicode ?? standard;
+            if (payload is null || (standard is not null && unicode is not null && standard != unicode))
+                return default;
+
+            var target = document.index.Resolve(payload, syntax);
+            if (target.StreamOffset is null || target.Value is not PdfDictionary header)
+                throw Malformed("Embedded-file reference does not identify a stream.");
+            var mediaType = document.OptionalName(header, "Subtype", syntax);
+            long? declaredSize = null;
+            if (Entry(header, "Params") is { } parameters &&
+                Entry(document.Dictionary(parameters, syntax), "Size") is { } size)
+                declaredSize = document.Value(size, syntax) is PdfInteger { Value: >= 0 } integer
+                    ? integer.Value : throw Malformed("Invalid declared embedded-file size.");
+            return (mediaType, declaredSize);
         }
 
         private Candidate Register(PdfValue reference)

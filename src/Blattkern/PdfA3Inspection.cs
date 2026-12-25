@@ -41,10 +41,10 @@ public sealed partial class PdfDocument
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = CreateSyntax(cancellationToken);
-        return InspectPdfA3Carrier(syntax);
+        return InspectPdfA3Carrier(syntax, checkSpacing: true);
     }
 
-    private PdfA3Inspection InspectPdfA3Carrier(PdfSyntax syntax)
+    private PdfA3Inspection InspectPdfA3Carrier(PdfSyntax syntax, bool checkSpacing)
     {
         var version = Encoding.ASCII.GetString(syntax.ReadSpan(0, 8));
         bool validHeader = index.HasPdfA3Header(syntax);
@@ -58,7 +58,7 @@ public sealed partial class PdfDocument
 
         // Keep header and protection diagnostics on ineligible carriers. Measure spacing only
         // while walking the effective index, never while checking historical signatures.
-        Dictionary<int, PdfA3Delimiter>? invalidSpacing = validHeader && protection.Count == 0 ? [] : null;
+        Dictionary<int, PdfA3Delimiter>? invalidSpacing = checkSpacing && validHeader && protection.Count == 0 ? [] : null;
         var objects = new PdfInspectionObjects(index, syntax, invalidSpacing);
         var check = new PdfA3ContentInspector(objects);
         var findings = check.InspectContent(check.HandledFilespecOwners(), fieldsWithAdditionalActions);

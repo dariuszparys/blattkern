@@ -188,6 +188,8 @@ pdf.WriteWithAttachments(
 - A linked file is also attached to the document, so `ListAttachments` and other PDF readers still find it. Leave `PageNumbers` empty for a file that belongs to the whole document.
 - Links work with `Conversion`, with `IsPdfA3` and on ordinary PDF 2.0 files. Every linked file needs a relationship. Other PDFs raise `UnsupportedFeature`, because their version does not define links between pages and files.
 - A page number outside the document raises `ArgumentOutOfRangeException` before any content is read.
+- The writer records the page numbers during validation. Changes to the caller’s list during later PDF reads cannot redirect the file to another page.
+- If an existing page reference would pick up a new attachment by accident, the write fails with `MalformedPdf` before reading the files. This can happen when a damaged PDF refers to an object number that the next revision would allocate.
 - If listing the result would exceed 250,000 visits, a write with page links raises `LimitExceeded` before reading the files. Count the nodes in the page and `EmbeddedFiles` trees, the keys in `EmbeddedFiles` and every entry in the document and page `/AF` arrays. A shared array counts on each page. This limit is independent of `MaximumParsedValues`.
 - You can link a file only when you attach it.
 - Common PDF viewers do not show these links. The [pump report example](https://github.com/dariuszparys/blattkern/tree/main/examples/PumpReport) lists the versions tested, and shows how an application recovers the readings for a page and checks the printed result.

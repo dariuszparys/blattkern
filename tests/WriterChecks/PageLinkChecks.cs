@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using Blattkern;
 
@@ -10,8 +11,11 @@ internal static class PageLinkChecks
     internal static void Run(string fixtures)
     {
         CheckArchivalLinks(fixtures);
+        CheckReplacedPageSpacing();
         CheckExistingArrays();
         CheckMalformedArrays();
+        CheckUnselectedPages();
+        CheckPageSelectionSnapshot();
         CheckManyLinks();
         CheckDiscoveryLimit();
         CheckInheritedResources();
@@ -27,6 +31,17 @@ internal static class PageLinkChecks
         byte[] converted = Write(Pages(fixtures), ConversionSet(), Conversion(profile));
         File.WriteAllBytes(Path.Combine(directory, "links-converted.pdf"), converted);
         File.WriteAllBytes(Path.Combine(directory, "links-registered.pdf"), Write(converted, RegistrationSet(), Registration));
+        File.WriteAllBytes(Path.Combine(directory, "links-replaced.pdf"),
+            Write(PageWithBadSpacing(), [Request("flow.csv", 1)], Conversion(profile)));
+
+        // A PDF 2.0 batch can mix ordinary and associated files. Reuse a page in the next revision.
+        byte[] modern = Pages(fixtures);
+        "2.0"u8.CopyTo(modern.AsSpan(5));
+        File.WriteAllBytes(Path.Combine(directory, "links-original.pdf"), modern);
+        var plain = Request("method.txt") with { Relationship = null };
+        byte[] linked = Write(modern, [Request("Prüfung.csv", 3, 2, 3), plain]);
+        File.WriteAllBytes(Path.Combine(directory, "links-first.pdf"), linked);
+        File.WriteAllBytes(Path.Combine(directory, "links-second.pdf"), Write(linked, [Request("late.csv", 1, 3)]));
     }
 
     // Page 2 gets two files, one file is on two pages and one belongs to the whole report.
@@ -91,9 +106,35 @@ internal static class PageLinkChecks
         CheckDocument(linked, "old.csv", "new.csv", "document.csv");
     }
 
+    private static byte[] PageWithBadSpacing()
+    {
+        const string page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>";
+        byte[] carrier = TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>", page, page
+        ], version: "1.7");
+        // A space after obj is legal in an ordinary PDF. PDF/A requires an end of line.
+        carrier[carrier.AsSpan().IndexOf("3 0 obj\n"u8) + "3 0 obj".Length] = (byte)' ';
+        return carrier;
+    }
+
+    private static void CheckReplacedPageSpacing()
+    {
+        byte[] carrier = PageWithBadSpacing();
+        using var pdf = PdfDocument.Open(carrier);
+        Check(Expect<PdfException>(() => pdf.InspectPdfA3Carrier()).Code == PdfErrorCode.UnsupportedFeature,
+            "Inspection without an update must report the incompatible delimiter.");
+        var options = Conversion("profile"u8.ToArray());
+        Refuse<PdfException>(carrier, [Request("new.csv", 2)], options, PdfErrorCode.UnsupportedFeature);
+        byte[] output = Write(carrier, [Request("new.csv", 1)], options);
+        CheckRevision(carrier, output);
+        CheckPages(output, "new.csv", "");
+    }
+
     private static void CheckMalformedArrays()
     {
-        foreach (string malformed in new[] { "/AF 7 0 R", "/AF 8 0 R", "/AF (text)", "/AF [42]", "/AF [null]", "/AF [99 0 R]", "/AF [8 0 R]" })
+        foreach (string malformed in new[] { "/AF 7 0 R", "/AF 8 0 R", "/AF (text)", "/AF [42]", "/AF [null]", "/AF [99 0 R]", "/AF [8 0 R]",
+                     "/AF [<< /Type /Filespec /F (bad.csv) /EF 42 >>]", "/AF [<< /F (bad.csv) /EF << /F 6 0 R >> >>]" })
         {
             byte[] carrier = Carrier("", malformed, "");
             Refuse<PdfException>(carrier, [Request("new.csv", 1), Request("other.csv", 2)], null, PdfErrorCode.MalformedPdf);
@@ -105,6 +146,74 @@ internal static class PageLinkChecks
         // Archival modes need indirect Filespecs, as in the catalog.
         byte[] direct = Carrier("/AF [<< /Type /Filespec /F (direct.csv) /EF << /F 8 0 R >> >>]", "", "", "1.7");
         Refuse<PdfException>(direct, [Request("new.csv", 1)], Registration, PdfErrorCode.MalformedPdf);
+        byte[] indirect = TestPdfFile.Revise(Carrier("/AF [7 0 R]", "", ""), 7, "<< /Type /Filespec /F (bad.csv) /EF 42 >>");
+        Refuse<PdfException>(indirect, [Request("new.csv", 1)], null, PdfErrorCode.MalformedPdf);
+    }
+
+    private static void CheckUnselectedPages()
+    {
+        // This revision allocates 11 for the payload, 12 for its Filespec and 13 for a copy of array 9.
+        // A dangling reference on page 2 must never pick up the file intended for page 1.
+        foreach (string second in new[] { "/AF [12 0 R]", "/AF 13 0 R", "/AF [<< /F (old.csv) /EF 14 0 R >>]",
+                     "/AF [<< /F (old.csv) /EF << /F 11 0 R >> >>]" })
+            Refuse<PdfException>(Carrier("/AF 9 0 R", second, ""), [Request("new.csv", 1)], null, PdfErrorCode.MalformedPdf);
+        const string split = "<< /Type /Filespec /F (old.csv) /EF << /F 8 0 R /UF 11 0 R >> >>";
+        byte[] indirect = TestPdfFile.Revise(Carrier("", "/AF [7 0 R]", ""), 7, split);
+        foreach (int target in new[] { 1, 2 })
+            Refuse<PdfException>(indirect, [Request("new.csv", target)], null, PdfErrorCode.MalformedPdf);
+        // The revision ends at object 14 and all newly allocated objects have generation zero.
+        foreach (string second in new[] { "/AF [15 0 R]", "/AF [12 1 R]" })
+        {
+            byte[] unaffected = Carrier("/AF 9 0 R", second, "");
+            CheckRevision(unaffected, Write(unaffected, [Request("new.csv", 1)]));
+        }
+
+        // A stream-based update allocates the cross-reference stream after the name tree.
+        // That stream must not become the contents of an existing file either.
+        Refuse<PdfException>(WithXrefStream(15), [Request("new.csv", 1)], null, PdfErrorCode.MalformedPdf);
+        byte[] outside = WithXrefStream(16);
+        CheckRevision(outside, Write(outside, [Request("new.csv", 1)]));
+    }
+
+    private static byte[] WithXrefStream(int payload)
+    {
+        byte[] carrier = Carrier("", FormattableString.Invariant($"/AF [<< /F (old.csv) /EF << /F {payload} 0 R >> >>]"), "");
+        int previous = carrier.AsSpan().IndexOf("xref\n0 "u8);
+        // Append a revision with a single cross-reference entry for the stream itself.
+        string header = FormattableString.Invariant($"11 0 obj\n<< /Type /XRef /Size 12 /Root 1 0 R /Prev {previous} /Index [11 1] /W [1 4 0] /Length 5 >>\nstream\n");
+        byte[] row = new byte[5];
+        row[0] = 1;
+        BinaryPrimitives.WriteInt32BigEndian(row.AsSpan(1), carrier.Length);
+        string tail = FormattableString.Invariant($"\nendstream\nendobj\nstartxref\n{carrier.Length}\n%%EOF\n");
+        return [.. carrier, .. Encoding.ASCII.GetBytes(header), .. row, .. Encoding.ASCII.GetBytes(tail)];
+    }
+
+    private sealed class CallbackStream(byte[] carrier) : MemoryStream(carrier, writable: false)
+    {
+        internal Action? OnRead { get; set; }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            OnRead?.Invoke();
+            OnRead = null;
+            return base.Read(buffer, offset, count);
+        }
+    }
+
+    private static void CheckPageSelectionSnapshot()
+    {
+        foreach (bool linked in new[] { true, false })
+        {
+            using var input = new CallbackStream(Carrier("", "", "", linked ? "2.0" : "1.7"));
+            using var pdf = PdfDocument.Open(input);
+            List<int> selection = linked ? [1, 1] : [];
+            var file = Request("new.csv") with { PageNumbers = selection, Relationship = linked ? "Data" : null };
+            input.OnRead = () => { selection.Clear(); selection.Add(2); };
+            using var output = new MemoryStream();
+            pdf.WriteWithAttachment(file, output);
+            Check(selection.SequenceEqual([2]), "The input callback should have changed the caller's list.");
+            CheckPages(output.ToArray(), linked ? "new.csv" : "", "", "");
+        }
     }
 
     private static void CheckManyLinks()
@@ -117,6 +226,8 @@ internal static class PageLinkChecks
         PdfAttachmentRequest[] Files(int count) => [.. Enumerable.Range(1, count).Select(i => Request($"file{i}.csv", pages))];
         // 992 files on 250 pages need 250,236 visits including the two document registrations.
         Refuse<PdfException>(carrier, Files(992), options, PdfErrorCode.LimitExceeded);
+        // The new links alone exceed the budget during request validation.
+        Refuse<PdfException>(carrier, Files(1001), options, PdfErrorCode.LimitExceeded);
 
         // All pages refer to the same 100 Filespecs. Parsing each one per page exhausts the budget.
         var files = Files(100);

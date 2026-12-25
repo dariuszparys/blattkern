@@ -2,8 +2,9 @@
 
 Run these commands from the repository root with the .NET 10 SDK.
 The [package verification workflow](../.github/workflows/ci.yml) lists the checks for each platform.
-Pull requests that change only Markdown skip these checks, except for Markdown under `fixtures/` and `src/`,
-which the checks read or the package contains.
+Pull requests and pushes to `main` run these checks only when code or project files change. Markdown, agent files,
+images and repository settings don't count, except for files under `fixtures/`, which the checks read, and the package
+icon. An unknown file runs everything, and so does every release tag.
 
 ## Prepare a clean worker
 

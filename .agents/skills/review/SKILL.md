@@ -11,6 +11,9 @@ synthetic regressions for changed behavior and independent output checks where r
 agree incorrectly. Check trimming, determinism and runtime dependencies. Keep application policy outside
 the library. Treat the historical handoff as file compatibility only.
 
+For a change in library behavior, name a plausible wrong implementation that would still pass the
+checks. Try it in a scratch copy, and ask for a test that rejects it if the checks pass.
+
 Use .agents/skills/verify/SKILL.md for affected paths. Report ordered findings with location,
 reproducer, caller impact and missing evidence. Check live branch rules and CI for the exact revision.
 Separate a merge simulation from the reviewed head. Recheck after changes. Never publish findings

@@ -24,17 +24,34 @@ internal static class HostileInputChecks
     private static readonly (string Name, Action<PdfDocument> Run)[] Operations =
     [
         ("ListAttachments", pdf => pdf.ListAttachments()),
+        ("ReadAttachment", pdf => { foreach (var file in pdf.ListAttachments()) pdf.ReadAttachment(file.Handle); }),
+        ("CopyAttachmentTo", pdf => { foreach (var file in pdf.ListAttachments()) pdf.CopyAttachmentTo(file.Handle, Stream.Null); }),
         ("ListFileSpecifications", pdf => pdf.ListFileSpecifications()),
+        ("ReadEmbeddedFile", pdf => { foreach (var file in pdf.ListFileSpecifications()) pdf.ReadEmbeddedFile(file.Handle); }),
         ("ListPageAttachments", pdf => pdf.ListPageAttachments()),
         ("TryCopyCatalogXmpTo", pdf => pdf.TryCopyCatalogXmpTo(Stream.Null)),
         ("ReadInformation", pdf => pdf.ReadInformation()),
-        ("ReadPageEvidence", pdf => pdf.ReadPageEvidence()),
+        // A page reports its own error instead of failing the operation.
+        ("ReadPageEvidence", pdf =>
+        {
+            foreach (var page in pdf.ReadPageEvidence())
+                if (page.Error is { } code) throw new PdfException(code, page.ErrorMessage ?? "");
+        }),
         ("InspectPdfA3Carrier", pdf => pdf.InspectPdfA3Carrier()),
         ("RepairPdfA3Carrier", pdf => pdf.RepairPdfA3Carrier(CarrierRepairChecks.All)),
         ("WriteWithAttachment", pdf => Append(pdf, new PdfWriteOptions())),
         ("WriteWithAttachment with conversion", pdf => Append(pdf,
             new PdfWriteOptions { Conversion = new("icc"u8.ToArray()), ReplacementXmp = "<xmp/>"u8.ToArray() })),
     ];
+
+    private static readonly (Func<byte[], PdfDocument> Open, bool CanWrite)[] Openings =
+    [
+        (pdf => PdfDocument.Open(pdf), true),
+        (pdf => PdfDocument.Open(new MemoryStream(pdf, writable: false)), true),
+        (pdf => PdfDocument.OpenReadOnlyWithEmptyPassword(pdf), false),
+    ];
+
+    private static readonly string[] PayloadReads = ["ReadAttachment", "CopyAttachmentTo", "ReadEmbeddedFile"];
 
     internal static void Run()
     {
@@ -93,6 +110,9 @@ internal static class HostileInputChecks
         byte[] headerless = [0, 0, .. bomb[2..]];
         Accept(File(null));
         Refuse(File(headerless), PdfErrorCode.MalformedPdf, "Invalid FlateDecode data", "Open");
+        Accept(WithAttachment("/Filter /FlateDecode", Compress("invoice"u8.ToArray())));
+        Refuse(WithAttachment("/Filter /FlateDecode", headerless), PdfErrorCode.MalformedPdf, "Invalid FlateDecode data", PayloadReads);
+        Refuse(WithAttachment("/Filter /FlateDecode", bomb), PdfErrorCode.LimitExceeded, "size limit", PayloadReads);
         Refuse(File(bomb), PdfErrorCode.MalformedPdf, "Excess cross-reference stream data", "Open");
     }
 
@@ -116,7 +136,7 @@ internal static class HostileInputChecks
         Accept(InContent(complete + " DP"));
         Refuse([.. file, .. Encoding.Latin1.GetBytes(unfinished)], PdfErrorCode.MalformedPdf, "EOF marker", "Open");
         Refuse(ObjectStreamFile(unfinished), PdfErrorCode.MalformedPdf, message, "ListAttachments", "WriteWithAttachment");
-        Refuse(InContent(unfinished), PdfErrorCode.MalformedPdf, message, "InspectPdfA3Carrier");
+        Refuse(InContent(unfinished), PdfErrorCode.MalformedPdf, message, "ReadPageEvidence", "InspectPdfA3Carrier");
     }
 
     // Issue 238: every stream length is the next stream, so a reader that resolves it by reading that stream recurses.
@@ -128,8 +148,15 @@ internal static class HostileInputChecks
             .. Enumerable.Range(4, streams).Select(number => $"<< /Length {number + 1} 0 R >>\nstream\nq Q\nendstream"),
             "3"]);
 
+        // The attachment is object 5. Its length is in the first object of the chain, object 6.
+        static byte[] AttachmentChain(int streams) => WithAttachment("", "q Q"u8.ToArray(), "6 0 R", [
+            .. Enumerable.Range(6, streams - 1).Select(number => $"<< /Length {number + 1} 0 R >>\nstream\nq Q\nendstream"),
+            "3"]);
+
         Accept(Chain(1));
-        Refuse(Chain(6_000), PdfErrorCode.MalformedPdf, "Invalid indirect stream parameter", "InspectPdfA3Carrier");
+        Accept(AttachmentChain(1));
+        Refuse(Chain(6_000), PdfErrorCode.MalformedPdf, "Invalid indirect stream parameter", "ReadPageEvidence", "InspectPdfA3Carrier");
+        Refuse(AttachmentChain(6_000), PdfErrorCode.MalformedPdf, "Invalid indirect stream parameter", PayloadReads);
     }
 
     // Issue 239: following /Prev without remembering the visited sections never ends.
@@ -161,7 +188,7 @@ internal static class HostileInputChecks
         }
     }
 
-    // Issue 244: 10,000 streams that all end at the last endstream add up to about 4 GB in a file of 800 KB.
+    // Issue 244: 10,000 streams that all end at the last endstream add up to about 2.4 GB in a file of 800 KB.
     private static void OverlappingStreams()
     {
         Accept(Overlapping(1));
@@ -220,6 +247,13 @@ internal static class HostileInputChecks
 
     private static byte[] Build(string[] objects, string trailerEntries = "") =>
         TestPdfFile.Build(objects, trailerEntries, version: "1.7");
+
+    // The attachment is object 5, and further objects start at number 6.
+    private static byte[] WithAttachment(string entries, byte[] payload, string? length = null, string[]? further = null) => Build([
+        "<< /Type /Catalog /Pages 2 0 R /AF [4 0 R] >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>", Page,
+        "<< /Type /Filespec /F (a.xml) /UF (a.xml) /AFRelationship /Data /EF << /F 5 0 R >> >>",
+        $"<< /Type /EmbeddedFile {entries} /Length {length ?? $"{payload.Length}"} >>\nstream\n{Encoding.Latin1.GetString(payload)}\nendstream",
+        .. further ?? []]);
 
     // The name dictionary, object 6, is compressed in object stream 4. The value stays open: "<< /Extra " comes before it.
     private static byte[] ObjectStreamFile(string value)
@@ -285,10 +319,12 @@ internal static class HostileInputChecks
         }, Stream.Null, options);
     }
 
+    private static bool IsWrite(string operation) => operation.StartsWith("Write", StringComparison.Ordinal) || operation == "RepairPdfA3Carrier";
+
     private static void Accept(byte[] pdf, [CallerMemberName] string pattern = "")
     {
-        foreach (bool fromStream in new[] { false, true })
-            foreach (var (operation, error) in RunAll(pdf, fromStream, pattern))
+        foreach (var (open, canWrite) in Openings)
+            foreach (var (operation, error) in RunAll(pdf, open, canWrite, pattern))
                 if (error is not null)
                     throw new InvalidDataException($"{pattern}: {operation} refused the harmless twin with {error.Code}: {error.Message}");
     }
@@ -296,18 +332,23 @@ internal static class HostileInputChecks
     // The named operations must report the refusal. The others may succeed when they don't reach the pattern.
     private static void Refuse(byte[] pdf, PdfErrorCode code, string message, params string[] operations)
     {
-        foreach (bool fromStream in new[] { false, true })
+        foreach (var (open, canWrite) in Openings)
         {
-            var outcomes = RunAll(pdf, fromStream, $"PDF of {pdf.Length} bytes for '{message}'");
-            foreach (string operation in operations)
-                if (outcomes[operation] is not { } error || error.Code != code || !error.Message.Contains(message, StringComparison.Ordinal))
+            var outcomes = RunAll(pdf, open, canWrite, $"PDF of {pdf.Length} bytes for '{message}'");
+            foreach (string operation in operations.Where(name => canWrite || !IsWrite(name)))
+            {
+                // A refusal to open the file ends the run before the operation.
+                var error = outcomes.GetValueOrDefault(operation) ?? outcomes["Open"];
+                if (!outcomes.ContainsKey(operation) || error is null || error.Code != code ||
+                    !error.Message.Contains(message, StringComparison.Ordinal))
                     throw new InvalidDataException($"{operation}: expected {code} with '{message}', got " +
-                        (outcomes[operation] is { } other ? $"{other.Code}: {other.Message}" : "no error"));
+                        (error is null ? "no error" : $"{error.Code}: {error.Message}"));
+            }
         }
     }
 
     // Runs every operation within the stack, time and allocation limits. Only a PdfException is a valid failure.
-    private static Dictionary<string, PdfException?> RunAll(byte[] pdf, bool fromStream, string pattern)
+    private static Dictionary<string, PdfException?> RunAll(byte[] pdf, Func<byte[], PdfDocument> open, bool canWrite, string pattern)
     {
         var outcomes = new Dictionary<string, PdfException?>();
         string current = "Open";
@@ -317,17 +358,19 @@ internal static class HostileInputChecks
             try
             {
                 PdfDocument? document = null;
-                Measure("Open", () => document = fromStream ? PdfDocument.Open(new MemoryStream(pdf, writable: false)) : PdfDocument.Open(pdf));
+                Measure("Open", () => document = open(pdf));
                 using (document)
                     if (document is not null)
-                        foreach (var (name, run) in Operations) Measure(name, () => run(document));
+                        foreach (var (name, run) in Operations)
+                            if (canWrite || !IsWrite(name)) Measure(name, () => run(document));
             }
             catch (Exception error) { failure = ExceptionDispatchInfo.Capture(error); }
         }, StackBytes) { IsBackground = true };
         thread.Start();
         // A thread that never ends does not keep the process alive after this exception.
         if (!thread.Join(TimeLimit))
-            throw new TimeoutException($"{pattern}: {Volatile.Read(ref current)} did not finish within {TimeLimit.TotalSeconds} seconds.");
+            throw new TimeoutException($"{pattern}: all operations together did not finish within {TimeLimit.TotalSeconds} seconds. " +
+                $"{Volatile.Read(ref current)} was running.");
         failure?.Throw();
         return outcomes;
 

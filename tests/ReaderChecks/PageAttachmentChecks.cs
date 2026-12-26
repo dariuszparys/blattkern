@@ -52,10 +52,39 @@ internal static class PageAttachmentChecks
             Reject(() => broken.ListPageAttachments(), PdfErrorCode.MalformedPdf);
         }
 
+        CheckSameNames();
         CheckTree();
         CheckLimits();
         CheckUpdate(carrier);
         CheckIndependentFile(File.ReadAllBytes(Path.Combine(fixtures, "corpus", "files", "pdfbox-page-files.pdf")));
+    }
+
+    /// <summary>Two files may share a name. Only the handle identifies them, also after an update.</summary>
+    private static void CheckSameNames()
+    {
+        byte[] carrier = TestPdfFile.Build([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /AF [5 0 R 6 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /AF [6 0 R 5 0 R] >>",
+            "<< /Type /Filespec /F (run.csv) /EF << /F 7 0 R >> >>",
+            "<< /Type /Filespec /F (run.csv) /EF << /F 8 0 R >> >>",
+            TestPdfFile.Stream("first"), TestPdfFile.Stream("second")
+        ], "/ID [<abcd><abcd>]", "1.7");
+        using var pdf = PdfDocument.Open(carrier);
+        using var output = new MemoryStream();
+        using var content = new MemoryStream("new"u8.ToArray());
+        pdf.WriteWithAttachment(new PdfAttachmentRequest("new.csv", "text/csv", content, 3), output);
+        using var updated = PdfDocument.Open(output.ToArray());
+        foreach (var document in new[] { pdf, updated })
+        {
+            var pages = document.ListPageAttachments();
+            CheckPages(pages, "run.csv run.csv", "run.csv run.csv");
+            var (one, two) = (pages[0].Attachments, pages[1].Attachments);
+            Check(one[0].Handle != one[1].Handle && one[0].Handle == two[1].Handle && one[1].Handle == two[0].Handle,
+                "Files with the same name must keep their own handles.");
+            Check(Read(document, one[0]) == "first" && Read(document, one[1]) == "second", "Unexpected contents.");
+        }
     }
 
     /// <summary>Nested nodes keep page order, and their /AF is not inherited.</summary>

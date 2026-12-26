@@ -19,6 +19,8 @@ internal static class HostileInputChecks
     // One operation allocates about 300 MB here at most, when page contents grow up to their 64 MiB limit in a doubling
     // buffer. The patterns cost a reader without limits 0.9 to 3 GB.
     private const long AllocationLimit = 512L << 20;
+    // Nothing may be decoded behind an invalid zlib header. The bomb itself would stay below the general limit.
+    private const long BombAllocationLimit = 16L << 20;
     private const string Page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>";
 
     private static readonly (string Name, Action<PdfDocument> Run)[] Operations =
@@ -109,9 +111,10 @@ internal static class HostileInputChecks
         byte[] bomb = Compress(new byte[300_000_000]);
         byte[] headerless = [0, 0, .. bomb[2..]];
         Accept(File(null));
-        Refuse(File(headerless), PdfErrorCode.MalformedPdf, "Invalid FlateDecode data", "Open");
+        Refuse(BombAllocationLimit, File(headerless), PdfErrorCode.MalformedPdf, "Invalid FlateDecode data", "Open");
         Accept(WithAttachment("/Filter /FlateDecode", Compress("invoice"u8.ToArray())));
-        Refuse(WithAttachment("/Filter /FlateDecode", headerless), PdfErrorCode.MalformedPdf, "Invalid FlateDecode data", PayloadReads);
+        Refuse(BombAllocationLimit, WithAttachment("/Filter /FlateDecode", headerless), PdfErrorCode.MalformedPdf,
+            "Invalid FlateDecode data", PayloadReads);
         Refuse(WithAttachment("/Filter /FlateDecode", bomb), PdfErrorCode.LimitExceeded, "size limit", PayloadReads);
         Refuse(File(bomb), PdfErrorCode.MalformedPdf, "Excess cross-reference stream data", "Open");
     }
@@ -330,11 +333,14 @@ internal static class HostileInputChecks
     }
 
     // The named operations must report the refusal. The others may succeed when they don't reach the pattern.
-    private static void Refuse(byte[] pdf, PdfErrorCode code, string message, params string[] operations)
+    private static void Refuse(byte[] pdf, PdfErrorCode code, string message, params string[] operations) =>
+        Refuse(AllocationLimit, pdf, code, message, operations);
+
+    private static void Refuse(long allocationLimit, byte[] pdf, PdfErrorCode code, string message, params string[] operations)
     {
         foreach (var (open, canWrite) in Openings)
         {
-            var outcomes = RunAll(pdf, open, canWrite, $"PDF of {pdf.Length} bytes for '{message}'");
+            var outcomes = RunAll(pdf, open, canWrite, $"PDF of {pdf.Length} bytes for '{message}'", allocationLimit);
             foreach (string operation in operations.Where(name => canWrite || !IsWrite(name)))
             {
                 // A refusal to open the file ends the run before the operation.
@@ -348,7 +354,8 @@ internal static class HostileInputChecks
     }
 
     // Runs every operation within the stack, time and allocation limits. Only a PdfException is a valid failure.
-    private static Dictionary<string, PdfException?> RunAll(byte[] pdf, Func<byte[], PdfDocument> open, bool canWrite, string pattern)
+    private static Dictionary<string, PdfException?> RunAll(byte[] pdf, Func<byte[], PdfDocument> open, bool canWrite, string pattern,
+        long allocationLimit = AllocationLimit)
     {
         var outcomes = new Dictionary<string, PdfException?>();
         string current = "Open";
@@ -382,7 +389,7 @@ internal static class HostileInputChecks
             try { operation(); }
             catch (PdfException error) { refusal = error; }
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            if (allocated > AllocationLimit)
+            if (allocated > allocationLimit)
                 throw new InvalidDataException($"{pattern}: {name} allocated {allocated} bytes.");
             outcomes.Add(name, refusal);
         }

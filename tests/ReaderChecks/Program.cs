@@ -63,6 +63,7 @@ IndirectNameChecks.Run();
 DirectAttachmentChecks.Run(args[0]);
 PageAttachmentChecks.Run(args[0]);
 ParserLimitChecks.Run(args[0]);
+HostileInputChecks.Run();
 CarrierRepairChecks.Run();
 CarrierFontChecks.Run(args[0]);
 CarrierWidthChecks.Run(args[0]);

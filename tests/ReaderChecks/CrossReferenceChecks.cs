@@ -73,6 +73,51 @@ internal static class CrossReferenceChecks
         string alias = Encoding.Latin1.GetString(TestPdfFile.Revise(Bytes(original), 19, "null"));
         Reject(Bytes(alias.Replace(revisedRow, originalRow)));
         Reject(Bytes(alias.Replace(revisedRow, FormattableString.Invariant($"{offset - 1:D10} 00000 n"))));
+
+        CheckMissingZero();
+    }
+
+    /// <summary>The first cross-reference stream may omit its own row and the row for object zero, but no other.</summary>
+    private static void CheckMissingZero()
+    {
+        string body = Encoding.Latin1.GetString(TestPdfFile.Build([
+            "null",
+            "<< /Type /Catalog /Pages 3 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [4 0 R] >>",
+            "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 200 200] /Resources << >> >>"
+        ], version: "1.7"));
+        body = body[..body.IndexOf("xref\n", StringComparison.Ordinal)];
+
+        // Rows cover the objects from first to last. The stream itself is object 5.
+        byte[] File(int first, int last, string? index = null, int size = 6, string header = "5 0 obj", int shift = 0)
+        {
+            var rows = new StringBuilder();
+            for (int number = first; number <= last; number++)
+            {
+                int row = number == 0 ? 0 : body.IndexOf($"{number} 0 obj", StringComparison.Ordinal);
+                rows.Append(number == 0 ? '\0' : '\u0001').Append((char)(row >> 8)).Append((char)(row & 255));
+            }
+            index ??= $"{first} {last - first + 1}";
+            return Encoding.Latin1.GetBytes($"{body}{header}\n<< /Type /XRef /Size {size} /Root 2 0 R /W [1 2 0] " +
+                $"/Index [{index}] /Length {rows.Length} >>\nstream\n{rows}\nendstream\nendobj\n" +
+                $"startxref\n{body.Length + shift}\n%%EOF\n");
+        }
+
+        CheckUpdate(File(0, 4));
+        CheckUpdate(File(1, 4));
+        Reject(File(2, 4)); // Object 1 is missing too.
+        Reject(File(1, 3)); // Object 4 is missing too.
+        Reject(File(1, 4, "1 2 3 2"));
+        Reject(File(1, 4, size: 7));
+        Reject(File(1, 4, header: "4 0 obj"));
+        Reject(File(1, 4, header: "5 1 obj"));
+        Reject(File(1, 4, shift: -1));
+
+        // A later revision cannot give the missing number to a different object.
+        byte[] Revise(int number) => Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(
+            TestPdfFile.Revise(File(1, 4), number, "null")).Replace("/Root 1 0 R", "/Root 2 0 R"));
+        CheckUpdate(Revise(1));
+        Reject(Revise(5));
     }
 
     private static void CheckUpdate(byte[] input, string key = "0-test.txt")

@@ -124,7 +124,8 @@ internal sealed class PdfIndex
             {
                 if (!linearizedMain && next == null && stream.Generation == 0 && stream.Number == size - 1 &&
                     section.Trailer.Entries.GetValueOrDefault("Index") is PdfArray
-                        { Items: [PdfInteger { Value: 0 }, PdfInteger count] } && count.Value == stream.Number)
+                        { Items: [PdfInteger { Value: 0 or 1 } first, PdfInteger count] } &&
+                    first.Value + count.Value == stream.Number)
                     AddOmittedStreamEntry(section, stream, offset, syntax, ref entryBudget);
                 CheckStreamIdentity(stream, offset, section.Entries, unindexedStreams, syntax);
             }
@@ -385,8 +386,9 @@ internal sealed class PdfIndex
         remainingEntries -= (int)count;
     }
 
-    // veraPDF Test Builder indexes [0 N] and writes object N at the exact section pointer.
-    // Account for that one missing row in its original revision, even after an append.
+    // veraPDF Test Builder writes object N at the exact section pointer, but indexes only [0 N] or,
+    // without object zero, [1 N-1]. Nothing resolves through object zero, so its row can stay absent.
+    // Account for the stream's own missing row in its original revision, even after an append.
     private void AddOmittedStreamEntry(Section section, PdfRef stream, long offset, PdfSyntax syntax, ref int remaining)
     {
         ChargeEntries(1, ref remaining);

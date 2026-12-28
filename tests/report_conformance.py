@@ -32,7 +32,7 @@ def validate(checks, report):
                              VERAPDF_IMAGE, "--flavour", "3b", "--format", "xml", *expected], capture_output=True)
     report.write_bytes(result.stdout)
     controls = sum(map(bool, expected.values()))
-    if result.returncode not in (0, 1):
+    if result.returncode not in (0, 1) or not result.stdout:
         raise RuntimeError(f"Unexpected veraPDF exit {result.returncode} for {report}: {result.stderr!r}")
     root = ET.fromstring(result.stdout)
     jobs = root.findall("jobs/job")
@@ -40,8 +40,10 @@ def validate(checks, report):
     if sorted(names) != sorted(expected):
         raise ValueError(f"Unexpected inputs in {report}: {names}")
     for name, job in zip(names, jobs, strict=True):
-        [validation] = job.findall("validationReport")
-        details = validation.find("details")
+        validation = job.find("validationReport")
+        details = None if validation is None else validation.find("details")
+        if details is None:
+            raise ValueError(f"No validation of {name} in {report}: {result.stderr!r}")
         failures = [(r.get("clause"), r.get("testNumber"), r.get("status")) for r in details.findall("rule")]
         if (validation.get("jobEndStatus") != "normal"
                 or validation.get("profileName") != "PDF/A-3b validation profile"
@@ -57,7 +59,7 @@ def validate(checks, report):
             or counts.get("failedJobs") != "0"
             or counts.get("compliant") != str(len(expected) - controls) or counts.get("nonCompliant") != str(controls)
             or any(summary.get(k) != "0" for k in ("failedToParse", "encrypted", "outOfMemory", "veraExceptions"))):
-        raise ValueError(f"Incomplete or unexpected validation in {report}")
+        raise ValueError(f"Incomplete or unexpected validation in {report}: {result.stderr!r}")
 
 
 def check_archive(pdf, expected, files=FILES):
@@ -219,7 +221,10 @@ def main(output):
     checks = []
 
     def queue(pdf, failures=()):
-        """Record a finished PDF for the veraPDF run at the end. Starting veraPDF once per file dominated this check."""
+        """Record a finished PDF for the veraPDF run at the end. Starting veraPDF once per file dominated this check.
+
+        If an earlier check fails, veraPDF does not run. CI still uploads the PDFs.
+        """
         checks.append((pdf, sha(pdf.read_bytes()), list(failures)))
 
     example = ["dotnet", "run", "--project", "examples/FlowReport", "-c", "Release", "--no-build", "--"]

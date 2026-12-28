@@ -172,6 +172,11 @@ internal static class BatchAttachmentChecks
                 bool data = file.DisplayName.EndsWith(".csv", StringComparison.Ordinal);
                 Check(file.Relationship == (data ? "Data" : "Supplement") && file.MediaType == (data ? "text/csv" : "text/plain") &&
                     Text(pdf, file) == "content of " + file.DisplayName, "Expected each file's own role, type and content.");
+                // Each set has two files, dated 14 and 15 May. Only a conversion records the offset. Other updates write UTC.
+                var modified = new DateTimeOffset(2026, 5, 14 + Array.IndexOf(names, file.DisplayName) % 2, 9, 30, 0, TimeSpan.FromHours(2));
+                Check(file.Description == "about " + file.DisplayName && file.CreationTime is null &&
+                    file.ModificationTime is { } time &&
+                    time.EqualsExact(Array.IndexOf(names, file.DisplayName) < 2 ? modified : modified.ToUniversalTime()), "Expected each file's own description and date.");
             }
             Check(AssociationOrder(pdf, files).SequenceEqual(names), "Expected associations in request order.");
         }

@@ -198,11 +198,15 @@ public sealed partial class PdfDocument
                 Relationship = document.OptionalName(file, "AFRelationship", syntax),
                 MediaType = metadata.MediaType,
                 DeclaredSize = metadata.DeclaredSize,
+                Description = document.ReadableText(file, "Desc", syntax),
+                CreationTime = metadata.CreationTime,
+                ModificationTime = metadata.ModificationTime,
             };
         }
 
         // Listing and linked updates inspect only stream headers. Extraction validates the data.
-        public (string? MediaType, long? DeclaredSize) ReadEmbeddedMetadata(PdfDictionary streams)
+        public (string? MediaType, long? DeclaredSize, DateTimeOffset? CreationTime, DateTimeOffset? ModificationTime)
+            ReadEmbeddedMetadata(PdfDictionary streams)
         {
             var standard = OptionalRef(streams, "F");
             var unicode = OptionalRef(streams, "UF");
@@ -214,12 +218,14 @@ public sealed partial class PdfDocument
             if (target.StreamOffset is null || target.Value is not PdfDictionary header)
                 throw Malformed("Embedded-file reference does not identify a stream.");
             var mediaType = document.OptionalName(header, "Subtype", syntax);
+            if (Entry(header, "Params") is not { } entry) return (mediaType, null, null, null);
+            var parameters = document.Dictionary(entry, syntax);
             long? declaredSize = null;
-            if (Entry(header, "Params") is { } parameters &&
-                Entry(document.Dictionary(parameters, syntax), "Size") is { } size)
+            if (Entry(parameters, "Size") is { } size)
                 declaredSize = document.Value(size, syntax) is PdfInteger { Value: >= 0 } integer
                     ? integer.Value : throw Malformed("Invalid declared embedded-file size.");
-            return (mediaType, declaredSize);
+            return (mediaType, declaredSize, ParseDate(document.ReadableText(parameters, "CreationDate", syntax)),
+                ParseDate(document.ReadableText(parameters, "ModDate", syntax)));
         }
 
         private Candidate Register(PdfValue reference)

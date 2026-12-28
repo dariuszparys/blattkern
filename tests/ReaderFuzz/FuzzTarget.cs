@@ -137,6 +137,8 @@ internal static class FuzzTarget
         if (before.DisplayName != after.DisplayName || before.FileName != after.FileName ||
             before.UnicodeFileName != after.UnicodeFileName || before.Relationship != after.Relationship ||
             before.MediaType != after.MediaType || before.DeclaredSize != after.DeclaredSize ||
+            before.Description != after.Description || before.CreationTime != after.CreationTime ||
+            before.ModificationTime != after.ModificationTime ||
             before.Sources != after.Sources || before.NameTreeKeys.Count != after.NameTreeKeys.Count) return false;
         // Inserting a key can shift a key's absolute position while preserving the original traversal order.
         for (int i = 0; i < before.NameTreeKeys.Count; i++)

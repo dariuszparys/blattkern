@@ -102,7 +102,24 @@ ReadOnlyMemory<byte> xml = pdf.ReadAttachment(invoice.Handle);
 
 `PdfDocument.Open` accepts a path, a `ReadOnlyMemory<byte>` or a seekable stream. Keep the source unchanged while the document is open, and use each document on one thread at a time. `CopyAttachmentTo` writes decoded bytes to a destination as they become available. If decoding fails or is cancelled, the destination may contain a prefix of the payload.
 
-`ListAttachments` walks the catalog's EmbeddedFiles name tree in key order, then its `/AF` array. Each direct dictionary has its own handle, even when two files share a name and embedded stream. An indirect file specification registered in both places has one handle, and `Sources` says where it was found. `ListAttachments` reads the MIME type and declared size from the embedded stream header when available. `ListFileSpecifications` also lists specifications without embedded data. It returns the filenames and AF relationship and leaves `MediaType` and `DeclaredSize` unset. `ReadEmbeddedFile` returns null for a specification without a payload.
+`ListAttachments` walks the catalog's EmbeddedFiles name tree in key order, then its `/AF` array. Each direct dictionary has its own handle, even when two files share a name and embedded stream. An indirect file specification registered in both places has one handle, and `Sources` says where it was found. `ListAttachments` reads the MIME type, declared size and dates from the embedded stream header when available. `ListFileSpecifications` also lists specifications without embedded data. It returns the filenames, AF relationship and description and leaves `MediaType`, `DeclaredSize`, `CreationTime` and `ModificationTime` unset. `ReadEmbeddedFile` returns null for a specification without a payload.
+
+### Tell files with the same name apart
+
+Two attachments can have the same name. Show the reader what the PDF records about each one, then extract the chosen file by its handle.
+
+```csharp
+using var report = PdfDocument.Open("report.pdf");
+foreach (var file in report.ListAttachments().Where(a => a.DisplayName == "flow.csv"))
+    Console.WriteLine($"{file.Description ?? "no description"}, {file.Relationship ?? "no role"}, " +
+        $"modified {file.ModificationTime?.ToString("yyyy-MM-dd HH:mm zzz") ?? "unknown"}");
+```
+
+- `Description` comes from the file specification, `CreationTime` and `ModificationTime` from the embedded file. `ListPageAttachments` returns the same values.
+- A missing value is null. A description that is not a text string and an invalid date are null too, and the file stays available.
+- Dates keep their recorded offset. A date without a time zone gets a zero offset, as in `ReadInformation`.
+- Blattkern records the offset of a request's `ModificationTime` when it converts a report with `Conversion`. Other updates write the same instant in UTC.
+- The values are claims by the program that wrote the PDF. Blattkern does not verify them.
 
 ### List the files that belong to a page
 

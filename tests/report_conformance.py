@@ -32,31 +32,32 @@ def validate(checks, report):
                              VERAPDF_IMAGE, "--flavour", "3b", "--format", "xml", *expected], capture_output=True)
     report.write_bytes(result.stdout)
     controls = sum(map(bool, expected.values()))
-    if result.returncode != int(controls > 0):
+    if result.returncode not in (0, 1):
         raise RuntimeError(f"Unexpected veraPDF exit {result.returncode} for {report}: {result.stderr!r}")
     root = ET.fromstring(result.stdout)
-    summary = root.find("batchSummary")
-    counts = summary.find("validationReports")
-    if (summary.get("totalJobs") != str(len(expected)) or counts.get("failedJobs") != "0"
-            or counts.get("compliant") != str(len(expected) - controls) or counts.get("nonCompliant") != str(controls)
-            or any(summary.get(k) != "0" for k in ("failedToParse", "encrypted", "outOfMemory", "veraExceptions"))):
-        raise ValueError(f"Incomplete or unexpected validation in {report}")
     jobs = root.findall("jobs/job")
     names = [job.findtext("item/name") for job in jobs]
     if sorted(names) != sorted(expected):
         raise ValueError(f"Unexpected inputs in {report}: {names}")
     for name, job in zip(names, jobs, strict=True):
         [validation] = job.findall("validationReport")
-        if (validation.get("jobEndStatus") != "normal"
-                or validation.get("profileName") != "PDF/A-3b validation profile"
-                or validation.get("isCompliant") != str(not expected[name]).lower()):
-            raise ValueError(f"Incomplete or unexpected validation of {name} in {report}")
         details = validation.find("details")
         failures = [(r.get("clause"), r.get("testNumber"), r.get("status")) for r in details.findall("rule")]
-        if (int(details.get("passedChecks")) <= 0 or int(details.get("failedRules")) != len(expected[name])
+        if (validation.get("jobEndStatus") != "normal"
+                or validation.get("profileName") != "PDF/A-3b validation profile"
+                or validation.get("isCompliant") != str(not expected[name]).lower()
+                or int(details.get("passedChecks")) <= 0 or int(details.get("failedRules")) != len(expected[name])
                 or failures != expected[name]):
-            raise ValueError(f"Unexpected rules for {name} in {report}: {failures}")
+            raise ValueError(f"Incomplete or unexpected validation of {name} in {report}, failed rules: {failures}")
         print(f"{Path(name).stem} verified, failed rules: {failures}", flush=True)
+    # Check the totals last, so that an unexpected verdict above names its file and rules.
+    summary = root.find("batchSummary")
+    counts = summary.find("validationReports")
+    if (result.returncode != int(controls > 0) or summary.get("totalJobs") != str(len(expected))
+            or counts.get("failedJobs") != "0"
+            or counts.get("compliant") != str(len(expected) - controls) or counts.get("nonCompliant") != str(controls)
+            or any(summary.get(k) != "0" for k in ("failedToParse", "encrypted", "outOfMemory", "veraExceptions"))):
+        raise ValueError(f"Incomplete or unexpected validation in {report}")
 
 
 def check_archive(pdf, expected, files=FILES):

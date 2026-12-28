@@ -111,7 +111,7 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 tests/report_conformance.py artifacts/report-checks
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && runner.os == 'Linux' && hashFiles('artifacts/report-checks/**/*.xml') != ''
+        if: always() && runner.os == 'Linux' && hashFiles('artifacts/report-checks/**/*.pdf') != ''
         with:
           name: Blattkern-report-validation
           path: artifacts/report-checks/

@@ -224,6 +224,16 @@ public sealed partial class PdfDocument : IDisposable
             ? Value(value, syntax) as PdfString ?? throw Malformed("Invalid Filespec filename.")
             : null;
 
+    // Descriptions and dates only help a person choose a file. A damaged or oversized one must not hide the file,
+    // but an operation that has used up its budget still fails.
+    private string? ReadableText(PdfDictionary dict, string key, PdfSyntax syntax)
+    {
+        if (dict.Entries.GetValueOrDefault(key) is not { } value) return null;
+        try { return Value(value, syntax) is PdfString text ? DecodeTextString(text.Bytes) : null; }
+        catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature ||
+            error.Code is PdfErrorCode.LimitExceeded && !syntax.IsExhausted) { return null; }
+    }
+
     private static PdfRef? OptionalRef(PdfDictionary dict, string key) => dict.Entries.GetValueOrDefault(key) switch
     {
         null or PdfNull => null,

@@ -137,12 +137,18 @@ internal static class FuzzTarget
         if (before.DisplayName != after.DisplayName || before.FileName != after.FileName ||
             before.UnicodeFileName != after.UnicodeFileName || before.Relationship != after.Relationship ||
             before.MediaType != after.MediaType || before.DeclaredSize != after.DeclaredSize ||
+            before.Description != after.Description || !SameDate(before.CreationTime, after.CreationTime) ||
+            !SameDate(before.ModificationTime, after.ModificationTime) ||
             before.Sources != after.Sources || before.NameTreeKeys.Count != after.NameTreeKeys.Count) return false;
         // Inserting a key can shift a key's absolute position while preserving the original traversal order.
         for (int i = 0; i < before.NameTreeKeys.Count; i++)
             if (!before.NameTreeKeys[i].Bytes.Span.SequenceEqual(after.NameTreeKeys[i].Bytes.Span)) return false;
         return true;
     }
+
+    // The != operator would ignore a changed offset.
+    private static bool SameDate(DateTimeOffset? before, DateTimeOffset? after) =>
+        before is { } b && after is { } a ? b.EqualsExact(a) : before.HasValue == after.HasValue;
 
     private static int Stage(int stage, FuzzTally tally, Action operation)
     {

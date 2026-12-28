@@ -116,7 +116,7 @@ foreach (var file in report.ListAttachments().Where(a => a.DisplayName == "flow.
 ```
 
 - `Description` comes from the file specification, `CreationTime` and `ModificationTime` from the embedded file. `ListPageAttachments` returns the same values.
-- A missing value is null. A description that is not a text string and an invalid date are null too, and the file stays available.
+- A missing value is null. A description that is not a text string, one longer than 1 MiB and an invalid date are null too, and the file stays available. Invalid characters in a description become U+FFFD, as in `ReadInformation`.
 - Dates keep their recorded offset. A date without a time zone gets a zero offset, as in `ReadInformation`.
 - Blattkern records the offset of a request's `ModificationTime` when it converts a report with `Conversion`. Other updates write the same instant in UTC.
 - The values are claims by the program that wrote the PDF. Blattkern does not verify them.

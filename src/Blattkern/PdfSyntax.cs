@@ -49,8 +49,12 @@ internal sealed class PdfSyntax : IDisposable
         public int Values = values;
         public long EncodedBytes = 512L << 20;
         public long DecodedBytes = 256L << 20;
+        public bool Exhausted;
         public readonly HashSet<PdfRef> References = [];
     }
+
+    /// <summary>The operation has used up its budget, as opposed to a single object that exceeds its own limit.</summary>
+    internal bool IsExhausted => budget.Exhausted;
 
     internal readonly record struct RemainingBudget(long SyntaxBytes, int Values, long EncodedBytes, long DecodedBytes);
     internal RemainingBudget Remaining => new(budget.SyntaxBytes, budget.Values, budget.EncodedBytes, budget.DecodedBytes);
@@ -129,21 +133,21 @@ internal sealed class PdfSyntax : IDisposable
     internal void ChargeWorkItem()
     {
         if (budget.Values == 0)
-            throw Limit("Operation exceeds the total parsed value and operator limit");
+            throw Exhausted("Operation exceeds the total parsed value and operator limit");
         budget.Values--;
     }
 
     internal void ChargeEncoded(long bytes)
     {
         if (bytes < 0 || bytes > budget.EncodedBytes)
-            throw Limit("Encoded stream data exceeds the operation limit");
+            throw Exhausted("Encoded stream data exceeds the operation limit");
         budget.EncodedBytes -= bytes;
     }
 
     internal void CheckDecodedBudget(long bytes)
     {
         if (bytes < 0 || bytes > budget.DecodedBytes)
-            throw Limit("Decoded data exceeds the operation limit");
+            throw Exhausted("Decoded data exceeds the operation limit");
     }
 
     internal void ChargeDecoded(long bytes)
@@ -668,7 +672,7 @@ internal sealed class PdfSyntax : IDisposable
     private void Advance()
     {
         if (budget.SyntaxBytes == 0)
-            throw Limit("Operation exceeds the total syntax byte limit");
+            throw Exhausted("Operation exceeds the total syntax byte limit");
         budget.SyntaxBytes--;
         position++;
         if ((position & 8191) == 0)
@@ -713,6 +717,12 @@ internal sealed class PdfSyntax : IDisposable
 
     private PdfException Malformed(string detail, long? offset = null) =>
         new(PdfErrorCode.MalformedPdf, $"{detail} at byte {offset ?? position}.");
+
+    private PdfException Exhausted(string detail)
+    {
+        budget.Exhausted = true;
+        return Limit(detail);
+    }
 
     private PdfException Limit(string detail) =>
         new(PdfErrorCode.LimitExceeded, $"{detail} at byte {position}.");

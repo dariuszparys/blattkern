@@ -58,6 +58,7 @@ internal static class AttachmentDetailChecks
                      ("/Desc <FEFF0050007200FC00660075006E0067>", "Prüfung"),
                      ("/Desc <EFBBBF5072C3BC66756E67>", "Prüfung"),
                      ("/Desc <5072FC66756E67A0>", "Prüfung€"),
+                     ("/Desc <FEFF0041D800>", "A\uFFFD"),
                  })
             Check(Single(entry, "").Description == expected, $"Unexpected description for {entry}.");
     }
@@ -82,25 +83,42 @@ internal static class AttachmentDetailChecks
             Check(file is { DisplayName: "data.csv", DeclaredSize: 4, Description: null, CreationTime: null, ModificationTime: null },
                 $"Expected a file without details for {damaged}.");
         }
+        // Each object exceeds a limit for a single object: string size, nested parentheses and nested arrays.
+        foreach (string oversized in new[] { $"({new string('x', (1 << 20) + 1)})", new string('(', 70) + new string(')', 70),
+                     new string('[', 70) + new string(']', 70) })
+            Check(Single("/Desc 7 0 R", "/Params << /ModDate 7 0 R /CreationDate 7 0 R >>", oversized) is
+                { Description: null, CreationTime: null, ModificationTime: null }, "Expected a file without oversized details.");
+        // The descriptions add up to more than one operation may parse. That must not look like missing descriptions.
+        using (var pdf = PdfDocument.Open(Carrier("/Desc 7 0 R", "", $"({new string('x', 1 << 20)})", copies: 80)))
+        {
+            PdfErrorCode? code = null;
+            try { pdf.ListAttachments(); }
+            catch (PdfException error) { code = error.Code; }
+            Check(code == PdfErrorCode.LimitExceeded, "Expected the operation limit.");
+        }
         foreach (string invalid in new[] { "yesterday", "D:20261314", "D:20260230", "D:20260514093000+99'00'", "" })
             Check(Single("", $"/Params << /ModDate ({invalid}) /CreationDate (D:2026) >>") is
                 { ModificationTime: null, CreationTime.Year: 2026 }, $"Expected no date for '{invalid}'.");
     }
 
-    private static PdfAttachment Single(string specification, string header)
+    private static PdfAttachment Single(string specification, string header, string detail = "null")
     {
-        using var pdf = PdfDocument.Open(TestPdfFile.Build([
-            "<< /Type /Catalog /Pages 2 0 R /AF [4 0 R] >>",
-            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-            "<< /Type /Page /Parent 2 0 R >>",
-            $"<< /Type /Filespec /F (data.csv) {specification} /EF << /F 5 0 R >> >>",
-            File("data", header),
-            "6 0 R"
-        ], version: "1.7"));
+        using var pdf = PdfDocument.Open(Carrier(specification, header, detail));
         var file = pdf.ListAttachments().Single();
         Check(pdf.ReadAttachment(file.Handle).Span.SequenceEqual("data"u8), "The file must stay available.");
         return file;
     }
+
+    // Each copy is a direct specification, so it is a separate attachment.
+    private static byte[] Carrier(string specification, string header, string detail, int copies = 1) => TestPdfFile.Build([
+        "<< /Type /Catalog /Pages 2 0 R /AF 4 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R >>",
+        $"[{string.Join(' ', Enumerable.Repeat($"<< /Type /Filespec /F (data.csv) {specification} /EF << /F 5 0 R >> >>", copies))}]",
+        File("data", header),
+        "6 0 R",
+        detail
+    ], version: "1.7");
 
     private static string File(string content, string header) => string.Create(CultureInfo.InvariantCulture,
         $"<< /Type /EmbeddedFile /Length {content.Length} {header} >>\nstream\n{content}\nendstream");

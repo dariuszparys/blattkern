@@ -22,12 +22,12 @@ public sealed record PdfAttachment(PdfAttachmentHandle Handle, string DisplayNam
     public string? Relationship { get; internal init; }
     public string? MediaType { get; internal init; }
     public long? DeclaredSize { get; internal init; }
-    /// <summary>The Filespec description. Null if it is missing or not a text string.</summary>
+    /// <summary>The Filespec description. Null if it is missing, not a text string or too large.</summary>
     public string? Description { get; internal init; }
-    /// <summary>When the file was created, according to the PDF. Null if the date is missing or invalid.</summary>
+    /// <summary>When the file was created, according to the PDF. Null if the date is missing, invalid or too large.</summary>
     /// <remarks>A date without a time zone has a zero offset. ListFileSpecifications does not read it.</remarks>
     public DateTimeOffset? CreationTime { get; internal init; }
-    /// <summary>When the file was last modified, according to the PDF. Null if the date is missing or invalid.</summary>
+    /// <summary>When the file was last modified, according to the PDF. Null if the date is missing, invalid or too large.</summary>
     /// <remarks>A date without a time zone has a zero offset. ListFileSpecifications does not read it.</remarks>
     public DateTimeOffset? ModificationTime { get; internal init; }
 }

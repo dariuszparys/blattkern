@@ -32,7 +32,7 @@ verapdf --flavour 3b --format text artifacts/flow/complete.pdf
 
 ## Independent checks
 
-After `dotnet build Blattkern.slnx -c Release`, run `python3 tests/report_conformance.py artifacts/report-checks` with Docker, qpdf and Poppler. This runs the example in a fresh directory, checks all three reports against the original text and rendered page, and compares the embedded files and colour profile with the inputs. The pinned veraPDF container checks each report. A copy with only the XMP part number changed to 2 must fail [rule 6.6.4-2](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-664-2). Each XML report records the SHA-256 of the PDF in its input filename.
+After `dotnet build Blattkern.slnx -c Release`, run `python3 tests/report_conformance.py artifacts/report-checks` with Docker, qpdf and Poppler. This runs the example in a fresh directory, checks all three reports against the original text and rendered page, and compares the embedded files and colour profile with the inputs. The pinned veraPDF container checks each report. A copy with only the XMP part number changed to 2 must fail [rule 6.6.4-2](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-664-2). The XML report records the SHA-256 of each PDF in its input filename.
 
 ## Inputs
 

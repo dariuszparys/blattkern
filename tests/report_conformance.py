@@ -18,35 +18,48 @@ FILES = {
 CONVERTED = {**FILES, "method.txt": ("/Supplement", "/text/plain", "D:20260401080000+00'00'")}
 
 
-def validate(pdf, control=False):
-    # Include the hash in both the saved report filename and veraPDF's input name.
-    name = f"{pdf.stem}-{sha(pdf.read_bytes())}"
-    target = f"/data/{name}.pdf"
-    result = subprocess.run(["docker", "run", "--rm", "--network", "none", "--platform", "linux/amd64",
-                             "--mount", f"type=bind,source={pdf},target={target},readonly", VERAPDF_IMAGE,
-                             "--flavour", "3b", "--format", "xml", target], capture_output=True)
-    report = pdf.with_name(name + ".xml")
+def validate(checks, report):
+    """Validate all PDFs in one veraPDF run. Each check holds a PDF, its SHA-256 and the rule failures it must have."""
+    mounts, expected = [], {}
+    for pdf, digest, failures in checks:
+        assert sha(pdf.read_bytes()) == digest, (pdf, "changed after its other checks")
+        # Include the hash in veraPDF's input name, so that the saved report identifies the exact file.
+        target = f"/data/{pdf.stem}-{digest}.pdf"
+        assert target not in expected, target
+        expected[target] = failures
+        mounts += ["--mount", f"type=bind,source={pdf},target={target},readonly"]
+    result = subprocess.run(["docker", "run", "--rm", "--network", "none", "--platform", "linux/amd64", *mounts,
+                             VERAPDF_IMAGE, "--flavour", "3b", "--format", "xml", *expected], capture_output=True)
     report.write_bytes(result.stdout)
-    if result.returncode != int(control):
+    controls = sum(map(bool, expected.values()))
+    if result.returncode not in (0, 1) or not result.stdout:
         raise RuntimeError(f"Unexpected veraPDF exit {result.returncode} for {report}: {result.stderr!r}")
     root = ET.fromstring(result.stdout)
-    [job] = root.findall("jobs/job")
-    [validation] = job.findall("validationReport")
+    jobs = root.findall("jobs/job")
+    names = [job.findtext("item/name") for job in jobs]
+    if sorted(names) != sorted(expected):
+        raise ValueError(f"Unexpected inputs in {report}: {names}")
+    for name, job in zip(names, jobs, strict=True):
+        validation = job.find("validationReport")
+        details = None if validation is None else validation.find("details")
+        if details is None:
+            raise ValueError(f"No validation of {name} in {report}: {result.stderr!r}")
+        failures = [(r.get("clause"), r.get("testNumber"), r.get("status")) for r in details.findall("rule")]
+        if (validation.get("jobEndStatus") != "normal"
+                or validation.get("profileName") != "PDF/A-3b validation profile"
+                or validation.get("isCompliant") != str(not expected[name]).lower()
+                or int(details.get("passedChecks")) <= 0 or int(details.get("failedRules")) != len(expected[name])
+                or failures != expected[name]):
+            raise ValueError(f"Incomplete or unexpected validation of {name} in {report}, failed rules: {failures}")
+        print(f"{Path(name).stem} verified, failed rules: {failures}", flush=True)
+    # Check the totals last, so that an unexpected verdict above names its file and rules.
     summary = root.find("batchSummary")
     counts = summary.find("validationReports")
-    if (job.findtext("item/name") != target or validation.get("jobEndStatus") != "normal"
-            or validation.get("profileName") != "PDF/A-3b validation profile"
-            or validation.get("isCompliant") != str(not control).lower()
-            or summary.get("totalJobs") != "1" or counts.get("failedJobs") != "0"
-            or counts.get("compliant") != str(int(not control)) or counts.get("nonCompliant") != str(int(control))
+    if (result.returncode != int(controls > 0) or summary.get("totalJobs") != str(len(expected))
+            or counts.get("failedJobs") != "0"
+            or counts.get("compliant") != str(len(expected) - controls) or counts.get("nonCompliant") != str(controls)
             or any(summary.get(k) != "0" for k in ("failedToParse", "encrypted", "outOfMemory", "veraExceptions"))):
-        raise ValueError(f"Incomplete or unexpected validation in {report}")
-    details = validation.find("details")
-    failures = [(r.get("clause"), r.get("testNumber"), r.get("status")) for r in details.findall("rule")]
-    if (int(details.get("passedChecks")) <= 0 or int(details.get("failedRules")) != int(control)
-            or failures != ([("6.6.4", "2", "failed")] if control else [])):
-        raise ValueError(f"Unexpected rules in {report}: {failures}")
-    print(f"{name} verified, failed rules: {failures}", flush=True)
+        raise ValueError(f"Incomplete or unexpected validation in {report}: {result.stderr!r}")
 
 
 def check_archive(pdf, expected, files=FILES):
@@ -91,7 +104,7 @@ def appearance(pdf):
     return text, pixels
 
 
-def check_page_links(directory):
+def check_page_links(directory, queue):
     """Compare each page's /AF array with the pages that PageLinkChecks.cs requested, using qpdf."""
     subprocess.run(["dotnet", "run", "--project", "tests/WriterChecks", "-c", "Release", "--no-build", "--",
                     "--write-page-links", FIXTURES, directory], cwd=ROOT, check=True)
@@ -102,7 +115,7 @@ def check_page_links(directory):
         pdf = directory / f"{name}.pdf"
         qpdf(pdf, "--check")
         assert page_files(pdf) == expected, (name, page_files(pdf))
-        validate(pdf)
+        queue(pdf)
 
     original = directory / "links-original.pdf"
     text = run("pdftotext", "-layout", original, "-")
@@ -131,7 +144,7 @@ def check_page_links(directory):
             assert file_bytes(pdf, file["preferredcontents"]) == ("content of " + key).encode()
 
 
-def check_pump_report(directory):
+def check_pump_report(directory, queue):
     """Recover each page's file from the example report with qpdf alone."""
     example = ["dotnet", "run", "--project", "examples/PumpReport", "-c", "Release", "--no-build", "--"]
     subprocess.run([*example, "create", directory], cwd=ROOT, check=True)
@@ -146,11 +159,11 @@ def check_pump_report(directory):
         assert printed in run("pdftotext", "-f", str(number), "-l", str(number), "-layout", pdf, "-"), printed
         result = run(*example, "read", pdf, str(number))
         assert b"recalculated " + printed in result, result
-    validate(pdf)
-    check_pump_failures(example, pdf)
+    queue(pdf)
+    check_pump_failures(example, pdf, queue)
 
 
-def check_pump_failures(example, pdf):
+def check_pump_failures(example, pdf, queue):
     """Edit the generated report, letting qpdf's fix-qdf repair stream lengths and offsets."""
     # PDF/A-3 requires a line break outside the data before each endstream (6.1.7.1).
     qdf = run("qpdf", "--qdf", "--deterministic-id", "--newline-before-endstream",
@@ -184,7 +197,7 @@ def check_pump_failures(example, pdf):
                        ("conflicting", result + b"\n" + overlay), ("duplicate", result + b"\n" + result)):
         reject(name, qdf.replace(result, line), "Page 2 needs one visible result in the expected position.")
     # An invisible result can contradict the visible one even in a conforming report.
-    validate(pdf.with_name("hidden-with-overlay.pdf"))
+    queue(pdf.with_name("hidden-with-overlay.pdf"))
 
 
 def page_files(pdf):
@@ -205,34 +218,44 @@ def main(output):
     directory = Path(tempfile.mkdtemp(dir=output))
     pages, data, report, complete, control = (
         directory / f"{name}.pdf" for name in ("pages", "data", "report", "complete", "part2"))
+    checks = []
+
+    def queue(pdf, failures=()):
+        """Record a finished PDF for the veraPDF run at the end. Starting veraPDF once per file dominated this check.
+
+        If an earlier check fails, veraPDF does not run. CI still uploads the PDFs.
+        """
+        checks.append((pdf, sha(pdf.read_bytes()), list(failures)))
+
     example = ["dotnet", "run", "--project", "examples/FlowReport", "-c", "Release", "--no-build", "--"]
     subprocess.run([*example, "create", directory], cwd=ROOT, check=True)
     original = appearance(pages)
     assert data.read_bytes().startswith(pages.read_bytes()) and appearance(data) == original
     packet = check_archive(data, ["flow.csv"])
-    validate(data)
+    queue(data)
 
     subprocess.run([*example, "append", directory], cwd=ROOT, check=True)
     final = report.read_bytes()
     assert final.startswith(data.read_bytes()) and appearance(report) == original
     assert check_archive(report, sorted(FILES)) == packet
-    validate(report)
+    queue(report)
 
     subprocess.run([*example, "complete", directory], cwd=ROOT, check=True)
     combined = complete.read_bytes()
     assert combined.startswith(pages.read_bytes()) and appearance(complete) == original
     assert combined.count(b"startxref") == data.read_bytes().count(b"startxref")
     assert check_archive(complete, sorted(FILES), CONVERTED) == packet
-    validate(complete)
+    queue(complete)
 
     # Change one byte in the actual catalog packet, keeping lengths, xref and all other bytes fixed.
     part = b'pdfaid:part="3"'
     assert final.count(packet) == packet.count(part) == 1
     control.write_bytes(final.replace(packet, packet.replace(part, b'pdfaid:part="2"')))
-    validate(control, control=True)
+    queue(control, [("6.6.4", "2", "failed")])
 
-    check_page_links(directory)
-    check_pump_report(directory)
+    check_page_links(directory, queue)
+    check_pump_report(directory, queue)
+    validate(checks, directory / "verapdf.xml")
 
 
 if __name__ == "__main__":

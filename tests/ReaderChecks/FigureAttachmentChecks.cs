@@ -61,7 +61,8 @@ internal static class FigureAttachmentChecks
             // The visible area is 90 by 180 points, from (5, 10) to (95, 190).
             string boxes = $"/MediaBox [0 0 100 200] /CropBox [5 10 95 190] /Rotate {rotation}";
             string figure = $"/Annots [<< /Subtype /Link {Box} /AF [6 0 R] >>]";
-            foreach (byte[] carrier in new[] { Carrier($"{figure} {boxes}", ""), Carrier($"{figure} /CropBox null /Rotate 12 0 R", "", boxes) })
+            // The second carrier inherits its boxes and has an indirect number in /Rect.
+            foreach (byte[] carrier in new[] { Carrier($"{figure} {boxes}", ""), Carrier($"{figure.Replace("[10", "[13 0 R")} /CropBox null /Rotate 12 0 R", "", boxes) })
             {
                 using var pdf = PdfDocument.Open(carrier);
                 Check(pdf.ListFigureAttachments().Single().Bounds == expected, $"Unexpected bounds at {rotation} degrees.");
@@ -76,10 +77,11 @@ internal static class FigureAttachmentChecks
     {
         foreach (string malformed in new[]
                  {
-                     "/Annots 6 0 R", "/Annots [42]", "/Annots [99 0 R]", "/Annots [10 0 R]", "/Annots (text)",
+                     "/Annots 6 0 R", "/Annots [42]", "/Annots [10 0 R]", "/Annots (text)",
                      $"/Annots [<< {Box} /AF 6 0 R >>]", $"/Annots [<< {Box} /AF [42] >>]", $"/Annots [<< {Box} /AF [99 0 R] >>]",
                      $"/Annots [<< {Box} /Subtype /FileAttachment /FS 42 >>]", "/Annots [<< /AF [6 0 R] >>]",
                      "/Annots [<< /Rect [1 2 3] /AF [6 0 R] >>]", "/Annots [<< /Rect [1 2 3 /A] /AF [6 0 R] >>]",
+                     "/Annots [<< /Rect [1 2 3 99 0 R] /AF [6 0 R] >>]",
                      $"/Rotate 45 /Annots [<< {Box} /AF [6 0 R] >>]", $"/MediaBox (none) /Annots [<< {Box} /AF [6 0 R] >>]"
                  })
         {
@@ -89,9 +91,11 @@ internal static class FigureAttachmentChecks
         }
 
         // Damage that no figure depends on does not matter. An unreadable title is missing, like an unreadable description.
-        using var unrelated = PdfDocument.Open(Carrier("/AF 42 /Rotate 45 /Annots [<< /Rect (none) /AF null >>]",
-            $"/Annots [<< {Box} /AF [6 0 R] /Contents 42 >>]"));
-        CheckFigures(unrelated.ListFigureAttachments(), "2 -: tree.csv");
+        // The first page also has a file outside the PDF and a reference to a deleted annotation.
+        using var unrelated = PdfDocument.Open(Carrier(
+            "/AF 42 /Rotate 45 /Annots [<< /Rect (none) /AF null >> << /Subtype /FileAttachment /FS 8 0 R >> 99 0 R 5 7 R]",
+            $"/Annots [<< {Box} /AF [6 0 R] /Contents 42 >> << {Box} /AF [6 0 R] /Contents ( ) /Subj (Flow) >> << {Box} /AF [6 0 R] /Subj () >>]"));
+        CheckFigures(unrelated.ListFigureAttachments(), "2 -: tree.csv", "2 Flow: tree.csv", "2 -: tree.csv");
     }
 
     private static void CheckLimits()
@@ -131,7 +135,7 @@ internal static class FigureAttachmentChecks
         "<< /Type /Filespec /F (outside.csv) >>",
         TestPdfFile.Stream("tree"), TestPdfFile.Stream("only"),
         $"[<< /Subtype /FileAttachment {Box} /FS << /Type /Filespec /F (direct.csv) /EF << /F 10 0 R >> >> /AF [7 0 R] >>]",
-        "null"
+        "null", "10"
     ], "/ID [<abcd><abcd>]", "1.7");
 
     private static void CheckFigures(IReadOnlyList<PdfFigureAttachments> figures, params string[] expected)

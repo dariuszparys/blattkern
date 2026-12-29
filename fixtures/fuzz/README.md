@@ -98,7 +98,7 @@ Run seed 1, cases 0 to 199999
 | `InspectPdfA3Carrier` | 33064 | 46539 | 2787 | 20 | 0 | 0 |
 | `WriteWithAttachment` | 44976 | 7352 | 8083 | 331 | 21668 | 0 |
 | `ListPageAttachments` | 55123 | 26909 | 20 | 358 | 0 | 0 |
-| `ListFigureAttachments` | 54575 | 27455 | 22 | 358 | 0 | 0 |
+| `ListFigureAttachments` | 54580 | 27450 | 22 | 358 | 0 | 0 |
 
 Decoded attachment bytes: 55492971. Page glyphs read: 12520848.
 Defects: 0

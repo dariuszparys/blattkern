@@ -149,12 +149,13 @@ foreach (var figure in report.ListFigureAttachments())
         Console.WriteLine($"Page {figure.PageNumber}, {figure.Title ?? "untitled"}: {file.DisplayName}");
 ```
 
-- An area counts if it is a file attachment annotation or any annotation with an `/AF` array, whichever program wrote it. Areas without embedded files are skipped.
+- An area counts if it is a file attachment annotation or any annotation with an `/AF` array, whichever program wrote it. Areas without embedded files and references to deleted annotations are skipped.
 - `Bounds` uses the displayed page coordinates of `ReadPageEvidence`, so you can compare it with the glyphs. It can extend beyond the page.
-- `Title` is the annotation's `/Contents`, otherwise its `/Subj`. It is null if neither is readable text.
+- `Title` is the annotation's `/Contents`, otherwise its `/Subj`. It is null if neither has readable text.
 - The file that a viewer opens comes first, followed by the `/AF` array. A repeated file on one annotation counts once.
 - Handles match those from `ListAttachments` and `ListPageAttachments`. `Sources` includes `Annotation`, and never `PageAf`.
-- A damaged annotation, `/AF` entry or rectangle of a linked area raises `MalformedPdf`. The other listings still work.
+- A damaged annotation, `/AF` entry or rectangle of a linked area raises `MalformedPdf`, and a file whose name Blattkern cannot decode raises `UnsupportedFeature`. The other listings still work.
+- The listing reads every annotation, including ordinary links. A document with many of them can raise `LimitExceeded`. Set a higher [`MaximumParsedValues`](#limits-and-errors), but the walk stops at 250,000 visits: page tree nodes, attachment keys, annotations and file references.
 - Links from page content, images and structure elements are not read.
 
 ## Append an attachment

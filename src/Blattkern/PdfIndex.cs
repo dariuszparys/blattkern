@@ -475,6 +475,11 @@ internal sealed class PdfIndex
             .OrderBy(pair => pair.Key)
             .Select(pair => new PdfRef(pair.Key, pair.Value.Kind == EntryKind.Direct ? pair.Value.Second : 0));
 
+    /// <summary>False for a free or absent object. PDF defines a reference to one as null.</summary>
+    internal bool IsDefined(PdfRef reference) => entries.TryGetValue(reference.Number, out var entry) &&
+        (entry.Kind == EntryKind.Direct ? entry.Second == reference.Generation
+            : entry.Kind == EntryKind.Compressed && reference.Generation == 0);
+
     internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null) =>
         Resolve(reference, syntax, entries, invalidSpacing);
 

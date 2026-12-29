@@ -54,15 +54,18 @@ public sealed partial class PdfDocument
                 foreach (var item in ArrayValue(value).Items)
                 {
                     ChargeVisits();
+                    // Editors can delete an annotation and leave its reference behind.
+                    if (item is PdfRef reference && !document.index.IsDefined(reference)) continue;
                     if (document.Value(item, syntax) is not (var target and not PdfNull)) continue;
                     var annotation = target as PdfDictionary ?? throw Malformed("Expected an annotation dictionary.");
                     var files = AnnotationFiles(annotation);
-                    if (files.Count == 0) continue;
+                    if (!files.Any(file => Entry(document.Dictionary(file.Reference, syntax), "EF") is not null)) continue;
                     // Read the page boxes only if a figure needs them.
                     geometry ??= PdfPageGeometry.Create(page.Inherited);
-                    var rectangle = Entry(annotation, "Rect") is { } rect ? document.Value(rect, syntax) : null;
+                    var rectangle = Entry(annotation, "Rect") is { } rect && document.Value(rect, syntax) is PdfArray { Items.Count: 4 } sides
+                        ? new PdfArray([.. sides.Items.Select(side => document.Value(side, syntax))]) : null;
                     figures.Add((number, geometry.Value.Display(PdfPageGeometry.Box(rectangle)),
-                        document.ReadableText(annotation, "Contents", syntax) ?? document.ReadableText(annotation, "Subj", syntax), files));
+                        Title(annotation, "Contents") ?? Title(annotation, "Subj"), files));
                 }
             });
             // Describe files after the walk, so that Sources includes every place that refers to them.
@@ -71,6 +74,9 @@ public sealed partial class PdfDocument
                 if (DescribeAll(files) is { Count: > 0 } attachments)
                     result.Add(new PdfFigureAttachments(page, bounds, title, attachments));
             return result.AsReadOnly();
+
+            string? Title(PdfDictionary annotation, string key) =>
+                document.ReadableText(annotation, key, syntax) is { } text && !string.IsNullOrWhiteSpace(text) ? text : null;
         }
 
         // Only a file attachment annotation defines /FS as its file. A plain name in /FS refers to a file outside the PDF.
@@ -79,7 +85,7 @@ public sealed partial class PdfDocument
             var files = new List<Candidate>();
             if (Entry(annotation, "FS") is { } file && document.OptionalName(annotation, "Subtype", syntax) == "FileAttachment" &&
                 document.Value(file, syntax) is not (PdfString or PdfNull))
-                files.Add(RegisterAssociated(file, PdfAttachmentSources.Annotation));
+                files.Add(RegisterAssociated(file, PdfAttachmentSources.Annotation, "Expected a Filespec in the file attachment annotation."));
             AddAssociated(annotation, PdfAttachmentSources.Annotation, files);
             return files;
         }
@@ -102,13 +108,16 @@ public sealed partial class PdfDocument
 
         private sealed record PageNode(PdfDocument Document, PdfSyntax Syntax, PdfDictionary Dictionary, PageNode? Parent)
         {
-            /// <summary>Resolves an inheritable entry. As in ReadPageEvidence, a null defers to the parent.</summary>
+            private readonly Dictionary<string, PdfValue?> inherited = [];
+
+            /// <summary>Resolves an inheritable entry once per node. As in ReadPageEvidence, a null defers to the parent.</summary>
             public PdfValue? Inherited(string key)
             {
-                for (var node = this; node is not null; node = node.Parent)
-                    if (Entry(node.Dictionary, key) is { } entry && Document.Value(entry, Syntax) is var value and not PdfNull)
-                        return value;
-                return null;
+                if (inherited.TryGetValue(key, out var known)) return known;
+                var value = Entry(Dictionary, key) is { } entry && Document.Value(entry, Syntax) is var own and not PdfNull
+                    ? own : Parent?.Inherited(key);
+                inherited.Add(key, value);
+                return value;
             }
         }
 
@@ -150,11 +159,11 @@ public sealed partial class PdfDocument
             }
         }
 
-        private Candidate RegisterAssociated(PdfValue item, PdfAttachmentSources source)
+        private Candidate RegisterAssociated(PdfValue item, PdfAttachmentSources source,
+            string error = "Expected a Filespec in the associated-files array.")
         {
             ChargeVisits();
-            if (item is not (PdfRef or PdfDictionary))
-                throw Malformed("Expected a Filespec in the associated-files array.");
+            if (item is not (PdfRef or PdfDictionary)) throw Malformed(error);
             var candidate = Register(item);
             candidate.Sources |= source;
             return candidate;

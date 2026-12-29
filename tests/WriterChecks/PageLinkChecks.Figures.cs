@@ -105,20 +105,14 @@ internal static partial class PageLinkChecks
         Check(!update.Contains("\n4 0 obj", StringComparison.Ordinal) && !update.Contains("\n8 0 obj", StringComparison.Ordinal) &&
               update.Contains("\n[15 0 R 7 0 R 9 0 R]\n", StringComparison.Ordinal), "Expected a private copy of the shared array.");
 
-        // Figures inside the old area go above it, in request order. The others go below everything.
-        PdfFigure[] nested = [new(1, new(10, 10, 20, 20)), new(1, new(5, 5, 25, 25)), new(1, new(11, 11, 12, 12)), new(1, new(15, 15, 21, 18))];
-        output = Write(carrier, [Request("new.csv") with { Figures = nested }]);
-        Check(Encoding.Latin1.GetString(output).Contains("\n[16 0 R 18 0 R 7 0 R 15 0 R 17 0 R 9 0 R]\n", StringComparison.Ordinal),
-            "Expected small areas above the ones that enclose them.");
-
         foreach (string empty in new[] { "", "/Annots null", "/Annots []", "/Annots 10 0 R" })
             CheckFigures(Write(FigureCarrier(empty, ""), [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }]), "1 [1 2 3 4] -: new.csv");
 
         // The signature check refuses every annotation it cannot read, on any page. Files can be damaged.
-        foreach (string malformed in new[] { "/Annots 7 0 R", "/Annots [42]", "/Annots [11 0 R]" })
+        foreach (string malformed in new[] { "/Annots 7 0 R", "/Annots [42]", "/Annots [10 0 R]" })
             Refuse<PdfException>(FigureCarrier("", malformed), [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }],
                 null, PdfErrorCode.ProtectedDocument);
-        foreach (string damaged in new[] { "/FS 8 0 R", "/FS (outside.csv)", "/AF 42", "/AF [42 10 0 R]", "/AF [<< /EF 42 >>]", "/AF 11 0 R", "/AF 6 0 R", "/Rect 42", "/Rect 6 0 R", "/Rect [1 2 3]" })
+        foreach (string damaged in new[] { "/FS 8 0 R", "/FS (outside.csv)", "/AF 42", "/AF [42 10 0 R]", "/AF [<< /EF 42 >>]", "/AF 10 0 R", "/AF 6 0 R" })
         {
             byte[] other = FigureCarrier($"/Annots [<< /Subtype /FileAttachment {damaged} >>]", "");
             CheckRevision(other, Write(other, [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }]));

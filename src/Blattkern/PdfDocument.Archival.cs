@@ -34,7 +34,7 @@ public sealed partial class PdfDocument
                 pageDiscovery?.ChargeVisits(existing?.Items.Count ?? 0);
                 if (pageDiscovery is not null && !link) CheckUnlinkedPage(page.Dictionary, existing);
                 bool hasFigure = illustrated.Contains(number);
-                var annotations = illustrated.Count > 0 ? ReadAnnotations(page.Dictionary, hasFigure) : null;
+                var annotations = illustrated.Count > 0 ? ReadAnnotations(page.Dictionary) : null;
                 var resources = archival ? page.InheritedResources : null;
                 if (resources is null && !link) continue;
                 if (page.Token is not PdfRef pageRef) throw Malformed("Expected an indirect page.");

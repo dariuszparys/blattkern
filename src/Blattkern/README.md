@@ -258,7 +258,7 @@ pdf.WriteWithAttachments(
 - Use an equal `PdfFigure` on several requests to give one chart several files. A viewer that supports the area opens the first one. Different titles for the same area raise `ArgumentException`.
 - The area is an invisible file attachment annotation, so the page looks the same. In a viewer that supports these annotations, a double-click on the chart opens the file, but the area can block text selection with the mouse. Chrome ignores the click. Name the file next to the chart for readers of such viewers.
 - The requirements and limits of [page links](#link-files-to-the-pages-they-explain) apply. The visit limit also counts every annotation in the document and the files it names.
-- An area goes below the links, form fields and attachment icons already on the page, so those inside a chart keep working. It goes above an existing file attachment area that encloses it. Within one update, name a large area before the smaller ones inside it.
+- New areas go below everything already on the page, so links, form fields and attachment icons inside a chart keep working. Where areas overlap, the older update stays on top. Within one update, name a large area before the smaller ones inside it.
 - The writer adds nothing to the structure tree of a tagged PDF. Validate a file that claims PDF/A-3a or PDF/UA again after the update.
 - Every update adds new areas. It cannot change or remove existing ones, or add a file to them.
 

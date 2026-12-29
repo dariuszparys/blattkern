@@ -25,7 +25,8 @@ internal static class FuzzMutator
         "/CIDFontType2 /DW /MediaBox /CropBox /Rotate /Metadata /AcroForm /Fields /FT /Sig /V /Perms /DocMDP /OpenAction " +
         "/AA /Annots /Version /Linearized /Differences /CharProcs /FontDescriptor /FontFile2 /Length1 /Form /Image " +
         "/Matrix /BBox /ExtGState /ColorSpace /OutputIntents /Standard /StmF /StrF /CF /AESV3 /R /P /O /U /OE /UE " +
-        "/Catalog /Title /Producer /CreationDate /Fl /AHx /A85 /LZW /Identity /WinAnsiEncoding /MacRomanEncoding /S /A");
+        "/Catalog /Title /Producer /CreationDate /Fl /AHx /A85 /LZW /Identity /WinAnsiEncoding /MacRomanEncoding /S /A " +
+        "/Annot /FileAttachment /FS /Rect /Subj");
 
     private static readonly byte[][] Tokens =
     [

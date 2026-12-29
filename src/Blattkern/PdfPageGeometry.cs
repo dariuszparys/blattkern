@@ -4,10 +4,11 @@ namespace Blattkern;
 internal readonly record struct PdfPageGeometry(PdfPageBounds Bounds, int Rotation, PdfTextMatrix Transform)
 {
     /// <param name="property">Returns the resolved, inherited value of a page entry, or null.</param>
-    internal static PdfPageGeometry Create(Func<string, PdfValue?> property)
+    /// <param name="resolve">Returns the object behind a reference, and any other value unchanged.</param>
+    internal static PdfPageGeometry Create(Func<string, PdfValue?> property, Func<PdfValue, PdfValue?> resolve)
     {
-        var media = Box(property("MediaBox"));
-        var crop = property("CropBox") is { } rectangle ? Box(rectangle) : media;
+        var media = Box(property("MediaBox"), resolve);
+        var crop = property("CropBox") is { } rectangle ? Box(rectangle, resolve) : media;
         double left = Math.Max(media.Left, crop.Left), right = Math.Min(media.Right, crop.Right);
         double bottom = Math.Max(media.Bottom, crop.Bottom), top = Math.Min(media.Top, crop.Top);
         if (right < left || top < bottom) throw PdfPageInterpreter.Bad("Invalid displayed crop box.");
@@ -38,11 +39,12 @@ internal readonly record struct PdfPageGeometry(PdfPageBounds Bounds, int Rotati
         return new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
     }
 
-    internal static PdfPageBounds Box(PdfValue? box)
+    internal static PdfPageBounds Box(PdfValue? box, Func<PdfValue, PdfValue?> resolve)
     {
         if (box is not PdfArray { Items.Count: 4 } a) throw PdfPageInterpreter.Bad("Missing or invalid page rectangle.");
-        double x1 = PdfPageInterpreter.Number(a.Items[0]), y1 = PdfPageInterpreter.Number(a.Items[1]);
-        double x2 = PdfPageInterpreter.Number(a.Items[2]), y2 = PdfPageInterpreter.Number(a.Items[3]);
+        double x1 = Side(0), y1 = Side(1), x2 = Side(2), y2 = Side(3);
         return new(Math.Min(x1, x2), Math.Min(y1, y2), Math.Max(x1, x2), Math.Max(y1, y2));
+
+        double Side(int i) => PdfPageInterpreter.Number(resolve(a.Items[i]) ?? new PdfNull());
     }
 }

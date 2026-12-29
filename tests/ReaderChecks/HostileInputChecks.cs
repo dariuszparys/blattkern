@@ -31,6 +31,7 @@ internal static class HostileInputChecks
         ("ListFileSpecifications", pdf => pdf.ListFileSpecifications()),
         ("ReadEmbeddedFile", pdf => { foreach (var file in pdf.ListFileSpecifications()) pdf.ReadEmbeddedFile(file.Handle); }),
         ("ListPageAttachments", pdf => pdf.ListPageAttachments()),
+        ("ListFigureAttachments", pdf => pdf.ListFigureAttachments()),
         ("TryCopyCatalogXmpTo", pdf => pdf.TryCopyCatalogXmpTo(Stream.Null)),
         ("ReadInformation", pdf => pdf.ReadInformation()),
         // A page reports its own error instead of failing the operation.
@@ -98,7 +99,7 @@ internal static class HostileInputChecks
 
         Accept(Tree(10));
         Refuse(Tree(3_000), PdfErrorCode.LimitExceeded, "Page tree exceeds",
-            "ListPageAttachments", "ReadPageEvidence", "InspectPdfA3Carrier", "WriteWithAttachment");
+            "ListPageAttachments", "ListFigureAttachments", "ReadPageEvidence", "InspectPdfA3Carrier", "WriteWithAttachment");
     }
 
     // Issue 236: a decoder that skips a broken zlib header can also skip its output limit.

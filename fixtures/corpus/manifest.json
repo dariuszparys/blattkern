@@ -896,6 +896,9 @@
       "expected": {
         "open": "ok",
         "pages": 2,
+        "figures": [
+          "1 [72 700 92 720] ./potato.png: potato.png"
+        ],
         "information": {
           "title": null,
           "author": null,

@@ -44,47 +44,69 @@ public sealed partial class PdfDocument
         public IReadOnlyList<PdfFigureAttachments> ReadFigures()
         {
             var catalog = RegisterDocumentFiles();
-            var figures = new List<(int Number, PdfPageBounds Bounds, string? Title, List<Candidate> Files)>();
+            var annotations = new List<(PageNode Page, int Number, PdfDictionary Annotation, List<Candidate> Files)>();
             int number = 0;
             VisitPageNode(Entry(catalog, "Pages") ?? throw Malformed("Missing page tree."), null, 0, page =>
             {
                 number++;
-                PdfPageGeometry? geometry = null;
-                if (Entry(page.Dictionary, "Annots") is not { } entry || document.Value(entry, syntax) is not (var value and not PdfNull)) return;
+                if (Entry(page.Dictionary, "Annots") is not { } entry || Defined(entry) is not { } value) return;
                 foreach (var item in ArrayValue(value).Items)
                 {
                     ChargeVisits();
-                    // Editors can delete an annotation and leave its reference behind.
-                    if (item is PdfRef reference && !document.index.IsDefined(reference)) continue;
-                    if (document.Value(item, syntax) is not (var target and not PdfNull)) continue;
+                    if (Defined(item) is not { } target) continue;
                     var annotation = target as PdfDictionary ?? throw Malformed("Expected an annotation dictionary.");
-                    var files = AnnotationFiles(annotation);
-                    if (!files.Any(file => Entry(document.Dictionary(file.Reference, syntax), "EF") is not null)) continue;
-                    // Read the page boxes only if a figure needs them.
-                    geometry ??= PdfPageGeometry.Create(page.Inherited);
-                    var rectangle = Entry(annotation, "Rect") is { } rect && document.Value(rect, syntax) is PdfArray { Items.Count: 4 } sides
-                        ? new PdfArray([.. sides.Items.Select(side => document.Value(side, syntax))]) : null;
-                    figures.Add((number, geometry.Value.Display(PdfPageGeometry.Box(rectangle)),
-                        Title(annotation, "Contents") ?? Title(annotation, "Subj"), files));
+                    if (AnnotationFiles(annotation) is { Count: > 0 } files) annotations.Add((page, number, annotation, files));
                 }
             });
-            // Describe files after the walk, so that Sources includes every place that refers to them.
+
+            // Read the files after the walk. Sources then includes every place that refers to a file, and a PDF that keeps
+            // annotations and file specifications in different object streams does not decode both for each figure.
+            var embedded = new Dictionary<Candidate, bool>();
+            var figures = new List<(int Index, IReadOnlyList<PdfAttachment> Attachments)>();
+            for (int i = 0; i < annotations.Count; i++)
+                if (DescribeAll(annotations[i].Files.FindAll(IsEmbedded)) is { Count: > 0 } attachments)
+                    figures.Add((i, attachments));
+
+            // Damaged geometry matters only for an area with embedded files.
             var result = new List<PdfFigureAttachments>(figures.Count);
-            foreach (var (page, bounds, title, files) in figures)
-                if (DescribeAll(files) is { Count: > 0 } attachments)
-                    result.Add(new PdfFigureAttachments(page, bounds, title, attachments));
+            foreach (var (index, attachments) in figures)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                var (page, pageNumber, annotation, _) = annotations[index];
+                var rectangle = Entry(annotation, "Rect") is { } rect ? document.Value(rect, syntax) : null;
+                result.Add(new PdfFigureAttachments(pageNumber, page.Geometry.Display(PdfPageGeometry.Box(rectangle, page.Resolve)),
+                    Title(annotation, "Contents") ?? Title(annotation, "Subj"), attachments));
+            }
             return result.AsReadOnly();
+
+            // Editors can delete an annotation and leave a reference behind. PDF defines it as null.
+            PdfValue? Defined(PdfValue value) =>
+                value is PdfRef reference && !document.index.IsDefined(reference) ? null
+                    : document.Value(value, syntax) is var target and not PdfNull ? target : null;
+
+            // A string refers to a file outside the PDF.
+            bool IsEmbedded(Candidate file)
+            {
+                if (!embedded.TryGetValue(file, out bool result))
+                    embedded.Add(file, result = document.Value(file.Reference, syntax) switch
+                    {
+                        PdfDictionary specification => Entry(specification, "EF") is not null,
+                        PdfString or PdfNull => false,
+                        _ => throw Malformed("Expected a Filespec dictionary for an annotation.")
+                    });
+                return result;
+            }
 
             string? Title(PdfDictionary annotation, string key) =>
                 document.ReadableText(annotation, key, syntax) is { } text && !string.IsNullOrWhiteSpace(text) ? text : null;
         }
 
-        // Only a file attachment annotation defines /FS as its file. A plain name in /FS refers to a file outside the PDF.
+        // Only a file attachment annotation defines /FS as its file.
         private List<Candidate> AnnotationFiles(PdfDictionary annotation)
         {
             var files = new List<Candidate>();
-            if (Entry(annotation, "FS") is { } file && document.OptionalName(annotation, "Subtype", syntax) == "FileAttachment" &&
-                document.Value(file, syntax) is not (PdfString or PdfNull))
+            if (Entry(annotation, "FS") is { } file and not PdfString &&
+                document.OptionalName(annotation, "Subtype", syntax) == "FileAttachment")
                 files.Add(RegisterAssociated(file, PdfAttachmentSources.Annotation, "Expected a Filespec in the file attachment annotation."));
             AddAssociated(annotation, PdfAttachmentSources.Annotation, files);
             return files;
@@ -109,6 +131,10 @@ public sealed partial class PdfDocument
         private sealed record PageNode(PdfDocument Document, PdfSyntax Syntax, PdfDictionary Dictionary, PageNode? Parent)
         {
             private readonly Dictionary<string, PdfValue?> inherited = [];
+            private PdfPageGeometry? geometry;
+
+            public PdfPageGeometry Geometry => geometry ??= PdfPageGeometry.Create(Inherited, Resolve);
+            public PdfValue Resolve(PdfValue value) => Document.Value(value, Syntax);
 
             /// <summary>Resolves an inheritable entry once per node. As in ReadPageEvidence, a null defers to the parent.</summary>
             public PdfValue? Inherited(string key)

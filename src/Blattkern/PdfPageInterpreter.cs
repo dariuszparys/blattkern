@@ -77,7 +77,7 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax, bool 
 
     private PdfPageEvidence ReadPage(int number, PdfDictionary page, PageNode? parent)
     {
-        var geometry = PdfPageGeometry.Create(key => Inherited(page, parent, key).Value);
+        var geometry = PdfPageGeometry.Create(key => Inherited(page, parent, key).Value, objects.Resolve);
         var output = new PageOutput();
         var resources = Inherited(page, parent, "Resources");
         if (resources.IsStream || resources.Value is not (null or PdfDictionary)) throw Bad("Invalid page resources.");

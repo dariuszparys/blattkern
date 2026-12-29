@@ -228,6 +228,11 @@ internal static class CorpusRun
                 return Mismatch($"page {page.Number}: expected files {string.Join(", ", names.Select(Show))}, " +
                                 $"found {string.Join(", ", page.Attachments.Select(file => Show(file.DisplayName)))}");
         }
+        var figures = pdf.ListFigureAttachments().Select(figure => FormattableString.Invariant(
+            $"{figure.PageNumber} [{figure.Bounds.Left} {figure.Bounds.Bottom} {figure.Bounds.Right} {figure.Bounds.Top}] {figure.Title}: {string.Join(", ", figure.Attachments.Select(file => file.DisplayName))}")).ToArray();
+        var known = expected.TryGetProperty("figures", out var areas) ? areas.EnumerateArray().Select(area => area.GetString()!) : [];
+        if (!figures.SequenceEqual(known))
+            return Mismatch($"expected figures {string.Join("; ", known.Select(Show))}, found {string.Join("; ", figures.Select(Show))}");
         int count = pages.Sum(page => page.Glyphs.Count), images = pages.Sum(page => page.ImageCount);
         if (expected.TryGetProperty("images", out var wanted) && images != wanted.GetInt32())
             return Mismatch($"expected {wanted.GetInt32()} images, found {images}");

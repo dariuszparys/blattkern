@@ -59,9 +59,9 @@ internal static class FigureAttachmentChecks
                  })
         {
             // The visible area is 90 by 180 points, from (5, 10) to (95, 190).
-            string boxes = $"/MediaBox [0 0 100 200] /CropBox [5 10 95 190] /Rotate {rotation}";
+            string boxes = $"/MediaBox [0 0 100 200] /CropBox [5 13 0 R 95 190] /Rotate {rotation}";
             string figure = $"/Annots [<< /Subtype /Link {Box} /AF [6 0 R] >>]";
-            // The second carrier inherits its boxes and has an indirect number in /Rect.
+            // Both have an indirect number in /CropBox. The second one inherits its boxes and has one in /Rect.
             foreach (byte[] carrier in new[] { Carrier($"{figure} {boxes}", ""), Carrier($"{figure.Replace("[10", "[13 0 R")} /CropBox null /Rotate 12 0 R", "", boxes) })
             {
                 using var pdf = PdfDocument.Open(carrier);
@@ -93,8 +93,9 @@ internal static class FigureAttachmentChecks
         // Damage that no figure depends on does not matter. An unreadable title is missing, like an unreadable description.
         // The first page also has a file outside the PDF and a reference to a deleted annotation.
         using var unrelated = PdfDocument.Open(Carrier(
-            "/AF 42 /Rotate 45 /Annots [<< /Rect (none) /AF null >> << /Subtype /FileAttachment /FS 8 0 R >> 99 0 R 5 7 R]",
+            "/AF 42 /Rotate 45 /Annots [<< /Rect (none) /AF null >> << /Subtype /FileAttachment /FS 8 0 R >> 99 0 R 5 7 R << /Subtype /FileAttachment /FS 14 0 R >>]",
             $"/Annots [<< {Box} /AF [6 0 R] /Contents 42 >> << {Box} /AF [6 0 R] /Contents ( ) /Subj (Flow) >> << {Box} /AF [6 0 R] /Subj () >>]"));
+        CheckFigures(PdfDocument.Open(Carrier("/Annots 99 0 R", $"/Annots [<< {Box} /AF [6 0 R] >>]")).ListFigureAttachments(), "2 -: tree.csv");
         CheckFigures(unrelated.ListFigureAttachments(), "2 -: tree.csv", "2 Flow: tree.csv", "2 -: tree.csv");
     }
 
@@ -135,7 +136,7 @@ internal static class FigureAttachmentChecks
         "<< /Type /Filespec /F (outside.csv) >>",
         TestPdfFile.Stream("tree"), TestPdfFile.Stream("only"),
         $"[<< /Subtype /FileAttachment {Box} /FS << /Type /Filespec /F (direct.csv) /EF << /F 10 0 R >> >> /AF [7 0 R] >>]",
-        "null", "10"
+        "null", "10", "(outside.csv)"
     ], "/ID [<abcd><abcd>]", "1.7");
 
     private static void CheckFigures(IReadOnlyList<PdfFigureAttachments> figures, params string[] expected)

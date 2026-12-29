@@ -58,7 +58,7 @@ internal static partial class PageLinkChecks
         byte[] registered = Write(converted, FigureRegistrationSet(), Registration);
         CheckRevision(converted, registered);
         CheckPages(registered, "flow.csv pressure.csv", "pressure.csv late.csv", "late.csv");
-        CheckFigures(registered, [.. figures, "2 [30 110 270 180] Late: late.csv"]);
+        CheckFigures(registered, [figures[0], figures[1], "2 [30 110 270 180] Late: late.csv", figures[2]]);
         using var pdf = PdfDocument.Open(registered);
         Check(pdf.InspectPdfA3Carrier().Findings.Count == 0, "A report with figures must remain a suitable carrier.");
         Check(pdf.ListFigureAttachments().SelectMany(figure => figure.Attachments).All(file => file.Sources ==
@@ -77,7 +77,7 @@ internal static partial class PageLinkChecks
                      (0, new PdfPageBounds(0.1234564, -0.0000001, 90.0000004, 0.5), "5.123456 10 95 10.5")
                  })
         {
-            string boxes = $"/MediaBox [0 0 100 200] /CropBox [5 10 95 190] /Rotate {rotation}";
+            string boxes = $"/MediaBox [0 0 100 200] /CropBox [5 11 0 R 95 190] /Rotate {rotation}";
             foreach (var (root, page) in new[] { ("/MediaBox [0 0 10 10]", boxes), (boxes, "/CropBox null") })
             {
                 byte[] carrier = FigureCarrier(page, "", root: root);
@@ -96,14 +96,20 @@ internal static partial class PageLinkChecks
 
     private static void CheckExistingAnnotations()
     {
-        // Pages 1 and 2 share an array. A new figure goes above the old one and below the link.
+        // Pages 1 and 2 share an array. A new figure goes below the old icon and the link.
         byte[] carrier = FigureCarrier("/Annots 8 0 R", "/Annots 8 0 R");
         byte[] output = Write(carrier, [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }]);
         CheckRevision(carrier, output);
-        CheckFigures(output, "1 [10 10 20 20] Old: old.csv", "1 [1 2 3 4] -: new.csv", "2 [10 10 20 20] Old: old.csv");
+        CheckFigures(output, "1 [1 2 3 4] -: new.csv", "1 [10 10 20 20] Old: old.csv", "2 [10 10 20 20] Old: old.csv");
         string update = Encoding.Latin1.GetString(output.AsSpan(carrier.Length));
         Check(!update.Contains("\n4 0 obj", StringComparison.Ordinal) && !update.Contains("\n8 0 obj", StringComparison.Ordinal) &&
-              update.Contains("\n[7 0 R 15 0 R 9 0 R]\n", StringComparison.Ordinal), "Expected a private copy of the shared array.");
+              update.Contains("\n[15 0 R 7 0 R 9 0 R]\n", StringComparison.Ordinal), "Expected a private copy of the shared array.");
+
+        // Figures inside the old area go above it, in request order. The others go below everything.
+        PdfFigure[] nested = [new(1, new(10, 10, 20, 20)), new(1, new(5, 5, 25, 25)), new(1, new(11, 11, 12, 12)), new(1, new(15, 15, 21, 18))];
+        output = Write(carrier, [Request("new.csv") with { Figures = nested }]);
+        Check(Encoding.Latin1.GetString(output).Contains("\n[16 0 R 18 0 R 7 0 R 15 0 R 17 0 R 9 0 R]\n", StringComparison.Ordinal),
+            "Expected small areas above the ones that enclose them.");
 
         foreach (string empty in new[] { "", "/Annots null", "/Annots []", "/Annots 10 0 R" })
             CheckFigures(Write(FigureCarrier(empty, ""), [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }]), "1 [1 2 3 4] -: new.csv");
@@ -112,7 +118,7 @@ internal static partial class PageLinkChecks
         foreach (string malformed in new[] { "/Annots 7 0 R", "/Annots [42]", "/Annots [11 0 R]" })
             Refuse<PdfException>(FigureCarrier("", malformed), [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }],
                 null, PdfErrorCode.ProtectedDocument);
-        foreach (string damaged in new[] { "/FS 8 0 R", "/FS (outside.csv)", "/AF 42", "/AF [42 10 0 R]", "/AF [<< /EF 42 >>]", "/AF 11 0 R", "/AF 6 0 R" })
+        foreach (string damaged in new[] { "/FS 8 0 R", "/FS (outside.csv)", "/AF 42", "/AF [42 10 0 R]", "/AF [<< /EF 42 >>]", "/AF 11 0 R", "/AF 6 0 R", "/Rect 42", "/Rect 6 0 R", "/Rect [1 2 3]" })
         {
             byte[] other = FigureCarrier($"/Annots [<< /Subtype /FileAttachment {damaged} >>]", "");
             CheckRevision(other, Write(other, [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }]));
@@ -252,7 +258,7 @@ internal static partial class PageLinkChecks
         "<< /Type /Filespec /F (old.csv) /EF << /F 6 0 R >> >>",
         TestPdfFile.Stream("content of old.csv"),
         "<< /Subtype /FileAttachment /Rect [10 10 20 20] /Contents (Old) /FS 5 0 R >>",
-        "[7 0 R 9 0 R]", "<< /Subtype /Link /Rect [1 1 2 2] >>", "null", "null"
+        "[7 0 R 9 0 R]", "<< /Subtype /Link /Rect [1 1 2 2] >>", "null", "10"
     ], "/ID [<abcd><abcd>]", "2.0");
 
     private static void CheckFigures(byte[] bytes, params string[] expected)

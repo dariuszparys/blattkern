@@ -167,6 +167,7 @@ def check_figure_links(directory, queue):
         assert run("pdftoppm", "-r", "144", pdf) == pixels
         assert page_files(pdf) == files, (name, page_files(pdf))
         assert page_figures(pdf) == expected, (name, page_figures(pdf))
+        assert page_jumps(pdf) == [[([36, 30, 100, 44], 3)], [([36, 30, 100, 44.5], 1)], []], (name, page_jumps(pdf))
         queue(pdf)
 
 
@@ -178,6 +179,8 @@ def page_figures(pdf):
         figures = []
         for ref in obj_value(objects, objects["obj:" + page["object"]]["value"].get("/Annots", [])):
             annotation = objects["obj:" + ref]["value"]
+            if annotation["/Subtype"] == "/Link":
+                continue
             assert (annotation["/Type"], annotation["/Subtype"], annotation["/F"]) == ("/Annot", "/FileAttachment", 4)
             assert annotation["/FS"] == annotation["/AF"][0] and "/Contents" not in annotation
             assert list(annotation["/AP"]) == ["/N"] and file_bytes(pdf, annotation["/AP"]["/N"]) == b""
@@ -188,21 +191,49 @@ def page_figures(pdf):
     return pages
 
 
+def page_jumps(pdf):
+    """Return the area and target page number of each link, which must follow the figures so that it stays on top."""
+    state = inspect(pdf)
+    objects = state["qpdf"][1]
+    numbers = {page["object"]: number for number, page in enumerate(state["pages"], 1)}
+    pages = []
+    for page in state["pages"]:
+        refs = obj_value(objects, objects["obj:" + page["object"]]["value"].get("/Annots", []))
+        annotations = [objects["obj:" + ref]["value"] for ref in refs]
+        links = [annotation for annotation in annotations if annotation["/Subtype"] == "/Link"]
+        assert annotations[len(annotations) - len(links):] == links
+        for link in links:
+            target = objects["obj:" + link["/Dest"][0]]["value"]
+            assert link["/F"] == 4 and link["/Border"] == [0, 0, 0] and link["/Dest"][1:] == ["/XYZ", 0, target["/MediaBox"][3], None]
+        pages.append([(link["/Rect"], numbers[link["/Dest"][0]]) for link in links])
+    return pages
+
+
 def check_pump_report(directory, queue):
-    """Recover each page's file from the example report with qpdf alone."""
+    """Recover each page's and chart's file from the example report with qpdf alone."""
     example = ["dotnet", "run", "--project", "examples/PumpReport", "-c", "Release", "--no-build", "--"]
     subprocess.run([*example, "create", directory], cwd=ROOT, check=True)
     pdf = directory / "pump.pdf"
     qpdf(pdf, "--check")
-    assert page_files(pdf) == [["flow.csv"], ["pressure.csv"]], page_files(pdf)
-    names = ["flow.csv", "pressure.csv", "procedure.txt"]
+    data = ["flow.csv", "pressure.csv", "temperature.csv"]
+    assert page_files(pdf) == [[name] for name in data] + [data], page_files(pdf)
+    charts = [([30, 236, 390, 312], "Volume", ["flow.csv"]), ([30, 154, 390, 230], "Outlet pressure", ["pressure.csv"]),
+              ([30, 72, 390, 148], "Water temperature", ["temperature.csv"])]
+    assert page_figures(pdf) == [[], [], [], charts], page_figures(pdf)
+    assert [[target for _, target in links] for links in page_jumps(pdf)] == [[], [], [], [1, 2, 3]], page_jumps(pdf)
+    names = ["flow.csv", "pressure.csv", "procedure.txt", "temperature.csv"]
     assert sorted(inspect(pdf)["attachments"]) == names
     for name in names:
         assert qpdf(pdf, "--show-attachment=" + name) == (FIXTURES / "report" / name).read_bytes(), name
-    for number, printed in ((1, b"1.000 L/min"), (2, b"2.500 bar")):
+    for number, printed in ((1, b"1.000 L/min"), (2, b"2.500 bar"), (3, "20.267 °C".encode())):
         assert printed in run("pdftotext", "-f", str(number), "-l", str(number), "-layout", pdf, "-"), printed
         result = run(*example, "read", pdf, str(number))
         assert b"recalculated " + printed in result, result
+    for _, title, [name] in charts:
+        rows = (FIXTURES / "report" / name).read_text().splitlines()[1:]
+        result = run(*example, "chart", pdf, title).decode()
+        assert result.splitlines()[0] == f"Page 4, {title}: {name}", result
+        assert result.splitlines()[-1] == "Printed " + " ".join(row.split(",")[1] for row in rows), result
     queue(pdf)
     check_pump_failures(example, pdf, queue)
 
@@ -223,9 +254,24 @@ def check_pump_failures(example, pdf, queue):
         read = subprocess.run([*example, "read", target, "2"], cwd=ROOT, capture_output=True, text=True)
         assert read.returncode == 1 and not read.stdout and read.stderr.splitlines() == [message], (name, read)
 
+    def reject_chart(name, changed, message):
+        target = pdf.with_name(name + ".pdf")
+        target.write_bytes(subprocess.check_output(["fix-qdf"], input=changed))
+        qpdf(target, "--check")
+        read = subprocess.run([*example, "chart", target, "Outlet pressure"], cwd=ROOT, capture_output=True, text=True)
+        assert (read.returncode, read.stdout, read.stderr.splitlines()) == (1, "", [message]), (name, read)
+
     assert qdf.count(b"1,2.480") == 1
     reject("changed-reading", qdf.replace(b"1,2.480", b"1,2.780"),
            "Page 2 prints 2.500 bar, but pressure.csv gives 2.600 bar.")
+    reject_chart("changed-chart-reading", qdf.replace(b"1,2.480", b"1,2.780"),
+                 "The chart Outlet pressure prints 2.480 2.510 2.510, but pressure.csv contains 2.780 2.510 2.510.")
+    # Cover the first value of the chart with larger text.
+    [ref] = inspect(pdf)["pages"][3]["contents"]
+    value = [line for line in file_bytes(pdf, ref).splitlines() if b" 9 Tf " in line][3]
+    assert qdf.count(value) == 1
+    reject_chart("covered-chart-reading", qdf.replace(value, value + b"\n" + value.replace(b" 9 Tf ", b" 10 Tf ")),
+                 "The chart Outlet pressure has hidden, overlapping or unreadable values.")
     reject("invalid-reading", qdf.replace(b"1,2.480", b"1,error"),
            "Page 2 has invalid readings in pressure.csv.")
     reject("missing-reading", qdf.replace(b"1,2.480", b"1"),

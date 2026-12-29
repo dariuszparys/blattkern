@@ -6,6 +6,7 @@ public sealed class PdfDocumentBuilder
     private const int MaxPages = 256;
     private const int MaxDrawingCalls = 4096;
     private const int MaxDrawnScalars = 250_000;
+    private const int MaxPageLinks = 1024; // An archival update reads each link several times under the default parsing limit.
     private const int MaxFonts = 8;
     internal const int MaxFontBytes = 8 * 1024 * 1024;
     internal const int MaxTotalFontBytes = 32 * 1024 * 1024;
@@ -13,6 +14,7 @@ public sealed class PdfDocumentBuilder
     private readonly List<PdfFontHandle> fonts = [];
     private int drawingCalls;
     private int drawnScalars;
+    private int pageLinks;
     private int totalFontBytes;
 
     /// <summary>Registers a private copy of a static TrueType font for use with this document.</summary>
@@ -78,6 +80,13 @@ public sealed class PdfDocumentBuilder
         drawnScalars += scalarCount;
     }
 
+    internal void CountPageLink()
+    {
+        if (pageLinks == MaxPageLinks)
+            throw new PdfException(PdfErrorCode.LimitExceeded, $"A document can contain at most {MaxPageLinks} links between pages.");
+        pageLinks++;
+    }
+
     internal static double RoundGeometry(double value, string parameter, double minimum = -14400)
     {
         if (!double.IsFinite(value) || Math.Abs(value) > 14400)
@@ -95,6 +104,7 @@ public sealed class PdfPageBuilder
 {
     private readonly PdfDocumentBuilder document;
     private readonly List<PdfPageOperation> operations = [];
+    private readonly List<PdfPageLink> links = [];
 
     internal PdfPageBuilder(PdfDocumentBuilder document, double width, double height)
     {
@@ -106,6 +116,7 @@ public sealed class PdfPageBuilder
     internal double Width { get; }
     internal double Height { get; }
     internal IReadOnlyList<PdfPageOperation> Operations => operations;
+    internal IReadOnlyList<PdfPageLink> Links => links;
 
     /// <summary>Draws a horizontal, left-to-right run in solid black starting at the specified baseline in points.</summary>
     public void DrawText(PdfFontHandle font, double pointSize, string text, double x, double baselineY)
@@ -132,8 +143,27 @@ public sealed class PdfPageBuilder
         document.CountDrawingCall();
         operations.Add(line);
     }
+
+    /// <summary>Makes an area of this page a link that jumps to the top of another page in the same document.</summary>
+    /// <param name="area">The area to click, within this page. Nothing is drawn, so add text such as "Data: page 5".</param>
+    /// <param name="target">A page from the same builder. It can come before or after this page.</param>
+    /// <remarks>A document can contain up to 1,024 links. If areas overlap, viewers follow the one added last.</remarks>
+    public void LinkToPage(PdfPageBounds area, PdfPageBuilder target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (target.document != document) throw new ArgumentException("The target page belongs to another document.", nameof(target));
+        var rounded = new PdfPageBounds(
+            PdfDocumentBuilder.RoundGeometry(area.Left, nameof(area)), PdfDocumentBuilder.RoundGeometry(area.Bottom, nameof(area)),
+            PdfDocumentBuilder.RoundGeometry(area.Right, nameof(area)), PdfDocumentBuilder.RoundGeometry(area.Top, nameof(area)));
+        if (rounded.Left < 0 || rounded.Bottom < 0 || rounded.Right > Width || rounded.Top > Height ||
+            rounded.Left >= rounded.Right || rounded.Bottom >= rounded.Top)
+            throw new ArgumentOutOfRangeException(nameof(area), area, "The area must not be empty and must lie within the page.");
+        document.CountPageLink();
+        links.Add(new PdfPageLink(rounded, target));
+    }
 }
 
+internal sealed record PdfPageLink(PdfPageBounds Area, PdfPageBuilder Target);
 internal abstract record PdfPageOperation;
 internal sealed record PdfLineSegment(double X1, double Y1, double X2, double Y2, double StrokeWidth) : PdfPageOperation;
 internal sealed record PdfTextRun(PdfFontHandle Font, double PointSize, string Text, double X, double BaselineY) : PdfPageOperation;

@@ -48,6 +48,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | --- | --- |
 | Document | Create an ordinary PDF 1.7 with 1–256 unrotated pages, each 3–14,400 pt wide and high. `Finish()` returns up to 32 MiB. |
 | Drawing | Place black text at a baseline and stroke solid black straight lines with flat ends. Up to 4,096 nonempty runs and lines combined per document. The caller handles layout and page breaks. |
+| Links between pages | Link an area of a page to the top of another page in the same document. Up to 1,024 per document. The link draws nothing and needs no appearance stream in PDF/A-3. |
 | Fonts | Supply static, single-face TrueType fonts with horizontal metrics, a supported Unicode `cmap` and embeddable `glyf` outlines. Pages share one subset per used handle, including all composite dependencies. Fonts that forbid subsetting retain the full program. Register up to 8 fonts, with 8 MiB per input font and 32 MiB total. |
 | Compression | Fresh page content, `FontFile2`, `CIDToGIDMap` and `ToUnicode` use FlateDecode when the complete stream object shrinks. The [managed encoder](../src/Blattkern/PdfFlate.cs) uses a fixed Huffman block and a bounded search in a 32 KiB window. |
 | Scripts | Horizontal left-to-right text from the supported Latin repertoire, including precomposed German letters, nonbreaking space and €. One glyph per scalar, up to 4,096 scalars per run and 250,000 drawn per document. [Complete character ranges and font restrictions](PAGE-WRITING.md#fonts-and-text) |
@@ -56,7 +57,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 
 ### Out of scope
 
-Blattkern excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations, including attachment annotations, forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
+Blattkern excludes rendering, automatic layout, reading-order and line text extraction, performing OCR, editing existing page content, creating annotations other than links between pages and the file attachment annotations of figures, creating forms, redaction, writing encrypted files, signing or editing digitally signed files, full rewrites, structural recovery of damaged files and an internal PDF/A validator. Glyph reading reports positioned glyphs. Archival preparation updates a carrier the caller has checked. Use an external validator to verify the resulting PDF/A file.
 
 ## 2. Architecture
 
@@ -66,7 +67,7 @@ Blattkern excludes rendering, automatic layout, reading-order and line text extr
 | Syntax | Span-based tokenization of PDF names, strings, numbers, arrays, dictionaries, references and stream headers; preserve raw forms where needed for faithful rewrite of touched structures |
 | Index | Read xref sections at open and resolve referenced objects on demand by object number and generation |
 | Document | Build only the reachable graph needed for the catalog, name tree, associated files and metadata; expose attachment descriptors, not parser internals |
-| Page writer | Measure text from caller-supplied font bytes, record positioned text and lines on new pages, and serialize a complete PDF 1.7 snapshot |
+| Page writer | Measure text from caller-supplied font bytes, record positioned text, lines and links to other pages on new pages, and serialize a complete PDF 1.7 snapshot |
 | Writer | Plan and validate one update before output; preserve untouched dictionaries and references; serialize new and revised objects and append a minimal xref/trailer |
 | Consumer adapter | Raitung supplies invoice XML bytes and profile-specific filename, MIME type, AF relationship and XMP; the core does not interpret invoice data |
 

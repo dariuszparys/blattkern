@@ -21,6 +21,7 @@ internal static class PageWriterChecks
     {
         CheckSnapshots();
         CheckGeometry();
+        CheckPageLinks();
         CheckLimits();
         CheckOutputLimit();
         var originalCulture = CultureInfo.CurrentCulture;
@@ -88,6 +89,42 @@ internal static class PageWriterChecks
         same.DrawLine(0, 0, -0.007812, 0.023438, 0.000001);
         same.DrawLine(-14_400, -14_400, 14_400, 14_400, 14_400);
         Check(document.Finish().AsSpan().SequenceEqual(rounded.Finish()), "Geometry rounding or signed zero changed output.");
+    }
+
+    // report_conformance.py checks the written links with qpdf and veraPDF.
+    private static void CheckPageLinks()
+    {
+        var document = new PdfDocumentBuilder();
+        var first = document.AddPage(100, 50);
+        var second = document.AddPage(200, 300.5);
+        byte[] plain = document.Finish();
+        var foreign = new PdfDocumentBuilder().AddPage(100, 50);
+        Expect<ArgumentNullException>(() => first.LinkToPage(new(0, 0, 100, 50), null!));
+        Expect<ArgumentException>(() => first.LinkToPage(new(0, 0, 100, 50), foreign));
+        foreach (var area in new PdfPageBounds[] { new(double.NaN, 0, 1, 1), new(0, 0, double.PositiveInfinity, 1), new(-0.1, 0, 1, 1), new(0, -0.1, 1, 1),
+                     new(0, 0, 100.1, 1), new(0, 0, 1, 50.1), new(1, 1, 1, 2), new(1, 2, 2, 1), new(1, 1, 1.0000001, 2) })
+            OutOfRange("area", () => first.LinkToPage(area, second));
+        Check(document.Finish().AsSpan().SequenceEqual(plain), "An invalid link changed the document.");
+
+        first.LinkToPage(new(-0.0000001, 0, 100.0000001, 50), second);
+        first.LinkToPage(new(1.5, 2, 3, 4), first);
+        second.LinkToPage(new(1, 2, 3, 4), first);
+        byte[] linked = document.Finish();
+        string text = System.Text.Encoding.Latin1.GetString(linked);
+        foreach (string expected in new[]
+                 {
+                     "/Annots [7 0 R 8 0 R] >>\nendobj\n4 0 obj", "/Annots [9 0 R] >>\nendobj\n6 0 obj",
+                     "7 0 obj\n<< /Type /Annot /Subtype /Link /Rect [0 0 100 50] /Border [0 0 0] /F 4 /Dest [5 0 R /XYZ 0 300.5 null] >>",
+                     "8 0 obj\n<< /Type /Annot /Subtype /Link /Rect [1.5 2 3 4] /Border [0 0 0] /F 4 /Dest [3 0 R /XYZ 0 50 null] >>",
+                     "9 0 obj\n<< /Type /Annot /Subtype /Link /Rect [1 2 3 4] /Border [0 0 0] /F 4 /Dest [3 0 R /XYZ 0 50 null] >>"
+                 })
+            Check(text.Contains(expected, StringComparison.Ordinal), $"Expected {expected}");
+        using var pdf = PdfDocument.Open(linked);
+        Check(pdf.InspectPdfA3Carrier().Findings.Count == 0 && pdf.ListFigureAttachments().Count == 0, "A link must not prevent archival use.");
+
+
+        for (int i = 3; i < 1024; i++) first.LinkToPage(new(0, 0, 1, 1), second);
+        ExpectLimit(() => first.LinkToPage(new(0, 0, 1, 1), second));
     }
 
     private static void CheckLimits()

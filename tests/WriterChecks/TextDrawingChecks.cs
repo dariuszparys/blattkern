@@ -58,6 +58,7 @@ internal static partial class FontMeasurementChecks
 
         CheckFractionalDrawnWidths(lato);
         CheckDrawingBudgets(lato);
+        CheckArchivalBudget(lato);
     }
 
     private static void CheckFractionalDrawnWidths(byte[] lato)
@@ -106,5 +107,30 @@ internal static partial class FontMeasurementChecks
         var evidence = pdf.ReadPageEvidence();
         Check(evidence.All(p => p.Error is null) && evidence.Sum(p => p.Glyphs.Count) == 250_000,
             "The complete mixed document at the supported limits must reopen.");
+    }
+    /// <summary>A document at every limit must leave room for an archival update with a figure on each page.</summary>
+    private static void CheckArchivalBudget(byte[] lato)
+    {
+        var document = new PdfDocumentBuilder();
+        var fonts = Enumerable.Range(0, 8).Select(_ => document.RegisterFont(lato)).ToArray();
+        var pages = Enumerable.Range(0, 256).Select(_ => document.AddPage(300, 200)).ToArray();
+        string all = string.Concat(Enumerable.Range(' ', 95).Concat(Enumerable.Range(0xc0, 64)).Select(code => (char)code));
+        for (int i = 0; i < 4096; i++)
+            pages[i % 256].DrawText(fonts[i / 256 % 8], 10.123456, all.Substring(i % 99, 60), 1.123456, 2.123456);
+        for (int i = 0; i < 1024; i++)
+            pages[i % 256].LinkToPage(new(0.123456, 1.123456, 98.123456, 49.123456), pages[i * 7 % 256]);
+
+        using var pdf = PdfDocument.Open(document.Finish());
+        using var output = new MemoryStream();
+        pdf.WriteWithAttachment(new PdfAttachmentRequest("data.csv", "text/csv", new MemoryStream([1]), 1)
+        {
+            Relationship = "Data", ModificationTime = DateTimeOffset.UnixEpoch,
+            Figures = [.. Enumerable.Range(1, 256).Select(number => new PdfFigure(number, new(1, 1, 2, 2)))]
+        }, output, new PdfWriteOptions
+        {
+            Conversion = new PdfA3ConversionOptions("profile"u8.ToArray()) { Metadata = new PdfA3Metadata { Title = "Links" } }
+        });
+        using var updated = PdfDocument.Open(output.ToArray());
+        Check(updated.ListFigureAttachments().Count == 256, "Expected a figure on every page.");
     }
 }

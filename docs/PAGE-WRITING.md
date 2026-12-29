@@ -75,13 +75,14 @@ public static class InvoiceExample
 | `PdfTextMetrics MeasureText(PdfFontHandle font, double pointSize, string text)` | Return `double Advance`, `Ascent` and `Descent` in points, even before adding a page. Measuring never allocates character codes or consumes a drawing budget. Extra measurements leave the finished bytes identical. |
 | `void PdfPageBuilder.DrawText(PdfFontHandle font, double pointSize, string text, double x, double baselineY)` | Paint one horizontal, left-to-right run in solid black starting at the specified baseline. Validate the whole run before recording it. An empty string measures zero advance with normal ascent and descent. Drawing it validates the arguments and records nothing. |
 | `void PdfPageBuilder.DrawLine(double x1, double y1, double x2, double y2, double strokeWidth)` | Stroke a straight solid black segment between the endpoints, with a centered stroke and flat ends. |
+| `void PdfPageBuilder.LinkToPage(PdfPageBounds area, PdfPageBuilder target)` | Make a nonempty area within this page an invisible link to the top of a page from the same builder. Keep the reader's zoom. |
 | `byte[] Finish()` | Return an independently owned, complete PDF snapshot. A blank page is valid. Zero pages raise `InvalidOperationException`. The builder can be used again after a snapshot. |
 
 Page dimensions, coordinates, point sizes and stroke widths are in points. Accept finite values with magnitude at most 14,400. Round geometry to six decimal places, midpoint to even, and write either sign of zero as `0`. After rounding, `AddPage` requires each dimension to be between 3 and 14,400 pt inclusive so the page box meets Raitung’s PDF/A-3 size requirement. Point sizes and stroke widths must be positive after rounding. [PDF/A page boundary rule](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-6113-11)
 
-Coincident line endpoints produce an empty stroke. Coordinates outside the page are valid and painting is clipped at the visible box. Text and rules paint in call order on each page, including calls made after creating a later page.
+Coincident line endpoints produce an empty stroke. For text and lines, coordinates outside the page are valid and painting is clipped at the visible box. Text and rules paint in call order on each page, including calls made after creating a later page.
 
-Nonfinite, out-of-range or invalid positive arguments raise `ArgumentOutOfRangeException` naming the parameter. A null handle or string raises `ArgumentNullException`. Using another document's font raises `ArgumentException` for `font`, even if the two registrations used identical bytes. Failed calls leave the document as it was before the call. A failed `Finish` returns no bytes.
+Nonfinite, out-of-range or invalid positive arguments raise `ArgumentOutOfRangeException` naming the parameter. A null handle or string raises `ArgumentNullException`. Using another document's font raises `ArgumentException` for `font`, even if the two registrations used identical bytes. A link to another document's page raises `ArgumentException` for `target`, and an empty link area or one that extends past the page raises `ArgumentOutOfRangeException` for `area`. Failed calls leave the document as it was before the call. A failed `Finish` returns no bytes.
 
 ## Fonts and text
 
@@ -139,6 +140,7 @@ All maxima are inclusive and apply together. MiB means 1,048,576 bytes.
 | Pages | 256 per document |
 | Text per run | 4,096 Unicode scalars for either measurement or drawing |
 | Drawing calls | 4,096 nonempty text runs and line segments **combined** per document. Each line counts once, including a coincident pair of endpoints. |
+| Links between pages | 1,024 per document, so that an archival update of the finished PDF stays within the default parsing limit |
 | Drawn text | 250,000 scalars across all pages |
 | Finished PDF | 32 MiB including embedded fonts, streams and cross-reference data |
 

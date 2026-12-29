@@ -77,12 +77,35 @@ File.WriteAllBytes("carrier.pdf", document.Finish());
 
 The amount ends at 540 pt because measurement and drawing use the same glyph advances. Both pages share one embedded font. See the [page-writing guide](https://github.com/dariuszparys/blattkern/blob/main/docs/PAGE-WRITING.md) for coordinates, pagination and font handling.
 
+### Jump to another page
+
+`LinkToPage` turns an area of a page into a link, for example from a chart to the page that prints its readings. Chrome follows these links, although it does not open attached files. This .NET 10 console example takes the path to a static TrueType font as its first argument.
+
+```csharp
+using Blattkern;
+
+var document = new PdfDocumentBuilder();
+var font = document.RegisterFont(File.ReadAllBytes(args[0]));
+var chart = document.AddPage(595.28, 841.89);
+var data = document.AddPage(595.28, 841.89);
+
+const string label = "Data: page 2";
+chart.DrawText(font, 11, label, x: 48, baselineY: 520);
+var metrics = document.MeasureText(font, 11, label);
+chart.LinkToPage(new PdfPageBounds(48, 520 + metrics.Descent, 48 + metrics.Advance, 520 + metrics.Ascent), data);
+data.DrawText(font, 11, "Run 1: 2.480 bar", x: 48, baselineY: 790);
+File.WriteAllBytes("linked-pages.pdf", document.Finish());
+```
+
+The link itself is invisible, so draw a label that tells readers where it leads. It opens the top of the target page and keeps the zoom.
+
 ### Page-writing feature matrix
 
 | Area | Supported behavior and limits |
 | --- | --- |
 | Pages | 1–256 unrotated pages per document. Width and height are 3–14,400 pt. Coordinates start at the lower left and can extend outside the page, where drawing is clipped. |
 | Drawing | Positioned, horizontal, left-to-right black text and solid black line segments with flat ends. Supply each baseline, stroke width and page break. Up to 4,096 nonempty runs and segments combined per document. |
+| Links between pages | Jumps from an area within a page to the top of a page in the same document. Up to 1,024 per document. |
 | Fonts | Caller-supplied, static, single-face TrueType fonts with embeddable `glyf` outlines, a supported Unicode `cmap` and horizontal metrics. Up to 8 registrations, 8 MiB each and 32 MiB total before subsetting. Collections, variable fonts, CFF and web fonts are unsupported. |
 | Embedding | `Finish()` shares one subset per used handle across all pages, including nested composite components. If the font permits embedding but forbids subsetting, the full program is preserved. |
 | Compression | For each page, font program, glyph map and Unicode map, `Finish()` uses lossless FlateDecode only when it reduces the complete stream object size. Incremental updates preserve all original bytes. |

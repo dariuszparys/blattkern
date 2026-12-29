@@ -169,7 +169,8 @@ internal sealed partial class PdfA3ContentInspector
     }
 
     internal readonly record struct Page(PdfValue Token, PdfRef Owner, PdfDictionary Dictionary,
-        PdfDictionary? Resources, PdfValue? InheritedResources);
+        PdfDictionary? Resources, PdfValue? InheritedResources, TreeNode? Parent);
+    internal sealed record TreeNode(PdfDictionary Dictionary, TreeNode? Parent);
     private readonly record struct PageResources(PdfValue Source, PdfDictionary Dictionary);
 
     // Keep the original token as well as the resolved dictionary. Inspection follows the
@@ -180,11 +181,11 @@ internal sealed partial class PdfA3ContentInspector
 
         visited ??= [];
         var resources = new Dictionary<PdfRef, PageResources?>();
-        var pending = new Stack<(PdfValue Node, PdfRef Owner, PageResources? Resources, int Depth)>();
-        pending.Push((root, objects.Root, null, 0));
+        var pending = new Stack<(PdfValue Node, PdfRef Owner, PageResources? Resources, TreeNode? Parent, int Depth)>();
+        pending.Push((root, objects.Root, null, null, 0));
         while (pending.TryPop(out var item))
         {
-            var (token, container, inherited, depth) = item;
+            var (token, container, inherited, parent, depth) = item;
             objects.Syntax.Cancellation.ThrowIfCancellationRequested();
             CheckDepth(depth);
             if (token is PdfRef reference && !visited.Add(reference)) continue;
@@ -196,13 +197,14 @@ internal sealed partial class PdfA3ContentInspector
             var children = node.Entries.GetValueOrDefault("Kids");
             if (objects.Resolve(children) is PdfArray kids)
             {
+                var current = new TreeNode(node, parent);
                 for (var i = kids.Items.Count - 1; i >= 0; i--)
-                    pending.Push((kids.Items[i], children as PdfRef ?? owner, effective, depth + 1));
+                    pending.Push((kids.Items[i], children as PdfRef ?? owner, effective, current, depth + 1));
                 continue;
             }
 
             bool needsResources = local is null && node.Entries.GetValueOrDefault("Contents") is not (null or PdfNull);
-            yield return new Page(token, owner, node, effective?.Dictionary, needsResources ? inherited?.Source : null);
+            yield return new Page(token, owner, node, effective?.Dictionary, needsResources ? inherited?.Source : null, parent);
         }
 
         PageResources? ResolveResources(PdfValue? entry)

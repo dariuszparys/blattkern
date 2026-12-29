@@ -20,7 +20,7 @@ public sealed partial class PdfDocument
     private sealed partial class AttachmentPlan
     {
         /// <summary>Revises pages for an archival update, sets aside the pages to link and returns the page count.</summary>
-        public int PreparePages(PdfDictionary catalog, bool archival, HashSet<int> linked)
+        public int PreparePages(PdfDictionary catalog, bool archival, HashSet<int> linked, HashSet<int> illustrated)
         {
             var shared = new Dictionary<PdfDictionary, PdfRef>(ReferenceEqualityComparer.Instance);
             var reader = new PdfInspectionObjects(document.index, syntax);
@@ -33,6 +33,8 @@ public sealed partial class PdfDocument
                 var existing = pageDiscovery is null ? null : PageFiles(page.Dictionary, link);
                 pageDiscovery?.ChargeVisits(existing?.Items.Count ?? 0);
                 if (pageDiscovery is not null && !link) CheckUnlinkedPage(page.Dictionary, existing);
+                bool hasFigure = illustrated.Contains(number);
+                var annotations = illustrated.Count > 0 ? PageAnnotations(page.Dictionary) : null;
                 var resources = archival ? page.InheritedResources : null;
                 if (resources is null && !link) continue;
                 if (page.Token is not PdfRef pageRef) throw Malformed("Expected an indirect page.");
@@ -52,12 +54,21 @@ public sealed partial class PdfDocument
                     }
                     revised = Set(revised, "Resources", resources);
                 }
-                if (link) linkedPages.Add(number, (pageRef, revised, AssociatedFiles(existing, archival)));
+                if (link) linkedPages.Add(number, new LinkedPage(pageRef, revised, AssociatedFiles(existing, archival),
+                    hasFigure ? annotations : null, hasFigure ? Geometry(page) : null));
                 else objects.Add(new PdfWriteObject(pageRef, revised));
             }
             pageDiscovery?.ChargeVisits(visited.Count);
             return number;
         }
+
+        private PdfPageGeometry Geometry(PdfA3ContentInspector.Page page) => PdfPageGeometry.Create(key =>
+        {
+            for (var node = new PdfA3ContentInspector.TreeNode(page.Dictionary, page.Parent); node is not null; node = node.Parent)
+                if (Entry(node.Dictionary, key) is { } entry && document.Value(entry, syntax) is var value and not PdfNull)
+                    return value;
+            return null;
+        }, value => document.Value(value, syntax));
 
         private IReadOnlyList<PdfWriteObject> ConvertCarrier(PdfDictionary catalog, IReadOnlyList<NameTreeEntry> additions,
             PdfA3ConversionOptions conversion, ReadOnlyMemory<byte> packet)

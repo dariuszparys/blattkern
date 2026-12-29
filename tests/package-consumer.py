@@ -116,6 +116,7 @@ def main():
         shutil.copy2(ROOT / "tests/WriterChecks/TestStreams.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/BatchAttachmentChecks.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/PageLinkChecks.cs", consumer)
+        shutil.copy2(ROOT / "tests/WriterChecks/PageLinkChecks.Figures.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/TextDrawingFixture.cs", consumer)
         shutil.copy2(ROOT / "examples/FlowReport/FlowReport.cs", consumer)
         shutil.copy2(ROOT / "examples/PumpReport/PumpReport.cs", consumer)

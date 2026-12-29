@@ -253,12 +253,12 @@ pdf.WriteWithAttachments(
 ], "linked.pdf", new PdfWriteOptions { IsPdfA3 = true });
 ```
 
-- [`ListFigureAttachments`](#list-the-files-behind-a-chart-or-table) reads the areas, titles and files again. The file is also linked to the page and attached to the document, so you can leave the page out of `PageNumbers`.
+- [`ListFigureAttachments`](#list-the-files-behind-a-chart-or-table) reads the areas, titles and files again, unless an annotation from another program is damaged. The file is also linked to the page and attached to the document, so you can leave the page out of `PageNumbers`.
 - The bounds are left, bottom, right and top in points, in the displayed page coordinates of `ReadPageEvidence`. An empty area, or one beyond the visible page, raises `ArgumentOutOfRangeException` before any content is read.
 - Use an equal `PdfFigure` on several requests to give one chart several files. A viewer that supports the area opens the first one. Different titles for the same area raise `ArgumentException`.
 - The area is an invisible file attachment annotation, so the page looks the same. In a viewer that supports these annotations, a double-click on the chart opens the file, but the area can block text selection with the mouse. Chrome ignores the click. Name the file next to the chart for readers of such viewers.
 - The requirements and limits of [page links](#link-files-to-the-pages-they-explain) apply. The visit limit also counts every annotation in the document and the files it names.
-- New areas go below existing annotations, so links and form fields inside a chart keep working.
+- Where areas overlap, the one added last is on top. New areas go below existing links and form fields, so those inside a chart keep working.
 - The writer adds nothing to the structure tree of a tagged PDF. Validate a file that claims PDF/A-3a or PDF/UA again after the update.
 - Every update adds new areas. It cannot change or remove existing ones, or add a file to them.
 

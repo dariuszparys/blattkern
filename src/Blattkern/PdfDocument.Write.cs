@@ -206,6 +206,7 @@ public sealed partial class PdfDocument
             var distinct = new HashSet<PdfFigure>();
             foreach (var requested in request.Figures)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var figure = CheckFigure(request, requested, parameter);
                 if (!distinct.Add(figure)) continue;
                 ChargeLink();

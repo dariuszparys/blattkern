@@ -152,7 +152,7 @@ def check_figure_links(directory, queue):
     upper, lower = [30, 110, 270, 180], [30, 20, 270, 90]
     converted = [[(upper, "Flow", ["flow.csv", "pressure.csv"]), (lower, "Prüfdruck 🙂", ["pressure.csv"])],
                  [(lower, None, ["pressure.csv"])], []]
-    registered = [converted[0], [(upper, "Late", ["late.csv"]), *converted[1]], []]
+    registered = [converted[0], [*converted[1], (upper, "Late", ["late.csv"])], []]
     previous = original.read_bytes()
     for name, expected, files in (
             ("figures-converted", converted, [["flow.csv", "pressure.csv"], ["pressure.csv"], []]),

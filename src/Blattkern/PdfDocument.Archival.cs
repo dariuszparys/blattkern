@@ -34,7 +34,7 @@ public sealed partial class PdfDocument
                 pageDiscovery?.ChargeVisits(existing?.Items.Count ?? 0);
                 if (pageDiscovery is not null && !link) CheckUnlinkedPage(page.Dictionary, existing);
                 bool hasFigure = illustrated.Contains(number);
-                var annotations = illustrated.Count > 0 ? PageAnnotations(page.Dictionary) : null;
+                var annotations = illustrated.Count > 0 ? ReadAnnotations(page.Dictionary) : null;
                 var resources = archival ? page.InheritedResources : null;
                 if (resources is null && !link) continue;
                 if (page.Token is not PdfRef pageRef) throw Malformed("Expected an indirect page.");
@@ -58,6 +58,7 @@ public sealed partial class PdfDocument
                     hasFigure ? annotations : null, hasFigure ? Geometry(page) : null));
                 else objects.Add(new PdfWriteObject(pageRef, revised));
             }
+            CheckAnnotationFiles();
             pageDiscovery?.ChargeVisits(visited.Count);
             return number;
         }

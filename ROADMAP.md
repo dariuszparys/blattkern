@@ -7,19 +7,10 @@ and to read them again, offline and without the system that produced them.
 
 ## Current focus
 
-**Help recipients tell files apart.** When two attachments have the same name, a recipient
-should be able to compare their descriptions, roles and recorded dates, then extract the
-exact file they chose. A missing date should stay unknown.
-
-## Next
-
-**Link data to a single figure.** When a page shows three charts, each one should lead to its
-own readings.
-
-## Longer-term direction
-
 **Show how a result was reached.** A reviewer follows an average back to its raw readings and
 to the procedure or script that produced it. If a link is missing, the report says so.
+
+## Longer-term direction
 
 **Keep the trail intact as a report grows.** When a lab adds a correction, a reader can still
 recover the earlier data and see which figures the new data concerns.

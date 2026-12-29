@@ -33,11 +33,83 @@ public sealed partial class PdfDocument
         {
             var catalog = RegisterDocumentFiles();
             var pages = new List<List<Candidate>>();
-            VisitPageNode(Entry(catalog, "Pages") ?? throw Malformed("Missing page tree."), 0, pages);
+            VisitPageNode(Entry(catalog, "Pages") ?? throw Malformed("Missing page tree."), null, 0, page => pages.Add(PageFiles(page.Dictionary)));
             var result = new List<PdfPageAttachments>(pages.Count);
             foreach (var page in pages)
                 result.Add(new PdfPageAttachments(result.Count + 1, DescribeAll(page)));
             return result.AsReadOnly();
+        }
+
+        // Page /AF arrays are not read, so damage there does not hide the figures.
+        public IReadOnlyList<PdfFigureAttachments> ReadFigures()
+        {
+            var catalog = RegisterDocumentFiles();
+            var figures = new List<(int Number, PdfPageBounds Bounds, string? Title, List<Candidate> Files)>();
+            int number = 0;
+            VisitPageNode(Entry(catalog, "Pages") ?? throw Malformed("Missing page tree."), null, 0, page =>
+            {
+                number++;
+                PdfPageGeometry? geometry = null;
+                if (Entry(page.Dictionary, "Annots") is not { } entry || document.Value(entry, syntax) is not (var value and not PdfNull)) return;
+                foreach (var item in ArrayValue(value).Items)
+                {
+                    ChargeVisits();
+                    if (document.Value(item, syntax) is not (var target and not PdfNull)) continue;
+                    var annotation = target as PdfDictionary ?? throw Malformed("Expected an annotation dictionary.");
+                    var files = AnnotationFiles(annotation);
+                    if (files.Count == 0) continue;
+                    // Read the page boxes only if a figure needs them.
+                    geometry ??= PdfPageGeometry.Create(page.Inherited);
+                    var rectangle = Entry(annotation, "Rect") is { } rect ? document.Value(rect, syntax) : null;
+                    figures.Add((number, geometry.Value.Display(PdfPageGeometry.Box(rectangle)),
+                        document.ReadableText(annotation, "Contents", syntax) ?? document.ReadableText(annotation, "Subj", syntax), files));
+                }
+            });
+            // Describe files after the walk, so that Sources includes every place that refers to them.
+            var result = new List<PdfFigureAttachments>(figures.Count);
+            foreach (var (page, bounds, title, files) in figures)
+                if (DescribeAll(files) is { Count: > 0 } attachments)
+                    result.Add(new PdfFigureAttachments(page, bounds, title, attachments));
+            return result.AsReadOnly();
+        }
+
+        // Only a file attachment annotation defines /FS as its file. A plain name in /FS refers to a file outside the PDF.
+        private List<Candidate> AnnotationFiles(PdfDictionary annotation)
+        {
+            var files = new List<Candidate>();
+            if (Entry(annotation, "FS") is { } file && document.OptionalName(annotation, "Subtype", syntax) == "FileAttachment" &&
+                document.Value(file, syntax) is not (PdfString or PdfNull))
+                files.Add(RegisterAssociated(file, PdfAttachmentSources.Annotation));
+            AddAssociated(annotation, PdfAttachmentSources.Annotation, files);
+            return files;
+        }
+
+        private List<Candidate> PageFiles(PdfDictionary page)
+        {
+            var files = new List<Candidate>();
+            AddAssociated(page, PdfAttachmentSources.PageAf, files);
+            return files;
+        }
+
+        private void AddAssociated(PdfDictionary owner, PdfAttachmentSources source, List<Candidate> files)
+        {
+            if (Entry(owner, "AF") is not { } af || document.Value(af, syntax) is not (var associated and not PdfNull)) return;
+            var known = files.ToHashSet();
+            foreach (var item in ArrayValue(associated).Items)
+                if (RegisterAssociated(item, source) is var file && known.Add(file))
+                    files.Add(file);
+        }
+
+        private sealed record PageNode(PdfDocument Document, PdfSyntax Syntax, PdfDictionary Dictionary, PageNode? Parent)
+        {
+            /// <summary>Resolves an inheritable entry. As in ReadPageEvidence, a null defers to the parent.</summary>
+            public PdfValue? Inherited(string key)
+            {
+                for (var node = this; node is not null; node = node.Parent)
+                    if (Entry(node.Dictionary, key) is { } entry && Document.Value(entry, Syntax) is var value and not PdfNull)
+                        return value;
+                return null;
+            }
         }
 
         private PdfDictionary RegisterDocumentFiles()
@@ -55,7 +127,7 @@ public sealed partial class PdfDocument
         }
 
         // Number pages like ReadPageEvidence. /AF is not inheritable, so ignore it on intermediate nodes.
-        private void VisitPageNode(PdfValue value, int depth, List<List<Candidate>> pages)
+        private void VisitPageNode(PdfValue value, PageNode? parent, int depth, Action<PageNode> visit)
         {
             ChargeVisits();
             if (depth > PdfSyntax.MaxDepth)
@@ -63,20 +135,15 @@ public sealed partial class PdfDocument
             if (value is not PdfRef reference || !pageNodes.Add(reference))
                 throw Malformed("Invalid or repeated page reference.");
             var node = document.Dictionary(value, syntax);
+            var current = new PageNode(document, syntax, node, parent);
             switch (document.OptionalName(node, "Type", syntax))
             {
                 case "Pages":
                     foreach (var kid in ArrayValue(Entry(node, "Kids") ?? throw Malformed("Missing page tree children.")).Items)
-                        VisitPageNode(kid, depth + 1, pages);
+                        VisitPageNode(kid, current, depth + 1, visit);
                     break;
                 case "Page":
-                    var files = new List<Candidate>();
-                    var onPage = new HashSet<Candidate>();
-                    if (Entry(node, "AF") is { } af && document.Value(af, syntax) is var associated and not PdfNull)
-                        foreach (var item in ArrayValue(associated).Items)
-                            if (RegisterAssociated(item, PdfAttachmentSources.PageAf) is var file && onPage.Add(file))
-                                files.Add(file);
-                    pages.Add(files);
+                    visit(current);
                     break;
                 default:
                     throw Malformed("Invalid page tree node.");

@@ -33,6 +33,7 @@ Each case opens one input from memory. Every eighth case uses a seekable stream.
 4. `TryCopyCatalogXmpTo`, `ReadInformation`, `ReadPageEvidence` and `InspectPdfA3Carrier`.
 5. `WriteWithAttachment` with a small text file. If the original attachments were listable, reopen the output, find the added file by its raw name-tree key and verify its payload. Compare each original attachment’s metadata, aliases and order, and the payload hashes of the files read in step 2.
 6. `ListPageAttachments`, then `ReadAttachment` for the first eight files. Check that a file registered in the document has the same handle as in step 2.
+7. `ListFigureAttachments`, with the same reads and handle check as in step 6.
 
 The run does not cover `RepairPdfA3Carrier`, the archival conversion options, the page writer or the TrueType parser for fonts that the caller supplies. It does not measure code coverage, and the mutations are not guided by it. The table of outcomes in the report shows how many cases reach each operation.
 
@@ -88,7 +89,7 @@ Run seed 1, cases 0 to 199999
 | `Open` | 81922 | 109605 | 2123 | 445 | 5905 | 0 |
 | `OpenReadOnlyWithEmptyPassword` | 488 | 807 | 0 | 0 | 4610 | 0 |
 | `ListAttachments` | 58678 | 23260 | 107 | 365 | 0 | 0 |
-| `ReadAttachment + CopyAttachmentTo` | 36051 | 2326 | 665 | 0 | 0 | 0 |
+| `ReadAttachment + CopyAttachmentTo` | 36872 | 2398 | 670 | 0 | 0 | 0 |
 | `ListFileSpecifications` | 63401 | 18594 | 52 | 363 | 0 | 0 |
 | `ReadEmbeddedFile` | 44279 | 6036 | 617 | 2 | 0 | 0 |
 | `TryCopyCatalogXmpTo` | 75730 | 6670 | 10 | 0 | 0 | 0 |
@@ -97,6 +98,7 @@ Run seed 1, cases 0 to 199999
 | `InspectPdfA3Carrier` | 33064 | 46539 | 2787 | 20 | 0 | 0 |
 | `WriteWithAttachment` | 44976 | 7352 | 8083 | 331 | 21668 | 0 |
 | `ListPageAttachments` | 55123 | 26909 | 20 | 358 | 0 | 0 |
+| `ListFigureAttachments` | 54575 | 27455 | 22 | 358 | 0 | 0 |
 
 Decoded attachment bytes: 55492971. Page glyphs read: 12520848.
 Defects: 0

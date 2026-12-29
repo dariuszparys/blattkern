@@ -3,7 +3,7 @@ namespace Blattkern;
 /// <summary>A point measured in PDF points in displayed page coordinates.</summary>
 public readonly record struct PdfPagePoint(double X, double Y);
 
-/// <summary>The visible page rectangle after crop-box translation and page rotation.</summary>
+/// <summary>A rectangle in displayed page coordinates, after crop-box translation and page rotation.</summary>
 public readonly record struct PdfPageBounds(double Left, double Bottom, double Right, double Top);
 
 /// <summary>Orientation of the baseline in displayed page coordinates.</summary>

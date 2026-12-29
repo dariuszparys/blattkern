@@ -254,12 +254,24 @@ def check_pump_failures(example, pdf, queue):
         read = subprocess.run([*example, "read", target, "2"], cwd=ROOT, capture_output=True, text=True)
         assert read.returncode == 1 and not read.stdout and read.stderr.splitlines() == [message], (name, read)
 
+    def reject_chart(name, changed, message):
+        target = pdf.with_name(name + ".pdf")
+        target.write_bytes(subprocess.check_output(["fix-qdf"], input=changed))
+        qpdf(target, "--check")
+        read = subprocess.run([*example, "chart", target, "Outlet pressure"], cwd=ROOT, capture_output=True, text=True)
+        assert (read.returncode, read.stdout, read.stderr.splitlines()) == (1, "", [message]), (name, read)
+
     assert qdf.count(b"1,2.480") == 1
     reject("changed-reading", qdf.replace(b"1,2.480", b"1,2.780"),
            "Page 2 prints 2.500 bar, but pressure.csv gives 2.600 bar.")
-    chart = subprocess.run([*example, "chart", pdf.with_name("changed-reading.pdf"), "Outlet pressure"], cwd=ROOT, capture_output=True, text=True)
-    assert (chart.returncode, chart.stdout, chart.stderr.splitlines()) == (
-        1, "", ["The chart Outlet pressure prints 2.480 2.510 2.510, but pressure.csv contains 2.780 2.510 2.510."]), chart
+    reject_chart("changed-chart-reading", qdf.replace(b"1,2.480", b"1,2.780"),
+                 "The chart Outlet pressure prints 2.480 2.510 2.510, but pressure.csv contains 2.780 2.510 2.510.")
+    # Cover the first value of the chart with larger text.
+    [ref] = inspect(pdf)["pages"][3]["contents"]
+    value = [line for line in file_bytes(pdf, ref).splitlines() if b" 9 Tf " in line][3]
+    assert qdf.count(value) == 1
+    reject_chart("covered-chart-reading", qdf.replace(value, value + b"\n" + value.replace(b" 9 Tf ", b" 10 Tf ")),
+                 "The chart Outlet pressure has hidden, overlapping or unreadable values.")
     reject("invalid-reading", qdf.replace(b"1,2.480", b"1,error"),
            "Page 2 has invalid readings in pressure.csv.")
     reject("missing-reading", qdf.replace(b"1,2.480", b"1"),

@@ -83,7 +83,7 @@ public sealed class PdfDocumentBuilder
     internal void CountPageLink()
     {
         if (pageLinks == MaxPageLinks)
-            throw new PdfException(PdfErrorCode.LimitExceeded, $"A document can contain at most {MaxPageLinks} page links.");
+            throw new PdfException(PdfErrorCode.LimitExceeded, $"A document can contain at most {MaxPageLinks} links between pages.");
         pageLinks++;
     }
 

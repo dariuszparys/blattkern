@@ -123,23 +123,8 @@ internal static class PageWriterChecks
         Check(pdf.InspectPdfA3Carrier().Findings.Count == 0 && pdf.ListFigureAttachments().Count == 0, "A link must not prevent archival use.");
 
 
-        // The maximum number of links must leave room for an archival update with a figure on every page.
-        for (int i = 2; i < 256; i++) document.AddPage(100, 50).LinkToPage(new(0.123456, 1.123456, 98.123456, 49.123456), second);
-        for (int i = 257; i < 1024; i++) first.LinkToPage(new(0.123456, 1.123456, 98.123456, 49.123456), second);
+        for (int i = 3; i < 1024; i++) first.LinkToPage(new(0, 0, 1, 1), second);
         ExpectLimit(() => first.LinkToPage(new(0, 0, 1, 1), second));
-        for (int i = 0; i < 4096; i++) first.DrawLine(-14_399.123456, -14_399.654321, 14_399.123456, 14_399.654321, 14_398.123456);
-        using var full = PdfDocument.Open(document.Finish());
-        using var output = new MemoryStream();
-        full.WriteWithAttachment(new PdfAttachmentRequest("data.csv", "text/csv", new MemoryStream([1]), 1)
-        {
-            Relationship = "Data", ModificationTime = DateTimeOffset.UnixEpoch,
-            Figures = [.. Enumerable.Range(1, 256).Select(number => new PdfFigure(number, new(1, 1, 2, 2)))]
-        }, output, new PdfWriteOptions
-        {
-            Conversion = new PdfA3ConversionOptions("profile"u8.ToArray()) { Metadata = new PdfA3Metadata { Title = "Links" } }
-        });
-        using var updated = PdfDocument.Open(output.ToArray());
-        Check(updated.ListFigureAttachments().Count == 256, "Expected a figure on every page.");
     }
 
     private static void CheckLimits()

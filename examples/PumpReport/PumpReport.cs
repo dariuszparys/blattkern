@@ -6,7 +6,7 @@ internal static class PumpReport
 {
     private const int PageWidth = 420, PageHeight = 400;
     private const int ResultSize = 22, ResultRight = 384, ResultBaseline = 298;
-    private const int ReadingSize = 9;
+    private const int ReadingSize = 9, HeadingHeight = 20, BarStart = 76, BarEnd = 336;
     // Each chart on page 4 shows one column of a file. The same readings are printed on another page.
     private static readonly Chart[] Charts =
     [
@@ -89,12 +89,17 @@ internal static class PumpReport
 
         var evidence = report.ReadPageEvidence().Single(page => page.Number == chart.PageNumber);
         if (evidence.Error is { } error) throw new InvalidDataException($"Could not read page {chart.PageNumber}: {error}");
-        // Only the readings use 9 pt. Each stands on its own line, from the first run to the last.
-        var glyphs = evidence.Glyphs.Where(glyph => glyph.PointSize == ReadingSize && Contains(chart.Bounds, glyph.Start)).ToArray();
-        if (glyphs.Any(glyph => glyph.RenderingMode != PdfTextRenderingMode.Fill || !glyph.HasUnicodeMapping))
-            throw new InvalidDataException($"The chart {title} has hidden or unreadable values.");
+        // Only the readings use 9 pt. Each stands on its own line, from the first run to the last. Also check
+        // other sizes to the right of the bars, below the chart's heading, for overlapping text.
+        var glyphs = evidence.Glyphs.Where(glyph => Contains(chart.Bounds, glyph.Start) && (glyph.PointSize == ReadingSize ||
+            (glyph.Start.X > BarEnd && glyph.Start.Y < chart.Bounds.Top - HeadingHeight))).ToArray();
+        if (glyphs.Any(glyph => glyph.PointSize != ReadingSize || glyph.RenderingMode != PdfTextRenderingMode.Fill || !glyph.HasUnicodeMapping))
+            throw new InvalidDataException($"The chart {title} has hidden, overlapping or unreadable values.");
         string printed = string.Join(' ', glyphs.GroupBy(glyph => glyph.Start.Y).Select(line => string.Concat(line.Select(glyph => glyph.Unicode))));
-        string readings = string.Join(' ', Rows(csv).Skip(1).Select(row => row.ElementAtOrDefault(1)));
+        var rows = Rows(csv);
+        if (rows.Length < 2 || rows.Any(row => row.Length < 2))
+            throw new InvalidDataException("Expected a header followed by complete rows of readings.");
+        string readings = string.Join(' ', rows.Skip(1).Select(row => row[1]));
         if (printed != readings)
             throw new InvalidDataException($"The chart {title} prints {printed}, but {data.DisplayName} contains {readings}.");
         return $"Page {chart.PageNumber}, {title}: {data.DisplayName}\n{csv}Printed {printed}";
@@ -182,13 +187,13 @@ internal static class PumpReport
             charts.DrawLine(384 - size.Advance, top - 16, 384, top - 16, 0.5);
             charts.LinkToPage(new PdfPageBounds(384 - size.Advance, top - 17, 384, top - 14 + size.Ascent), pages[chart.DataPage - 1]);
 
-            // The bars start at zero and the longest one measures 260 points.
+            // The bars start at zero and the longest one fills the space.
             var values = rows.Skip(1).Select(row => double.Parse(row[1], CultureInfo.InvariantCulture)).ToArray();
             for (int i = 0; i < values.Length; i++)
             {
                 double y = top - 32 - 16 * i;
                 charts.DrawText(font, 10, $"Run {rows[i + 1][0]}", 36, y);
-                charts.DrawLine(76, y + 3.5, 76 + 260 * values[i] / values.Max(), y + 3.5, 5);
+                charts.DrawLine(BarStart, y + 3.5, BarStart + (BarEnd - BarStart) * values[i] / values.Max(), y + 3.5, 5);
                 charts.DrawText(font, ReadingSize, rows[i + 1][1], 384 - builder.MeasureText(font, ReadingSize, rows[i + 1][1]).Advance, y);
             }
         }

@@ -140,7 +140,7 @@ All maxima are inclusive and apply together. MiB means 1,048,576 bytes.
 | Pages | 256 per document |
 | Text per run | 4,096 Unicode scalars for either measurement or drawing |
 | Drawing calls | 4,096 nonempty text runs and line segments **combined** per document. Each line counts once, including a coincident pair of endpoints. |
-| Page links | 1,024 per document, so that an archival update of the finished PDF stays within the default parsing limit |
+| Links between pages | 1,024 per document, so that an archival update of the finished PDF stays within the default parsing limit |
 | Drawn text | 250,000 scalars across all pages |
 | Finished PDF | 32 MiB including embedded fonts, streams and cross-reference data |
 

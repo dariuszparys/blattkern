@@ -135,8 +135,28 @@ foreach (var page in report.ListPageAttachments())
 - A page without files has an empty list. `Number` starts at 1 and matches `ReadPageEvidence`.
 - A file has the same handle here and in `ListAttachments`, so match files by `Handle`. A file linked from several pages is listed on each of them. A repeated reference on one page counts once.
 - `Sources` includes `PageAf` and, for files registered in the document, `EmbeddedFiles` or `CatalogAf`. `ListAttachments` never visits pages, so it omits files that only a page refers to and never reports `PageAf`.
-- Links without embedded data are skipped. An `/AF` entry on a page tree node does not apply to the pages below it. Links from annotations, structure elements and page content are not read.
+- Links without embedded data are skipped. An `/AF` entry on a page tree node does not apply to the pages below it. Links from structure elements and page content are not read. For links from annotations, see [the next section](#list-the-files-behind-a-chart-or-table).
 - A malformed page tree, `/AF` entry or document-level registration raises `MalformedPdf`. Long documents can require a higher [`MaximumParsedValues`](#limits-and-errors).
+
+### List the files behind a chart or table
+
+An annotation can link files to one area of a page, such as a single chart. `ListFigureAttachments` returns these areas in page order, then in the order of the page's annotations.
+
+```csharp
+using var report = PdfDocument.Open("report.pdf");
+foreach (var figure in report.ListFigureAttachments())
+    foreach (var file in figure.Attachments)
+        Console.WriteLine($"Page {figure.PageNumber}, {figure.Title ?? "untitled"}: {file.DisplayName}");
+```
+
+- An area counts if it is a file attachment annotation or any annotation with an `/AF` array, whichever program wrote it. Areas without embedded files and references to deleted annotations are skipped.
+- `Bounds` uses the displayed page coordinates of `ReadPageEvidence`, so you can compare it with the glyphs. It can extend beyond the page.
+- `Title` is the annotation's `/Contents`, otherwise its `/Subj`. It is null if neither has readable text.
+- The file that a viewer opens comes first, followed by the `/AF` array. A repeated file on one annotation counts once.
+- Handles match those from `ListAttachments` and `ListPageAttachments`. `Sources` includes `Annotation`, and never `PageAf`.
+- A damaged annotation, a reference to a missing file specification or a damaged rectangle of a linked area raises `MalformedPdf`, and a file whose name Blattkern cannot decode raises `UnsupportedFeature`. The other listings still work.
+- The listing reads every annotation, including ordinary links. A document with many of them can raise `LimitExceeded`. Set a higher [`MaximumParsedValues`](#limits-and-errors), but the walk stops at 250,000 visits: page tree nodes, attachment keys, annotations and file references.
+- Links from page content, images and structure elements are not read.
 
 ## Append an attachment
 

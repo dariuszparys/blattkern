@@ -62,6 +62,7 @@ HeaderChecks.Run(args[0]);
 IndirectNameChecks.Run();
 DirectAttachmentChecks.Run(args[0]);
 PageAttachmentChecks.Run(args[0]);
+FigureAttachmentChecks.Run();
 AttachmentDetailChecks.Run();
 ParserLimitChecks.Run(args[0]);
 HostileInputChecks.Run();

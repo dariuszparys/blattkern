@@ -30,7 +30,7 @@ internal static class FuzzTarget
     [
         "Open", "OpenReadOnlyWithEmptyPassword", "ListAttachments", "ReadAttachment + CopyAttachmentTo",
         "ListFileSpecifications", "ReadEmbeddedFile", "TryCopyCatalogXmpTo", "ReadInformation", "ReadPageEvidence",
-        "InspectPdfA3Carrier", "WriteWithAttachment", "ListPageAttachments",
+        "InspectPdfA3Carrier", "WriteWithAttachment", "ListPageAttachments", "ListFigureAttachments",
     ];
 
     /// <summary>Four times the documented decoded-byte budget of one operation.</summary>
@@ -85,6 +85,16 @@ internal static class FuzzTarget
                     bool shared = file.Sources != PdfAttachmentSources.PageAf;
                     if (files is not null && shared != files.Any(known => known.Handle == file.Handle))
                         throw new FuzzDefect(Stages[11], "different handles", $"sources and handles disagree for {file.DisplayName}");
+                    Stage(3, tally, () => pdf.ReadAttachment(file.Handle));
+                }
+
+            IReadOnlyList<PdfFigureAttachments>? figures = null;
+            if (Stage(12, tally, () => figures = pdf.ListFigureAttachments()) == 0)
+                foreach (var file in figures!.SelectMany(figure => figure.Attachments).DistinctBy(file => file.Handle).Take(FilesPerCase))
+                {
+                    bool shared = file.Sources != PdfAttachmentSources.Annotation;
+                    if (files is not null && shared != files.Any(known => known.Handle == file.Handle))
+                        throw new FuzzDefect(Stages[12], "different handles", $"sources and handles disagree for {file.DisplayName}");
                     Stage(3, tally, () => pdf.ReadAttachment(file.Handle));
                 }
         }

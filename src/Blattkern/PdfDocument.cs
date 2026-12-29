@@ -20,6 +20,7 @@ public sealed partial class PdfDocument : IDisposable
     private readonly Dictionary<PdfRef, PdfAttachmentHandle> handles = [];
     private IReadOnlyList<PdfAttachment>? attachments;
     private IReadOnlyList<PdfPageAttachments>? pageAttachments;
+    private IReadOnlyList<PdfFigureAttachments>? figureAttachments;
     private bool disposed;
 
     private PdfDocument(Stream input, bool leaveOpen, CancellationToken cancellationToken, PdfOpenOptions? options,
@@ -105,6 +106,22 @@ public sealed partial class PdfDocument : IDisposable
 
         using var syntax = CreateSyntax(cancellationToken);
         return pageAttachments = new AttachmentDiscovery(this, syntax, cancellationToken).ReadPages();
+    }
+
+    /// <summary>Lists the areas of pages, such as charts and tables, that have their own embedded files.
+    /// Reads the file attachment annotations and the /AF arrays of all annotations, in page order and then in
+    /// the order of the annotations.</summary>
+    /// <remarks>A file has the same handle here and in the other listings. Sources combines Annotation with the
+    /// places in the document that refer to the file, but leaves out PageAf. Annotations without embedded files are skipped.
+    /// Links from page content, images or structure elements are not read.</remarks>
+    public IReadOnlyList<PdfFigureAttachments> ListFigureAttachments(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (figureAttachments != null) return figureAttachments;
+
+        using var syntax = CreateSyntax(cancellationToken);
+        return figureAttachments = new AttachmentDiscovery(this, syntax, cancellationToken).ReadFigures();
     }
 
     /// <summary>Lists all document-level file specifications, including direct dictionaries and references
@@ -198,6 +215,7 @@ public sealed partial class PdfDocument : IDisposable
         disposed = true;
         attachments = null;
         pageAttachments = null;
+        figureAttachments = null;
         handles.Clear();
         index.Security?.Dispose();
         if (!leaveOpen) input.Dispose();

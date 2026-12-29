@@ -70,7 +70,7 @@ cli=artifacts/cli/Blattkern.Cli
 
 `list --json` returns an array in discovery order without decoding file contents. Each entry
 has a zero-based `index`, `displayName`, `mediaType`, `declaredSize` in bytes and `relationship`.
-Missing metadata is `null`. A PDF without attachments returns `[]`.
+Missing metadata is `null`. A PDF without attachments returns `[]`. The CLI leaves out files that only an annotation refers to. Use `ListFigureAttachments` in the library for those.
 
 `pages` lists the one-based numbers of the pages that refer to the file. Files that only pages refer to
 follow the document’s own attachments. If the pages cannot be read, `pages` is `null`, those files are missing

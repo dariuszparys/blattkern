@@ -33,6 +33,7 @@ Each case opens one input from memory. Every eighth case uses a seekable stream.
 4. `TryCopyCatalogXmpTo`, `ReadInformation`, `ReadPageEvidence` and `InspectPdfA3Carrier`.
 5. `WriteWithAttachment` with a small text file. If the original attachments were listable, reopen the output, find the added file by its raw name-tree key and verify its payload. Compare each original attachment’s metadata, aliases and order, and the payload hashes of the files read in step 2.
 6. `ListPageAttachments`, then `ReadAttachment` for the first eight files. Check that a file registered in the document has the same handle as in step 2.
+7. `ListFigureAttachments`, with the same reads and handle check as in step 6.
 
 The run does not cover `RepairPdfA3Carrier`, the archival conversion options, the page writer or the TrueType parser for fonts that the caller supplies. It does not measure code coverage, and the mutations are not guided by it. The table of outcomes in the report shows how many cases reach each operation.
 
@@ -85,20 +86,21 @@ Run seed 1, cases 0 to 199999
 
 | Operation | ok | MalformedPdf | UnsupportedFeature | LimitExceeded | ProtectedDocument | DuplicateAttachment |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Open` | 81922 | 109605 | 2123 | 445 | 5905 | 0 |
-| `OpenReadOnlyWithEmptyPassword` | 488 | 807 | 0 | 0 | 4610 | 0 |
-| `ListAttachments` | 58678 | 23260 | 107 | 365 | 0 | 0 |
-| `ReadAttachment + CopyAttachmentTo` | 36051 | 2326 | 665 | 0 | 0 | 0 |
-| `ListFileSpecifications` | 63401 | 18594 | 52 | 363 | 0 | 0 |
-| `ReadEmbeddedFile` | 44279 | 6036 | 617 | 2 | 0 | 0 |
-| `TryCopyCatalogXmpTo` | 75730 | 6670 | 10 | 0 | 0 | 0 |
-| `ReadInformation` | 81075 | 1334 | 1 | 0 | 0 | 0 |
-| `ReadPageEvidence` | 63886 | 18504 | 20 | 0 | 0 | 0 |
-| `InspectPdfA3Carrier` | 33064 | 46539 | 2787 | 20 | 0 | 0 |
-| `WriteWithAttachment` | 44976 | 7352 | 8083 | 331 | 21668 | 0 |
-| `ListPageAttachments` | 55123 | 26909 | 20 | 358 | 0 | 0 |
+| `Open` | 81784 | 109738 | 2136 | 444 | 5898 | 0 |
+| `OpenReadOnlyWithEmptyPassword` | 486 | 804 | 0 | 0 | 4608 | 0 |
+| `ListAttachments` | 58447 | 23343 | 105 | 375 | 0 | 0 |
+| `ReadAttachment + CopyAttachmentTo` | 36643 | 2389 | 671 | 0 | 0 | 0 |
+| `ListFileSpecifications` | 63199 | 18646 | 54 | 371 | 0 | 0 |
+| `ReadEmbeddedFile` | 44108 | 6033 | 615 | 4 | 0 | 0 |
+| `TryCopyCatalogXmpTo` | 75601 | 6658 | 11 | 0 | 0 | 0 |
+| `ReadInformation` | 80928 | 1341 | 1 | 0 | 0 | 0 |
+| `ReadPageEvidence` | 63787 | 18460 | 23 | 0 | 0 | 0 |
+| `InspectPdfA3Carrier` | 33056 | 46388 | 2806 | 20 | 0 | 0 |
+| `WriteWithAttachment` | 44853 | 7396 | 8073 | 338 | 21610 | 0 |
+| `ListPageAttachments` | 54978 | 26902 | 23 | 367 | 0 | 0 |
+| `ListFigureAttachments` | 54447 | 27431 | 25 | 367 | 0 | 0 |
 
-Decoded attachment bytes: 55492971. Page glyphs read: 12520848.
+Decoded attachment bytes: 54874386. Page glyphs read: 12481610.
 Defects: 0
 ```
 

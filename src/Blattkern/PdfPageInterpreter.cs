@@ -77,32 +77,11 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax, bool 
 
     private PdfPageEvidence ReadPage(int number, PdfDictionary page, PageNode? parent)
     {
-        var media = Box(Inherited(page, parent, "MediaBox").Value);
-        var crop = Inherited(page, parent, "CropBox").Value is { } rectangle ? Box(rectangle) : media;
-        double left = Math.Max(media.Left, crop.Left), right = Math.Min(media.Right, crop.Right);
-        double bottom = Math.Max(media.Bottom, crop.Bottom), top = Math.Min(media.Top, crop.Top);
-        if (right < left || top < bottom) throw Bad("Invalid displayed crop box.");
-        long degrees = Inherited(page, parent, "Rotate").Value switch
-        {
-            null => 0,
-            PdfInteger angle => angle.Value,
-            _ => throw Bad("Invalid page rotation.")
-        };
-        int rotation = (int)(((degrees % 360) + 360) % 360);
-        var transform = rotation switch
-        {
-            0 => new PdfTextMatrix(1, 0, 0, 1, -left, -bottom),
-            90 => new PdfTextMatrix(0, -1, 1, 0, -bottom, right),
-            180 => new PdfTextMatrix(-1, 0, 0, -1, right, top),
-            270 => new PdfTextMatrix(0, 1, -1, 0, top, -left),
-            _ => throw Bad("Page rotation is not a multiple of 90 degrees.")
-        };
-        bool sideways = rotation is 90 or 270;
-        var bounds = new PdfPageBounds(0, 0, sideways ? top - bottom : right - left, sideways ? right - left : top - bottom);
+        var geometry = PdfPageGeometry.Create(key => Inherited(page, parent, key).Value, objects.Resolve);
         var output = new PageOutput();
         var resources = Inherited(page, parent, "Resources");
         if (resources.IsStream || resources.Value is not (null or PdfDictionary)) throw Bad("Invalid page resources.");
-        var interpreter = new Content(this, output, (PdfDictionary?)resources.Value, new Graphics(transform));
+        var interpreter = new Content(this, output, (PdfDictionary?)resources.Value, new Graphics(geometry.Transform));
         if (page.Entries.TryGetValue("Contents", out var contents))
         {
             if (objects.Stream(contents) is { } single) interpreter.Process(single);
@@ -110,14 +89,7 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax, bool 
                 interpreter.Process(objects.DecodeContents(list));
             else if (objects.Resolve(contents) is not PdfNull) throw Bad("Invalid page contents.");
         }
-        return new(number, bounds, rotation, output.Glyphs.AsReadOnly(), output.ImageCount, null);
-    }
-
-    private static PdfPageBounds Box(PdfValue? box)
-    {
-        if (box is not PdfArray { Items.Count: 4 } a) throw Bad("Missing or invalid page rectangle.");
-        double x1 = Number(a.Items[0]), y1 = Number(a.Items[1]), x2 = Number(a.Items[2]), y2 = Number(a.Items[3]);
-        return new(Math.Min(x1, x2), Math.Min(y1, y2), Math.Max(x1, x2), Math.Max(y1, y2));
+        return new(number, geometry.Bounds, geometry.Rotation, output.Glyphs.AsReadOnly(), output.ImageCount, null);
     }
 
     private PdfGlyphFont Font(PdfValue? entry)

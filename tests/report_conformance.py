@@ -210,20 +210,30 @@ def page_jumps(pdf):
 
 
 def check_pump_report(directory, queue):
-    """Recover each page's file from the example report with qpdf alone."""
+    """Recover each page's and chart's file from the example report with qpdf alone."""
     example = ["dotnet", "run", "--project", "examples/PumpReport", "-c", "Release", "--no-build", "--"]
     subprocess.run([*example, "create", directory], cwd=ROOT, check=True)
     pdf = directory / "pump.pdf"
     qpdf(pdf, "--check")
-    assert page_files(pdf) == [["flow.csv"], ["pressure.csv"]], page_files(pdf)
-    names = ["flow.csv", "pressure.csv", "procedure.txt"]
+    data = ["flow.csv", "pressure.csv", "temperature.csv"]
+    assert page_files(pdf) == [[name] for name in data] + [data], page_files(pdf)
+    charts = [([30, 236, 390, 312], "Volume", ["flow.csv"]), ([30, 154, 390, 230], "Outlet pressure", ["pressure.csv"]),
+              ([30, 72, 390, 148], "Water temperature", ["temperature.csv"])]
+    assert page_figures(pdf) == [[], [], [], charts], page_figures(pdf)
+    assert [[target for _, target in links] for links in page_jumps(pdf)] == [[], [], [], [1, 2, 3]], page_jumps(pdf)
+    names = ["flow.csv", "pressure.csv", "procedure.txt", "temperature.csv"]
     assert sorted(inspect(pdf)["attachments"]) == names
     for name in names:
         assert qpdf(pdf, "--show-attachment=" + name) == (FIXTURES / "report" / name).read_bytes(), name
-    for number, printed in ((1, b"1.000 L/min"), (2, b"2.500 bar")):
+    for number, printed in ((1, b"1.000 L/min"), (2, b"2.500 bar"), (3, "20.267 °C".encode())):
         assert printed in run("pdftotext", "-f", str(number), "-l", str(number), "-layout", pdf, "-"), printed
         result = run(*example, "read", pdf, str(number))
         assert b"recalculated " + printed in result, result
+    for _, title, [name] in charts:
+        rows = (FIXTURES / "report" / name).read_text().splitlines()[1:]
+        result = run(*example, "chart", pdf, title).decode()
+        assert result.splitlines()[0] == f"Page 4, {title}: {name}", result
+        assert result.splitlines()[-1] == "Printed " + " ".join(row.split(",")[1] for row in rows), result
     queue(pdf)
     check_pump_failures(example, pdf, queue)
 
@@ -247,6 +257,9 @@ def check_pump_failures(example, pdf, queue):
     assert qdf.count(b"1,2.480") == 1
     reject("changed-reading", qdf.replace(b"1,2.480", b"1,2.780"),
            "Page 2 prints 2.500 bar, but pressure.csv gives 2.600 bar.")
+    chart = subprocess.run([*example, "chart", pdf.with_name("changed-reading.pdf"), "Outlet pressure"], cwd=ROOT, capture_output=True, text=True)
+    assert (chart.returncode, chart.stdout, chart.stderr.splitlines()) == (
+        1, "", ["The chart Outlet pressure prints 2.480 2.510 2.510, but pressure.csv contains 2.780 2.510 2.510."]), chart
     reject("invalid-reading", qdf.replace(b"1,2.480", b"1,error"),
            "Page 2 has invalid readings in pressure.csv.")
     reject("missing-reading", qdf.replace(b"1,2.480", b"1"),

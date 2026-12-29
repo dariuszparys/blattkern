@@ -13,7 +13,8 @@ REPORT_INPUTS = {
     "flow.csv": "d114598b02c3e2ac2d243681d506212ebde52bc5d2570793e4169c719f127477",
     "method.txt": "d799402aace349eab12d59d9dc4e97cb01cbdb913426023b1401c1d8a0db1b2b",
     "pressure.csv": "3d9711e7c04c51cd27389a935029c72cb09ae0f28876a4a8f0e8ffcc64526d50",
-    "procedure.txt": "747bb641594ddbf51aaac20df91b65857ac9ede2d4b593d4f3207e7dfd439392",
+    "procedure.txt": "06c59ae5544f3296d3fcec0307b664ecaae8dc919c189a8914e73d72ff164da0",
+    "temperature.csv": "51d87bbf17729a3635ec2f82136c28aff2a7c5b5ccb6d18da2274985330afc40",
     "sRGB-v2-magic.icc": "af4efe28f6d311799865f325ba39184a2e978b113ca74124d60af7de22b105f4",
 }
 

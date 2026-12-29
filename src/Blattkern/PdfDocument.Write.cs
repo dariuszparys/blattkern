@@ -285,6 +285,8 @@ public sealed partial class PdfDocument
                 throw new ArgumentException("A figure title cannot be blank. Use null for a figure without a title.", parameter);
             if (title.Length > 16_382)
                 throw new PdfException(PdfErrorCode.LimitExceeded, "Figure title exceeds the archival text string limit.");
+            try { _ = UnicodeNameEncoding.GetByteCount(title); }
+            catch (EncoderFallbackException error) { throw new ArgumentException("A figure title contains invalid Unicode.", parameter, error); }
         }
         var (left, bottom, right, top) = figure.Bounds;
         if (!double.IsFinite(left) || !double.IsFinite(bottom) || !double.IsFinite(right) || !double.IsFinite(top))

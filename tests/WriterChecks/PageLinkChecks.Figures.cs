@@ -57,7 +57,7 @@ internal static partial class PageLinkChecks
         byte[] registered = Write(converted, FigureRegistrationSet(), Registration);
         CheckRevision(converted, registered);
         CheckPages(registered, "flow.csv pressure.csv", "pressure.csv late.csv", "late.csv");
-        CheckFigures(registered, [.. figures, "2 [30 110 270 180] Late: late.csv"]);
+        CheckFigures(registered, [figures[0], figures[1], "2 [30 110 270 180] Late: late.csv", figures[2]]);
         using var pdf = PdfDocument.Open(registered);
         Check(pdf.InspectPdfA3Carrier().Findings.Count == 0, "A report with figures must remain a suitable carrier.");
         Check(pdf.ListFigureAttachments().SelectMany(figure => figure.Attachments).All(file => file.Sources ==
@@ -99,10 +99,10 @@ internal static partial class PageLinkChecks
         byte[] carrier = FigureCarrier("/Annots 8 0 R", "/Annots 8 0 R");
         byte[] output = Write(carrier, [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }]);
         CheckRevision(carrier, output);
-        CheckFigures(output, "1 [10 10 20 20] Old: old.csv", "1 [1 2 3 4] -: new.csv", "2 [10 10 20 20] Old: old.csv");
+        CheckFigures(output, "1 [1 2 3 4] -: new.csv", "1 [10 10 20 20] Old: old.csv", "2 [10 10 20 20] Old: old.csv");
         string update = Encoding.Latin1.GetString(output.AsSpan(carrier.Length));
         Check(!update.Contains("\n4 0 obj", StringComparison.Ordinal) && !update.Contains("\n8 0 obj", StringComparison.Ordinal) &&
-              update.Contains("\n[7 0 R 15 0 R]\n", StringComparison.Ordinal), "Expected a private copy of the shared array.");
+              update.Contains("\n[15 0 R 7 0 R]\n", StringComparison.Ordinal), "Expected a private copy of the shared array.");
 
         foreach (string empty in new[] { "", "/Annots null", "/Annots []", "/Annots 10 0 R" })
             CheckFigures(Write(FigureCarrier(empty, ""), [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }]), "1 [1 2 3 4] -: new.csv");
@@ -111,7 +111,7 @@ internal static partial class PageLinkChecks
         foreach (string malformed in new[] { "/Annots 7 0 R", "/Annots [42]", "/Annots [11 0 R]" })
             Refuse<PdfException>(FigureCarrier("", malformed), [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }],
                 null, PdfErrorCode.ProtectedDocument);
-        foreach (string damaged in new[] { "/FS 8 0 R", "/FS (outside.csv)", "/AF 42", "/AF [42 10 0 R]", "/AF [<< /EF 42 >>]", "/AF 11 0 R" })
+        foreach (string damaged in new[] { "/FS 8 0 R", "/FS (outside.csv)", "/AF 42", "/AF [42 10 0 R]", "/AF [<< /EF 42 >>]", "/AF 11 0 R", "/AF 6 0 R" })
         {
             byte[] other = FigureCarrier($"/Annots [<< /Subtype /FileAttachment {damaged} >>]", "");
             CheckRevision(other, Write(other, [Request("new.csv") with { Figures = [new(1, new(1, 2, 3, 4))] }]));
@@ -144,8 +144,9 @@ internal static partial class PageLinkChecks
             Refuse<ArgumentOutOfRangeException>(pages, [Request("a.csv") with { Figures = [new(number, Upper)] }], options);
         Refuse<ArgumentNullException>(pages, [Request("a.csv") with { Figures = null! }], options);
         Refuse<ArgumentNullException>(pages, [Request("a.csv") with { Figures = [null!] }], options);
-        foreach (string title in new[] { "", " \n" })
-            Refuse<ArgumentException>(pages, [Request("a.csv") with { Figures = [new(1, Upper, title)] }], options);
+        foreach (string title in new[] { "", " \n", "Flow \ud83d" })
+            Check(Refuse<ArgumentException>(pages, [Request("a.csv") with { Figures = [new(1, Upper, title)] }], options).ParamName == "requests",
+                "Expected the parameter name.");
         Refuse<PdfException>(pages, [Request("a.csv") with { Figures = [new(1, Upper, new string('x', 16_383))] }], options, PdfErrorCode.LimitExceeded);
         Refuse<ArgumentException>(pages, [Request("a.csv") with { Figures = [new(1, Upper, "Flow")] },
             Request("b.csv") with { Figures = [new(1, Upper, "Pressure")] }], options);

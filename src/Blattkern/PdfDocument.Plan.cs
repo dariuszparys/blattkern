@@ -130,7 +130,7 @@ public sealed partial class PdfDocument
         private long nextNumber = document.index.Size;
         private long firstDanglingPageReference = long.MaxValue;
 
-        /// <param name="Annotations">The page's existing annotations, or null for a page without a new figure.</param>
+        /// <param name="Annotations">The page's annotations, or null for a page without a new figure.</param>
         /// <param name="Geometry">Null for a page without a new figure.</param>
         private sealed record LinkedPage(PdfRef Reference, PdfDictionary Page, List<PdfValue> Files,
             List<PdfValue>? Annotations, PdfPageGeometry? Geometry);
@@ -261,7 +261,7 @@ public sealed partial class PdfDocument
         }
 
         // An old figure must not acquire a new file. PdfWriteProtection has already refused annotations
-        // that are missing or not dictionaries. Count the same visits as ListFigureAttachments.
+        // that are missing or not dictionaries. Count every visit that ListFigureAttachments makes.
         private List<PdfValue> PageAnnotations(PdfDictionary page)
         {
             if (Entry(page, "Annots") is not { } entry || document.Value(entry, syntax) is not PdfArray annotations) return [];
@@ -269,19 +269,31 @@ public sealed partial class PdfDocument
             {
                 pageDiscovery!.ChargeVisits();
                 var annotation = document.Dictionary(item, syntax);
-                if (Entry(annotation, "FS") is { } file)
+                if (Entry(annotation, "FS") is { } file and not PdfString)
                 {
                     pageDiscovery.ChargeVisits();
                     CheckUnlinkedFile(file);
                 }
-                if (Entry(annotation, "AF") is not { } associated) continue;
-                RememberDanglingReference(associated);
-                if (associated is PdfRef reference && !document.index.IsDefined(reference) ||
-                    document.Value(associated, syntax) is not PdfArray files) continue;
-                pageDiscovery.ChargeVisits(files.Items.Count);
-                foreach (var other in files.Items) CheckUnlinkedFile(other);
+                var files = AnnotationFiles(annotation);
+                pageDiscovery.ChargeVisits(files.Count);
+                foreach (var other in files) CheckUnlinkedFile(other);
             }
             return [.. annotations.Items];
+        }
+
+        private IReadOnlyList<PdfValue> AnnotationFiles(PdfDictionary annotation)
+        {
+            if (Entry(annotation, "AF") is not { } associated) return [];
+            RememberDanglingReference(associated);
+            try
+            {
+                return document.Value(associated, syntax) is PdfArray files ? files.Items : [];
+            }
+            catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature)
+            {
+                // The update keeps the annotation as it is, including any damage.
+                return [];
+            }
         }
 
         private PdfDictionary? InspectPageFileStreams(PdfDictionary file)
@@ -319,6 +331,7 @@ public sealed partial class PdfDocument
                     attachment.Payload.Request.Figures.Select(figure => (Figure: figure, entry.File)))
                 .SelectMany(pair => pair).GroupBy(pair => pair.Figure, pair => (PdfValue)pair.File);
             PdfDictionary? appearance = null;
+            var added = new Dictionary<int, List<PdfValue>>();
             foreach (var figure in figures)
             {
                 syntax.Cancellation.ThrowIfCancellationRequested();
@@ -347,8 +360,12 @@ public sealed partial class PdfDocument
                 // Chrome shows /Contents in a note that covers the page around the figure.
                 if (figure.Key.Title is { } title)
                     annotation["Subj"] = new PdfString([0xfe, 0xff, .. UnicodeNameEncoding.GetBytes(title)]);
-                page.Annotations!.Add(Add(new PdfDictionary(annotation)));
+                if (!added.TryGetValue(figure.Key.PageNumber, out var annotations))
+                    added.Add(figure.Key.PageNumber, annotations = []);
+                annotations.Add(Add(new PdfDictionary(annotation)));
             }
+            // Viewers stack annotations in array order. Keep existing links and form fields inside a figure on top.
+            foreach (var (number, annotations) in added) linkedPages[number].Annotations!.InsertRange(0, annotations);
         }
 
         private static PdfArray Rectangle(PdfPageBounds box) => new([Number(box.Left), Number(box.Bottom), Number(box.Right), Number(box.Top)]);

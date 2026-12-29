@@ -26,18 +26,24 @@ internal sealed class PdfPageWriter(MemoryStream output)
             kids.Append(CultureInfo.InvariantCulture, $" {PageObjectNumber(i)} 0 R");
         WriteObject(FormattableString.Invariant($"<< /Type /Pages /Count {pages.Count} /Kids [{kids} ] >>"));
 
-        // The font objects follow all page/content pairs. Number them in order of first use.
-        int firstFontNumber = PageObjectNumber(pages.Count);
+        // The links and then the fonts follow all page/content pairs. Number the fonts in order of first use.
+        int nextLinkNumber = PageObjectNumber(pages.Count);
+        int firstFontNumber = nextLinkNumber + pages.Sum(page => page.Links.Count);
         var fonts = new List<PdfPageFont>();
         for (int i = 0; i < pages.Count; i++)
         {
             var page = pages[i];
             var (content, resources) = EncodePage(page, fonts, firstFontNumber);
             int contentNumber = PageObjectNumber(i) + 1;
+            var annotations = new StringBuilder();
+            foreach (var _ in page.Links)
+                annotations.Append(CultureInfo.InvariantCulture, $"{(annotations.Length == 0 ? " /Annots [" : " ")}{nextLinkNumber++} 0 R");
+            if (annotations.Length > 0) annotations.Append(']');
             WriteObject(FormattableString.Invariant(
-                $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page.Width:0.######} {page.Height:0.######}] /Resources {resources} /Contents {contentNumber} 0 R >>"));
+                $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page.Width:0.######} {page.Height:0.######}] /Resources {resources} /Contents {contentNumber} 0 R{annotations} >>"));
             WriteStream(content);
         }
+        WriteLinks(pages);
         foreach (var font in fonts) font.WriteObjects(this);
 
         int xrefOffset = (int)output.Position;
@@ -49,6 +55,16 @@ internal sealed class PdfPageWriter(MemoryStream output)
             WriteAscii(FormattableString.Invariant($"{offsets[i]:D10} 00000 n \n"));
         WriteAscii(FormattableString.Invariant(
             $"trailer\n<< /Size {offsets.Count} /Root 1 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{xrefOffset}\n%%EOF\n"));
+    }
+
+    private void WriteLinks(IReadOnlyList<PdfPageBuilder> pages)
+    {
+        var numbers = new Dictionary<PdfPageBuilder, int>();
+        for (int i = 0; i < pages.Count; i++) numbers.Add(pages[i], PageObjectNumber(i));
+        // Without /Border, viewers draw a frame. PDF/A requires the Print flag. The null zoom keeps the reader's setting.
+        foreach (var (area, target) in pages.SelectMany(page => page.Links))
+            WriteObject(FormattableString.Invariant(
+                $"<< /Type /Annot /Subtype /Link /Rect [{area.Left:0.######} {area.Bottom:0.######} {area.Right:0.######} {area.Top:0.######}] /Border [0 0 0] /F 4 /Dest [{numbers[target]} 0 R /XYZ 0 {target.Height:0.######} null] >>"));
     }
 
     internal void WriteObject(string value)

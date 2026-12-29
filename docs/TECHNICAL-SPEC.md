@@ -66,7 +66,7 @@ Blattkern excludes rendering, automatic layout, reading-order and line text extr
 | Syntax | Span-based tokenization of PDF names, strings, numbers, arrays, dictionaries, references and stream headers; preserve raw forms where needed for faithful rewrite of touched structures |
 | Index | Read xref sections at open and resolve referenced objects on demand by object number and generation |
 | Document | Build only the reachable graph needed for the catalog, name tree, associated files and metadata; expose attachment descriptors, not parser internals |
-| Page writer | Measure text from caller-supplied font bytes, record positioned text and lines on new pages, and serialize a complete PDF 1.7 snapshot |
+| Page writer | Measure text from caller-supplied font bytes, record positioned text, lines and links to other pages on new pages, and serialize a complete PDF 1.7 snapshot |
 | Writer | Plan and validate one update before output; preserve untouched dictionaries and references; serialize new and revised objects and append a minimal xref/trailer |
 | Consumer adapter | Raitung supplies invoice XML bytes and profile-specific filename, MIME type, AF relationship and XMP; the core does not interpret invoice data |
 

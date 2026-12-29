@@ -366,7 +366,11 @@ internal static partial class PageLinkChecks
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.RegisterFont(File.ReadAllBytes(Path.Combine(fixtures, "fonts", "Lato-Regular.ttf")));
-        for (int i = 1; i <= 3; i++) builder.AddPage(300, 200).DrawText(font, 12, $"Page {i}", 36, 150);
+        var pages = Enumerable.Range(1, 3).Select(_ => builder.AddPage(300, 200)).ToArray();
+        for (int i = 0; i < pages.Length; i++) pages[i].DrawText(font, 12, $"Page {i + 1}", 36, 150);
+        // The link lies inside a figure of PageLinkChecks.Figures.cs. Page 3 has no link.
+        pages[0].LinkToPage(new PdfPageBounds(36, 30, 100, 44), pages[2]);
+        pages[1].LinkToPage(new PdfPageBounds(36, 30, 100, 44.5), pages[0]);
         return builder.Finish();
     }
 

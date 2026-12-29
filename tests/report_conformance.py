@@ -167,6 +167,7 @@ def check_figure_links(directory, queue):
         assert run("pdftoppm", "-r", "144", pdf) == pixels
         assert page_files(pdf) == files, (name, page_files(pdf))
         assert page_figures(pdf) == expected, (name, page_figures(pdf))
+        assert page_jumps(pdf) == [[([36, 30, 100, 44], 3)], [([36, 30, 100, 44.5], 1)], []], (name, page_jumps(pdf))
         queue(pdf)
 
 
@@ -178,6 +179,8 @@ def page_figures(pdf):
         figures = []
         for ref in obj_value(objects, objects["obj:" + page["object"]]["value"].get("/Annots", [])):
             annotation = objects["obj:" + ref]["value"]
+            if annotation["/Subtype"] == "/Link":
+                continue
             assert (annotation["/Type"], annotation["/Subtype"], annotation["/F"]) == ("/Annot", "/FileAttachment", 4)
             assert annotation["/FS"] == annotation["/AF"][0] and "/Contents" not in annotation
             assert list(annotation["/AP"]) == ["/N"] and file_bytes(pdf, annotation["/AP"]["/N"]) == b""
@@ -185,6 +188,24 @@ def page_figures(pdf):
             figures.append((annotation["/Rect"], title and title.removeprefix("u:"),
                             [obj_value(objects, file)["/UF"].removeprefix("u:") for file in annotation["/AF"]]))
         pages.append(figures)
+    return pages
+
+
+def page_jumps(pdf):
+    """Return the area and target page number of each link, which must follow the figures so that it stays on top."""
+    state = inspect(pdf)
+    objects = state["qpdf"][1]
+    numbers = {page["object"]: number for number, page in enumerate(state["pages"], 1)}
+    pages = []
+    for page in state["pages"]:
+        refs = obj_value(objects, objects["obj:" + page["object"]]["value"].get("/Annots", []))
+        annotations = [objects["obj:" + ref]["value"] for ref in refs]
+        links = [annotation for annotation in annotations if annotation["/Subtype"] == "/Link"]
+        assert annotations[len(annotations) - len(links):] == links
+        for link in links:
+            target = objects["obj:" + link["/Dest"][0]]["value"]
+            assert link["/F"] == 4 and link["/Border"] == [0, 0, 0] and link["/Dest"][1:] == ["/XYZ", 0, target["/MediaBox"][3], None]
+        pages.append([(link["/Rect"], numbers[link["/Dest"][0]]) for link in links])
     return pages
 
 

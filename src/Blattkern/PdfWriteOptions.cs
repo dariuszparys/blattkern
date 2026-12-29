@@ -12,7 +12,20 @@ public sealed record PdfAttachmentRequest(string FileName, string MediaType, Str
     /// <remarks>Requires a relationship, and an effective PDF 2.0 carrier or a PDF/A-3 mode. A repeated number adds
     /// one link. A number outside the document raises <see cref="ArgumentOutOfRangeException"/>.</remarks>
     public IReadOnlyList<int> PageNumbers { get; init; } = [];
+    /// <summary>Charts, tables or other areas that show this file's data. Each area becomes an invisible file attachment
+    /// annotation, and the file also joins the /AF array of the area's page, as with <see cref="PageNumbers"/>.</summary>
+    /// <remarks>Has the requirements of <see cref="PageNumbers"/>. Equal figures on several requests share one annotation,
+    /// which lists the files in request order. A viewer that supports the annotation opens the first one. An area outside
+    /// the visible page raises <see cref="ArgumentOutOfRangeException"/>.</remarks>
+    public IReadOnlyList<PdfFigure> Figures { get; init; } = [];
 }
+
+/// <summary>An area of a page to link to its data, such as a chart or a table.</summary>
+/// <param name="PageNumber">One-based page number, as in <see cref="PdfPageAttachments.Number"/>.</param>
+/// <param name="Bounds">The area in displayed page coordinates, as in <see cref="PdfFigureAttachments.Bounds"/>. It must
+/// lie within the visible page. The writer rounds the coordinates to six decimal places.</param>
+/// <param name="Title">Optional name of the figure. Null leaves it out.</param>
+public sealed record PdfFigure(int PageNumber, PdfPageBounds Bounds, string? Title = null);
 
 public sealed record PdfWriteOptions
 {

@@ -144,6 +144,50 @@ def check_page_links(directory, queue):
             assert file_bytes(pdf, file["preferredcontents"]) == ("content of " + key).encode()
 
 
+def check_figure_links(directory, queue):
+    """Compare each file attachment annotation with the areas that PageLinkChecks.Figures.cs requested, using qpdf."""
+    original = directory / "figures-original.pdf"
+    text = run("pdftotext", "-layout", original, "-")
+    pixels = run("pdftoppm", "-r", "144", original)
+    upper, lower = [30, 110, 270, 180], [30, 20, 270, 90]
+    converted = [[(upper, "Flow", ["flow.csv", "pressure.csv"]), (lower, "Prüfdruck 🙂", ["pressure.csv"])],
+                 [(lower, None, ["pressure.csv"])], []]
+    registered = [converted[0], [(upper, "Late", ["late.csv"]), *converted[1]], []]
+    previous = original.read_bytes()
+    for name, expected, files in (
+            ("figures-converted", converted, [["flow.csv", "pressure.csv"], ["pressure.csv"], []]),
+            ("figures-registered", registered, [["flow.csv", "pressure.csv"], ["pressure.csv", "late.csv"], ["late.csv"]])):
+        pdf = directory / f"{name}.pdf"
+        data = pdf.read_bytes()
+        assert data.startswith(previous) and data[len(previous):].count(b"startxref") == 1
+        previous = data
+        qpdf(pdf, "--check")
+        # The areas must not change the page or cover it.
+        assert run("pdftotext", "-layout", pdf, "-") == text
+        assert run("pdftoppm", "-r", "144", pdf) == pixels
+        assert page_files(pdf) == files, (name, page_files(pdf))
+        assert page_figures(pdf) == expected, (name, page_figures(pdf))
+        queue(pdf)
+
+
+def page_figures(pdf):
+    state = inspect(pdf)
+    objects = state["qpdf"][1]
+    pages = []
+    for page in state["pages"]:
+        figures = []
+        for ref in obj_value(objects, objects["obj:" + page["object"]]["value"].get("/Annots", [])):
+            annotation = objects["obj:" + ref]["value"]
+            assert (annotation["/Type"], annotation["/Subtype"], annotation["/F"]) == ("/Annot", "/FileAttachment", 4)
+            assert annotation["/FS"] == annotation["/AF"][0] and "/Contents" not in annotation
+            assert list(annotation["/AP"]) == ["/N"] and file_bytes(pdf, annotation["/AP"]["/N"]) == b""
+            title = annotation.get("/Subj")
+            figures.append((annotation["/Rect"], title and title.removeprefix("u:"),
+                            [obj_value(objects, file)["/UF"].removeprefix("u:") for file in annotation["/AF"]]))
+        pages.append(figures)
+    return pages
+
+
 def check_pump_report(directory, queue):
     """Recover each page's file from the example report with qpdf alone."""
     example = ["dotnet", "run", "--project", "examples/PumpReport", "-c", "Release", "--no-build", "--"]
@@ -254,6 +298,7 @@ def main(output):
     queue(control, [("6.6.4", "2", "failed")])
 
     check_page_links(directory, queue)
+    check_figure_links(directory, queue)
     check_pump_report(directory, queue)
     validate(checks, directory / "verapdf.xml")
 

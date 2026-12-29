@@ -39,6 +39,17 @@ internal readonly record struct PdfPageGeometry(PdfPageBounds Bounds, int Rotati
         return new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
     }
 
+    /// <summary>Converts a rectangle in displayed page coordinates to user space.</summary>
+    internal PdfPageBounds UserSpace(PdfPageBounds box)
+    {
+        // The transform is a quarter turn and a translation, so its inverse swaps B and C.
+        var a = Point(box.Left - Transform.E, box.Bottom - Transform.F);
+        var b = Point(box.Right - Transform.E, box.Top - Transform.F);
+        return new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
+    }
+
+    private PdfPagePoint Point(double x, double y) => new(Transform.A * x + Transform.B * y, Transform.C * x + Transform.D * y);
+
     internal static PdfPageBounds Box(PdfValue? box, Func<PdfValue, PdfValue?> resolve)
     {
         if (box is not PdfArray { Items.Count: 4 } a) throw PdfPageInterpreter.Bad("Missing or invalid page rectangle.");

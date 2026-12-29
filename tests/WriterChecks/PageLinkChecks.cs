@@ -3,7 +3,7 @@ using System.Text;
 using Blattkern;
 
 /// <summary>Files that the writer adds to the /AF arrays of pages.</summary>
-internal static class PageLinkChecks
+internal static partial class PageLinkChecks
 {
     private const PdfAttachmentSources Document = PdfAttachmentSources.EmbeddedFiles | PdfAttachmentSources.CatalogAf;
     private static readonly PdfWriteOptions Registration = new() { IsPdfA3 = true };
@@ -22,6 +22,7 @@ internal static class PageLinkChecks
         CheckIndependentFile(File.ReadAllBytes(Path.Combine(fixtures, "corpus", "files", "pdfbox-page-files.pdf")));
         CheckPageNumbers(fixtures);
         CheckCarriers(fixtures);
+        CheckFigureLinks(fixtures);
     }
 
     /// <summary>Writes a converted report and an update of it, for the independent checks in report_conformance.py.</summary>
@@ -42,6 +43,7 @@ internal static class PageLinkChecks
         byte[] linked = Write(modern, [Request("Prüfung.csv", 3, 2, 3), plain]);
         File.WriteAllBytes(Path.Combine(directory, "links-first.pdf"), linked);
         File.WriteAllBytes(Path.Combine(directory, "links-second.pdf"), Write(linked, [Request("late.csv", 1, 3)]));
+        WriteFigureFixtures(fixtures, directory);
     }
 
     // Page 2 gets two files, one file is on two pages and one belongs to the whole report.

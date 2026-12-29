@@ -185,6 +185,7 @@ public sealed partial class PdfDocument
         }
         long total = 0;
         int remainingLinks = AttachmentDiscovery.MaxVisits;
+        var titles = new Dictionary<(int, PdfPageBounds), string?>();
         for (int i = 0; i < requests.Length; i++)
         {
             var request = requests[i];
@@ -196,22 +197,45 @@ public sealed partial class PdfDocument
             // IReadOnlyList can wrap a mutable list. Source stream callbacks must not change the
             // selection between validation and writing. Snapshot each distinct link just once.
             ArgumentNullException.ThrowIfNull(request.PageNumbers, parameter);
-            if (request.PageNumbers is int[] { Length: 0 }) continue;
+            ArgumentNullException.ThrowIfNull(request.Figures, parameter);
+            if (request.PageNumbers is int[] { Length: 0 } && request.Figures is PdfFigure[] { Length: 0 }) continue;
             var seen = new HashSet<int>();
             var pages = new List<int>();
-            foreach (int number in request.PageNumbers)
+            foreach (int number in request.PageNumbers) LinkPage(number);
+            var figures = new List<PdfFigure>();
+            var distinct = new HashSet<PdfFigure>();
+            foreach (var requested in request.Figures)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (number < 1) throw PageOutOfRange(request, number, "Page numbers start at 1.", parameter);
-                if (!seen.Add(number)) continue;
-                if (--remainingLinks < 0)
-                    throw new PdfException(PdfErrorCode.LimitExceeded, "Attachment discovery exceeds the traversal limit.");
-                pages.Add(number);
+                var figure = CheckFigure(request, requested, parameter);
+                if (!distinct.Add(figure)) continue;
+                ChargeLink();
+                if (!titles.TryAdd((figure.PageNumber, figure.Bounds), figure.Title) &&
+                    titles[(figure.PageNumber, figure.Bounds)] != figure.Title)
+                    throw new ArgumentException($"The file \"{request.FileName}\" gives a figure on page {figure.PageNumber} a second title.", parameter);
+                LinkPage(figure.PageNumber);
+                figures.Add(figure);
             }
             if (pages.Count > 0 && request.Relationship is null)
                 throw new ArgumentException("A file linked to a page requires a relationship.", parameter);
-            requests[i] = request with { PageNumbers = pages };
+            requests[i] = request with { PageNumbers = pages, Figures = figures };
+
+            void LinkPage(int number)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (number < 1) throw PageOutOfRange(request, number, "Page numbers start at 1.", parameter);
+                if (!seen.Add(number)) return;
+                ChargeLink();
+                pages.Add(number);
+            }
         }
+
+        void ChargeLink()
+        {
+            if (--remainingLinks < 0)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "Attachment discovery exceeds the traversal limit.");
+        }
+
         if (options.ReplacementXmp?.Length > PdfA3Metadata.MaxPacketBytes ||
             input.Length + total + (options.ReplacementXmp?.Length ?? 0) > PdfIndex.MaxPdfBytes)
             throw new PdfException(PdfErrorCode.LimitExceeded, "The metadata or output exceeds the write limit.");
@@ -247,6 +271,34 @@ public sealed partial class PdfDocument
 
     private static ArgumentOutOfRangeException PageOutOfRange(PdfAttachmentRequest request, int number, string reason, string parameter) =>
         new(parameter, number, $"The file \"{request.FileName}\" is linked to a page that does not exist. {reason}");
+
+    private static ArgumentOutOfRangeException FigureOutOfRange(PdfAttachmentRequest request, PdfFigure figure, string reason, string parameter) =>
+        new(parameter, figure.Bounds, FormattableString.Invariant(
+            $"The file \"{request.FileName}\" is linked to an invalid area of page {figure.PageNumber}. {reason}"));
+
+    /// <summary>Returns the figure with the coordinates that the PDF will contain, apart from the page's own offset.</summary>
+    private static PdfFigure CheckFigure(PdfAttachmentRequest request, PdfFigure? figure, string parameter)
+    {
+        ArgumentNullException.ThrowIfNull(figure, parameter);
+        if (figure.Title is { } title)
+        {
+            if (string.IsNullOrWhiteSpace(title))
+                throw new ArgumentException("A figure title cannot be blank. Use null for a figure without a title.", parameter);
+            if (title.Length > 16_382)
+                throw new PdfException(PdfErrorCode.LimitExceeded, "Figure title exceeds the archival text string limit.");
+            try { _ = UnicodeNameEncoding.GetByteCount(title); }
+            catch (EncoderFallbackException error) { throw new ArgumentException("A figure title contains invalid Unicode.", parameter, error); }
+        }
+        var (left, bottom, right, top) = figure.Bounds;
+        if (!double.IsFinite(left) || !double.IsFinite(bottom) || !double.IsFinite(right) || !double.IsFinite(top))
+            throw FigureOutOfRange(request, figure, "Its coordinates must be finite.", parameter);
+        var bounds = new PdfPageBounds(Round(left), Round(bottom), Round(right), Round(top));
+        return bounds.Left < bounds.Right && bounds.Bottom < bounds.Top ? figure with { Bounds = bounds }
+            : throw FigureOutOfRange(request, figure, "Its right and top edges must lie beyond its left and bottom edges.", parameter);
+    }
+
+    // Adding zero turns a negative zero into a positive one.
+    private static double Round(double value) => Math.Round(value, 6) + 0.0;
 
     private static bool IsMediaTypePart(ReadOnlySpan<char> value)
     {

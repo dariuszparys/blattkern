@@ -231,6 +231,37 @@ pdf.WriteWithAttachments(
 - You can link a file only when you attach it.
 - Common PDF viewers do not show these links. The [pump report example](https://github.com/dariuszparys/blattkern/tree/main/examples/PumpReport) lists the versions tested, and shows how an application recovers the readings for a page and checks the printed result.
 
+### Link files to a single chart or table
+
+Set `Figures` when a page shows several results and each has its own data. This .NET 10 console example links two files to two charts on page 1 of `report.pdf`, a validated PDF/A-3b report.
+
+```csharp
+using Blattkern;
+
+using var pdf = PdfDocument.Open("report.pdf");
+using var flow = File.OpenRead("flow.csv");
+using var pressure = File.OpenRead("pressure.csv");
+var recorded = new DateTimeOffset(2026, 5, 14, 9, 30, 0, TimeSpan.FromHours(2));
+var flowChart = new PdfFigure(1, new PdfPageBounds(30, 275, 390, 385), "Mean flow rate");
+var pressureChart = new PdfFigure(1, new PdfPageBounds(30, 150, 390, 260), "Mean outlet pressure");
+pdf.WriteWithAttachments(
+[
+    new("flow.csv", "text/csv", flow, flow.Length)
+        { Relationship = "Data", ModificationTime = recorded, Figures = [flowChart] },
+    new("pressure.csv", "text/csv", pressure, pressure.Length)
+        { Relationship = "Data", ModificationTime = recorded, Figures = [pressureChart] }
+], "linked.pdf", new PdfWriteOptions { IsPdfA3 = true });
+```
+
+- [`ListFigureAttachments`](#list-the-files-behind-a-chart-or-table) reads the areas, titles and files again, unless an annotation from another program is damaged. The file is also linked to the page and attached to the document, so you can leave the page out of `PageNumbers`.
+- The bounds are left, bottom, right and top in points, in the displayed page coordinates of `ReadPageEvidence`. An empty area, or one beyond the visible page, raises `ArgumentOutOfRangeException` before any content is read.
+- Use an equal `PdfFigure` on several requests to give one chart several files. A viewer that supports the area opens the first one. Different titles for the same area raise `ArgumentException`.
+- The area is an invisible file attachment annotation, so the page looks the same. In a viewer that supports these annotations, a double-click on the chart opens the file, but the area can block text selection with the mouse. Chrome ignores the click. Name the file next to the chart for readers of such viewers.
+- The requirements and limits of [page links](#link-files-to-the-pages-they-explain) apply. The visit limit also counts every annotation in the document and the files it names.
+- New areas go below everything already on the page, so links, form fields and attachment icons inside a chart keep working. Where areas overlap, the older update stays on top. Within one update, name a large area before the smaller ones inside it.
+- The writer adds nothing to the structure tree of a tagged PDF. Validate a file that claims PDF/A-3a or PDF/UA again after the update.
+- Every update adds new areas. It cannot change or remove existing ones, or add a file to them.
+
 ### Prepare a PDF/A-3 update
 
 `InspectPdfA3Carrier` reports content that prevents a PDF/A-3b attachment update, such as unembedded fonts, forbidden actions or device colour without an output intent. A `DigitallySigned` finding means a revision contains a certification signature, document timestamp or signed field, or its signature status is unclear. For example, the writer refuses a page widget missing from the form’s field tree. A declared empty signature field alone is allowed. `PdfWriteOptions.Conversion` adds an output intent and archival registrations to a carrier you have checked. Validate the result with an external PDF/A validator such as veraPDF.

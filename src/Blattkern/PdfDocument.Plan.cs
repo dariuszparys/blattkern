@@ -49,18 +49,34 @@ public sealed partial class PdfDocument
 
         var plan = new AttachmentPlan(this, syntax);
         var linked = payloads.SelectMany(payload => payload.Request.PageNumbers).ToHashSet();
+        var illustrated = payloads.SelectMany(payload => payload.Request.Figures).Select(figure => figure.PageNumber).ToHashSet();
         if (archival || linked.Count > 0)
         {
-            int count = plan.PreparePages(catalog, archival, linked);
+            int count = plan.PreparePages(catalog, archival, linked, illustrated);
             foreach (var (request, _, _) in payloads)
+            {
                 foreach (int number in request.PageNumbers)
                     if (number > count)
                         throw PageOutOfRange(request, number, FormattableString.Invariant($"The document's last page is {count}."), parameter);
+                foreach (var figure in request.Figures)
+                {
+                    var (page, area) = plan.Place(figure);
+                    if (!Contains(page, figure.Bounds))
+                        throw FigureOutOfRange(request, figure,
+                            FormattableString.Invariant($"The visible page measures {page.Right:0.######} by {page.Top:0.######} points."), parameter);
+                    if (area.Left >= area.Right || area.Bottom >= area.Top)
+                        throw FigureOutOfRange(request, figure, "It is empty after rounding.", parameter);
+                }
+            }
         }
         var objects = plan.Build(catalog, attachments, options);
         plan.CheckPageReferences();
         return objects;
     }
+
+    // Rounding can move a figure that fills the page just beyond its edge.
+    private static bool Contains(PdfPageBounds page, PdfPageBounds area) => area.Left >= 0 && area.Bottom >= 0 &&
+        area.Right <= page.Right + 0.000001 && area.Top <= page.Top + 0.000001;
 
     private static readonly Comparer<PdfString> NameTreeKeyOrder =
         Comparer<PdfString>.Create((a, b) => a.Bytes.AsSpan().SequenceCompareTo(b.Bytes));
@@ -111,13 +127,27 @@ public sealed partial class PdfDocument
     private sealed partial class AttachmentPlan(PdfDocument document, PdfSyntax syntax)
     {
         private readonly List<PdfWriteObject> objects = [];
-        private readonly Dictionary<int, (PdfRef Reference, PdfDictionary Page, List<PdfValue> Files)> linkedPages = [];
+        private readonly Dictionary<int, LinkedPage> linkedPages = [];
         private readonly Dictionary<PdfRef, PdfArray?> pageArrays = [];
         private readonly HashSet<PdfValue> checkedFiles = [];
         private readonly HashSet<PdfValue> unlinkedFiles = [];
+        private readonly List<PdfValue> annotationFiles = [];
         private AttachmentDiscovery? pageDiscovery;
         private long nextNumber = document.index.Size;
         private long firstDanglingPageReference = long.MaxValue;
+
+        /// <param name="Annotations">The page's annotations, or null for a page without a new figure.</param>
+        /// <param name="Geometry">Null for a page without a new figure.</param>
+        private sealed record LinkedPage(PdfRef Reference, PdfDictionary Page, List<PdfValue> Files,
+            IReadOnlyList<PdfValue>? Annotations, PdfPageGeometry? Geometry);
+
+        /// <summary>Returns the visible page and the figure's rounded area in the page's user space.</summary>
+        public (PdfPageBounds Page, PdfPageBounds Area) Place(PdfFigure figure)
+        {
+            var geometry = linkedPages[figure.PageNumber].Geometry!.Value;
+            var area = geometry.UserSpace(figure.Bounds);
+            return (geometry.Bounds, new(Round(area.Left), Round(area.Bottom), Round(area.Right), Round(area.Top)));
+        }
 
         public IReadOnlyList<PdfWriteObject> Build(PdfDictionary catalog, IReadOnlyList<NewAttachment> attachments, PdfWriteOptions options)
         {
@@ -224,19 +254,64 @@ public sealed partial class PdfDocument
         {
             RememberDanglingReference(Entry(page, "AF"));
             if (existing is null) return;
-            foreach (var item in existing.Items)
+            foreach (var item in existing.Items) CheckUnlinkedFile(item);
+        }
+
+        private void CheckUnlinkedFile(PdfValue? item)
+        {
+            syntax.Cancellation.ThrowIfCancellationRequested();
+            if (item is not (PdfRef or PdfDictionary) || checkedFiles.Contains(item) || !unlinkedFiles.Add(item)) return;
+            RememberDanglingReference(item);
+            try
             {
-                syntax.Cancellation.ThrowIfCancellationRequested();
-                if (item is not (PdfRef or PdfDictionary) || checkedFiles.Contains(item) || !unlinkedFiles.Add(item)) continue;
-                RememberDanglingReference(item);
-                try
+                InspectPageFileStreams(document.Dictionary(item, syntax));
+            }
+            catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature)
+            {
+                // Leave unrelated damage alone. If a selected page shares this file, check it there.
+            }
+        }
+
+        // Check the files after the page walk. A PDF that keeps annotations and file specifications
+        // in different object streams would otherwise decode both for each annotation.
+        private void CheckAnnotationFiles()
+        {
+            foreach (var file in annotationFiles) CheckUnlinkedFile(file);
+        }
+
+        // An old figure must not acquire a new file. PdfWriteProtection has already refused annotations
+        // that are missing or not dictionaries. Count every visit that ListFigureAttachments makes.
+        private IReadOnlyList<PdfValue> ReadAnnotations(PdfDictionary page)
+        {
+            if (Entry(page, "Annots") is not { } entry || document.Value(entry, syntax) is not PdfArray annotations) return [];
+            foreach (var item in annotations.Items)
+            {
+                pageDiscovery!.ChargeVisits();
+                var annotation = document.Dictionary(item, syntax);
+                if (Entry(annotation, "FS") is { } file and not PdfString)
                 {
-                    InspectPageFileStreams(document.Dictionary(item, syntax));
+                    pageDiscovery.ChargeVisits();
+                    annotationFiles.Add(file);
                 }
-                catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature)
-                {
-                    // Leave unrelated damage alone. If a selected page shares this file, check it there.
-                }
+                var files = AnnotationFiles(annotation);
+                pageDiscovery.ChargeVisits(files.Count);
+                annotationFiles.AddRange(files);
+            }
+            return annotations.Items;
+        }
+
+        private IReadOnlyList<PdfValue> AnnotationFiles(PdfDictionary annotation)
+        {
+            if (Entry(annotation, "AF") is not { } associated) return [];
+            RememberDanglingReference(associated);
+            try
+            {
+                return document.Value(associated, syntax) is PdfArray files ? files.Items : [];
+            }
+            catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature)
+            {
+                // The update keeps the annotation as it is, including any damage.
+                return [];
             }
         }
 
@@ -259,9 +334,62 @@ public sealed partial class PdfDocument
                     pageDiscovery.ChargeVisits();
                     linkedPages[number].Files.Add(entries[i].File);
                 }
-            foreach (var (reference, page, files) in linkedPages.Values)
-                objects.Add(new PdfWriteObject(reference, Set(page, "AF", CopyOnWrite(Entry(page, "AF"), new PdfArray(files)))));
+            AddFigures(attachments, entries);
+            foreach (var (reference, page, files, annotations, _) in linkedPages.Values)
+            {
+                var revised = Set(page, "AF", CopyOnWrite(Entry(page, "AF"), new PdfArray(files)));
+                if (annotations is not null) revised = Set(revised, "Annots", CopyOnWrite(Entry(page, "Annots"), new PdfArray(annotations)));
+                objects.Add(new PdfWriteObject(reference, revised));
+            }
         }
+
+        private void AddFigures(IReadOnlyList<NewAttachment> attachments, NameTreeEntry[] entries)
+        {
+            // Grouping keeps the order in which the requests name the figures and their files.
+            var figures = attachments.Zip(entries, (attachment, entry) =>
+                    attachment.Payload.Request.Figures.Select(figure => (Figure: figure, entry.File)))
+                .SelectMany(pair => pair).GroupBy(pair => pair.Figure, pair => (PdfValue)pair.File);
+            PdfDictionary? appearance = null;
+            var added = new Dictionary<int, List<PdfValue>>();
+            foreach (var figure in figures)
+            {
+                syntax.Cancellation.ThrowIfCancellationRequested();
+                var files = figure.ToArray();
+                pageDiscovery!.ChargeVisits(2 + files.Length);
+                // PDF/A-3 §6.3.3 requires an appearance. An empty one leaves the page as it looks.
+                appearance ??= new PdfDictionary(new Dictionary<string, PdfValue>
+                {
+                    ["N"] = Add(new PdfDictionary(new Dictionary<string, PdfValue>
+                    {
+                        ["Type"] = new PdfName("XObject"), ["Subtype"] = new PdfName("Form"),
+                        ["BBox"] = Rectangle(new PdfPageBounds(0, 0, 1, 1)),
+                    }), ReadOnlyMemory<byte>.Empty)
+                });
+                var annotation = new Dictionary<string, PdfValue>
+                {
+                    ["Type"] = new PdfName("Annot"),
+                    ["Subtype"] = new PdfName("FileAttachment"),
+                    ["Rect"] = Rectangle(Place(figure.Key).Area),
+                    ["F"] = new PdfInteger(4), // Print, which PDF/A requires.
+                    ["AP"] = appearance,
+                    ["FS"] = files[0],
+                    ["AF"] = new PdfArray(files),
+                };
+                // Chrome shows /Contents in a note that covers the page around the figure.
+                if (figure.Key.Title is { } title)
+                    annotation["Subj"] = new PdfString([0xfe, 0xff, .. UnicodeNameEncoding.GetBytes(title)]);
+                if (!added.TryGetValue(figure.Key.PageNumber, out var annotations))
+                    added.Add(figure.Key.PageNumber, annotations = []);
+                annotations.Add(Add(new PdfDictionary(annotation)));
+            }
+            // Viewers stack annotations in array order. Keep the page's links, form fields and attachment icons on top.
+            foreach (var (number, annotations) in added)
+                linkedPages[number] = linkedPages[number] with { Annotations = [.. annotations, .. linkedPages[number].Annotations!] };
+        }
+
+        private static PdfArray Rectangle(PdfPageBounds box) => new([Number(box.Left), Number(box.Bottom), Number(box.Right), Number(box.Top)]);
+
+        private static PdfReal Number(double value) => new(value) { Lexeme = value.ToString("0.######", CultureInfo.InvariantCulture) };
 
         private List<PdfValue> AssociatedFiles(PdfArray? original, bool requireIndirect)
         {

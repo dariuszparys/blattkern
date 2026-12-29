@@ -95,7 +95,8 @@ internal static class FigureAttachmentChecks
         using var unrelated = PdfDocument.Open(Carrier(
             "/AF 42 /Rotate 45 /Annots [<< /Rect (none) /AF null >> << /Subtype /FileAttachment /FS 8 0 R >> 99 0 R 5 7 R << /Subtype /FileAttachment /FS 14 0 R >>]",
             $"/Annots [<< {Box} /AF [6 0 R] /Contents 42 >> << {Box} /AF [6 0 R] /Contents ( ) /Subj (Flow) >> << {Box} /AF [6 0 R] /Subj () >>]"));
-        CheckFigures(PdfDocument.Open(Carrier("/Annots 99 0 R", $"/Annots [<< {Box} /AF [6 0 R] >>]")).ListFigureAttachments(), "2 -: tree.csv");
+        using var deleted = PdfDocument.Open(Carrier("/Annots 99 0 R", $"/Annots [<< {Box} /AF [6 0 R] >>]"));
+        CheckFigures(deleted.ListFigureAttachments(), "2 -: tree.csv");
         CheckFigures(unrelated.ListFigureAttachments(), "2 -: tree.csv", "2 Flow: tree.csv", "2 -: tree.csv");
     }
 

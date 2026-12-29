@@ -154,7 +154,7 @@ foreach (var figure in report.ListFigureAttachments())
 - `Title` is the annotation's `/Contents`, otherwise its `/Subj`. It is null if neither has readable text.
 - The file that a viewer opens comes first, followed by the `/AF` array. A repeated file on one annotation counts once.
 - Handles match those from `ListAttachments` and `ListPageAttachments`. `Sources` includes `Annotation`, and never `PageAf`.
-- A damaged annotation, `/AF` entry or rectangle of a linked area raises `MalformedPdf`, and a file whose name Blattkern cannot decode raises `UnsupportedFeature`. The other listings still work.
+- A damaged annotation, a reference to a missing file specification or a damaged rectangle of a linked area raises `MalformedPdf`, and a file whose name Blattkern cannot decode raises `UnsupportedFeature`. The other listings still work.
 - The listing reads every annotation, including ordinary links. A document with many of them can raise `LimitExceeded`. Set a higher [`MaximumParsedValues`](#limits-and-errors), but the walk stops at 250,000 visits: page tree nodes, attachment keys, annotations and file references.
 - Links from page content, images and structure elements are not read.
 

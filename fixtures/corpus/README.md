@@ -37,7 +37,7 @@ The check opens each fixture from a path, from memory and from a stream, and run
 | File specifications | `ListFileSpecifications`, `ReadEmbeddedFile` | Display name, relationship and payload SHA-256 |
 | XMP | `TryCopyCatalogXmpTo` | Byte length and SHA-256 of the catalog packet, or no packet |
 | Information | `ReadInformation` | Title, author, subject, keywords, creator and producer |
-| Pages | `ReadPageEvidence`, `ListPageAttachments` | Page count, no page diagnostics, selected text and image counts where recorded, and the names of the files each page refers to, in order |
+| Pages | `ReadPageEvidence`, `ListPageAttachments`, `ListFigureAttachments` | Page count, no page diagnostics, selected text and image counts where recorded, the names of the files each page refers to, in order, and the annotations with files. `figures` lists these as `page [left bottom right top] title: files`, taken from `/Rect`, `/Contents` and `/FS` in the output of `qpdf --json` |
 | Inspection | `InspectPdfA3Carrier` | Inspection completes or returns a documented refusal. The finding kinds are listed as observations. |
 | Append | `WriteWithAttachment`, then reopen | Exact input prefix, new `0-test.txt` payload, original attachments in order with metadata and hashes, unchanged page geometry, glyphs and images |
 | Inputs | `PdfDocument.Open` from memory and from a stream | Every operation matches the path outcome, including the SHA-256 of each successful update. |

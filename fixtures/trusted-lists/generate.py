@@ -425,6 +425,8 @@ def main():
     case("list XC with a service in XA", absent, stated)
     restricted = Party("Invented Restricted CA", root, authority=True)
     case("rule with an unknown extension", restricted, stated)
+    # Anyone can put the name and key of a listed service in a certificate and sign it with another key.
+    cases.append(("copy of a listed service", Party("Invented CA", unlisted, authority=True, key=full.key, start=ISSUED, extensions=stated)))
     case("unknown type", full, statements(True, (4,)))
     case("critical statements", full, stated, critical=True)
     case("below an authority with an unknown limit", limited, stated)

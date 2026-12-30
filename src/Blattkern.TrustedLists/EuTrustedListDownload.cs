@@ -61,8 +61,8 @@ public sealed class EuTrustedListDownload
             lists = EuTrustedLists.Open(files, options, cancellationToken);
         }
 
-        if (lists.Lists is [{ Message: { } reason }])
-            failures.Add(new EuTrustedListFailure("EU", location, lists.UnusedFiles.GetValueOrDefault(main.Name) ?? reason));
+        // An older issue can be usable although the current one is not.
+        if ((lists.UnusedFiles.GetValueOrDefault(main.Name) ?? lists.Lists[0].Message) is { } reason) failures.Add(new EuTrustedListFailure("EU", location, reason));
         var chosen = territories?.Select(EuTrustedLists.ToTerritory).ToHashSet();
         var wanted = lists.Lists.Skip(1).Where(list => chosen is null || chosen.Contains(list.Territory)).ToList();
         using var gate = new SemaphoreSlim(ParallelDownloads);

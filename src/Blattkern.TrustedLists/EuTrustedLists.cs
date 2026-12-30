@@ -50,7 +50,8 @@ public sealed class EuTrustedLists
     /// affect the others. Unless <see cref="EuTrustedListOptions.Time"/> was set, a list that expired in the meantime is shown as expired.</summary>
     public IReadOnlyList<EuTrustedListInfo> Lists => infos.Select(Refresh).ToList().AsReadOnly();
 
-    /// <summary>The names of the files that were not used, each with the reason.</summary>
+    /// <summary>The names of the files that were not used, each with the reason. For a file that <see cref="Lists"/> names, its status there
+    /// gives the reason instead.</summary>
     public IReadOnlyDictionary<string, string> UnusedFiles { get; private init; } = new Dictionary<string, string>();
 
     /// <summary>Verifies the lists and reads the services in them.</summary>
@@ -134,7 +135,7 @@ public sealed class EuTrustedLists
                 !IsClosed(listed.List, stamped) && IsActiveAt(listed.Service, stamped))
             .Select(listed => listed.Identity.Certificate).ToList();
         // An unrelated authority leads to the right answer, which is that the signer's is unknown. That is only true if its list can be used.
-        if (trusted.Count == 0 && signature.SignerCertificate is { } unknown && CheckCertificate(unknown, [], options.Time ?? DateTimeOffset.UtcNow, cancellationToken).Problem
+        if (trusted.Count == 0 && signature.Integrity == PdfSignatureIntegrity.Intact && signature.SignerCertificate is { } unknown && CheckCertificate(unknown, [], options.Time ?? DateTimeOffset.UtcNow, cancellationToken).Problem
                 is not (EuQualificationProblem.ListUnavailable or EuQualificationProblem.Unclear) && services.Values.SelectMany(entries => entries)
                 .FirstOrDefault(listed => !listed.Service.IsTimestampService && CanUse(Refresh(listed.List))) is { } any)
             trusted.Add(any.Identity.Certificate);
@@ -309,7 +310,9 @@ public sealed class EuTrustedLists
         if (groups.Count > MaximumIssuers) isUnclear = true;
         foreach (var group in groups.Take(MaximumIssuers))
         {
-            bool? isIssuer = group.Key == ownKey ? true : LeadsTo(leaf, intermediates, group.First().Identity, cancellationToken);
+            // The list can name the signer's certificate itself. Another certificate with its name and key could be a forgery.
+            bool? isIssuer = group.Key == ownKey ? group.Any(listed => listed.Identity.Certificate.Span.SequenceEqual(leaf.RawData))
+                : LeadsTo(leaf, intermediates, group.First().Identity, cancellationToken);
             if (isIssuer == true) result.AddRange(group);
             else if (isIssuer is null) isUnclear = true;
         }
@@ -382,7 +385,8 @@ public sealed class EuTrustedLists
                         if (isIssuer == true) return true;
                         if (isIssuer is null) isUnclear = true;
                     }
-                    else if (path.Count < MaximumPathLength && Follow(next.Issuer, [.. visited, next.Key])) return true;
+                    else if (path.Count >= MaximumPathLength) isUnclear = true;
+                    else if (Follow(next.Issuer, [.. visited, next.Key])) return true;
                     path.RemoveAt(path.Count - 1);
                 }
                 return false;

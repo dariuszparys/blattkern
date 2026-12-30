@@ -6,12 +6,11 @@ namespace Blattkern.TrustedLists;
 /// <summary>Exclusive XML Canonicalization 1.0 without comments and without a list of inclusive prefixes.</summary>
 internal static class XmlCanonicalizer
 {
-    // A namespace that an element already written declares. The nearest one wins.
-    private sealed record Declared(string Prefix, string Uri, Declared? Outer);
-
     /// <summary>Writes a document without one of its elements, or an element with its content.</summary>
     internal static void Write(XmlNode node, XmlElement? left, Stream output)
     {
+        // The namespaces that the elements around the current one declare in the output.
+        var declared = new Dictionary<string, string>(StringComparer.Ordinal);
         using var writer = new StreamWriter(output, new UTF8Encoding(false), 16384, leaveOpen: true);
         if (node is XmlDocument document)
         {
@@ -20,7 +19,7 @@ internal static class XmlCanonicalizer
             {
                 if (child is XmlElement root)
                 {
-                    WriteElement(root, left, null, writer);
+                    WriteElement(root, left, declared, writer);
                     afterRoot = true;
                 }
                 else if (child is XmlProcessingInstruction instruction)
@@ -31,10 +30,10 @@ internal static class XmlCanonicalizer
                 }
             }
         }
-        else WriteElement((XmlElement)node, left, null, writer);
+        else WriteElement((XmlElement)node, left, declared, writer);
     }
 
-    private static void WriteElement(XmlElement element, XmlElement? left, Declared? declared, StreamWriter writer)
+    private static void WriteElement(XmlElement element, XmlElement? left, Dictionary<string, string> declared, StreamWriter writer)
     {
         writer.Write('<');
         writer.Write(element.Name);
@@ -47,16 +46,17 @@ internal static class XmlCanonicalizer
             attributes.Add(attribute);
             if (attribute.Prefix.Length > 0) used[attribute.Prefix] = attribute.NamespaceURI;
         }
+        List<(string Prefix, string? Uri)>? outer = null;
         foreach (var (prefix, uri) in used)
         {
             if (prefix == "xml") continue;
-            var known = declared;
-            while (known is not null && known.Prefix != prefix) known = known.Outer;
-            if ((known?.Uri ?? "") == uri) continue;
+            string? known = declared.GetValueOrDefault(prefix);
+            if ((known ?? "") == uri) continue;
             writer.Write(prefix.Length == 0 ? " xmlns" : " xmlns:");
             writer.Write(prefix);
             WriteAttributeValue(uri, writer);
-            declared = new Declared(prefix, uri, declared);
+            (outer ??= []).Add((prefix, known));
+            declared[prefix] = uri;
         }
         attributes.Sort(static (a, b) => string.CompareOrdinal(a.NamespaceURI, b.NamespaceURI) is var order and not 0
             ? order : string.CompareOrdinal(a.LocalName, b.LocalName));
@@ -84,6 +84,9 @@ internal static class XmlCanonicalizer
                     break;
             }
 
+        foreach (var (prefix, uri) in outer ?? [])
+            if (uri is null) declared.Remove(prefix);
+            else declared[prefix] = uri;
         writer.Write("</");
         writer.Write(element.Name);
         writer.Write('>');

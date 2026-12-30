@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Xml;
 
 namespace Blattkern.TrustedLists;
@@ -42,6 +43,8 @@ internal sealed class TrustedListDocument
     // Germany's list has 6.5 MB and 13 levels at the end of 2026.
     internal const int MaximumLength = 64 * 1024 * 1024;
     private const int MaximumDepth = 100;
+    // Real lists have up to eight on one element.
+    private const int MaximumAttributes = 100;
 
     internal required EuTrustedListFile File { get; init; }
     internal required XmlDocument Xml { get; init; }
@@ -58,12 +61,20 @@ internal sealed class TrustedListDocument
     {
         if (file.Content.Length > MaximumLength) throw new FormatException("The file is too large.");
         var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
-        var bytes = file.Content.ToArray();
-        using (var check = XmlReader.Create(new MemoryStream(bytes), settings))
+        // The standard requires UTF-8.
+        string text;
+        try { text = new UTF8Encoding(false, true).GetString(file.Content.Span); }
+        catch (DecoderFallbackException) { throw new FormatException("The file is not in UTF-8."); }
+        if (text.StartsWith('\uFEFF')) text = text[1..];
+        // The platform needs quadratic time for the namespaces of one element. A tag cannot contain another "<".
+        foreach (var part in text.AsSpan().Split('<'))
+            if (text.AsSpan(part).Count("xmlns") > MaximumAttributes) throw new FormatException("The file declares too many namespaces.");
+        using (var check = XmlReader.Create(new StringReader(text), settings))
             while (check.Read())
                 if (check.Depth > MaximumDepth) throw new FormatException("The file is nested too deeply.");
+                else if (check.AttributeCount > MaximumAttributes) throw new FormatException("The file has an element with too many attributes.");
         var xml = new XmlDocument { PreserveWhitespace = true, XmlResolver = null };
-        using (var reader = XmlReader.Create(new MemoryStream(bytes), settings)) xml.Load(reader);
+        using (var reader = XmlReader.Create(new StringReader(text), settings)) xml.Load(reader);
 
         var root = xml.DocumentElement!;
         if (root.LocalName != "TrustServiceStatusList" || root.NamespaceURI != Tsl || Child(root, "SchemeInformation") is not { } scheme)

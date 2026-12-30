@@ -86,6 +86,15 @@ internal static class TrustedListChecks
             for (int i = 0; i < 50_000; i++) references.Append("<ds:Reference URI=\"#properties\"/>");
             Require(Open([.. Without("XA.xml"), new("many", Encoding.UTF8.GetBytes(text.Replace("</ds:SignedInfo>", references + "</ds:SignedInfo>")))]).Lists[1] is
                 { Status: EuTrustedListStatus.InvalidSignature, Message: "The signature has too many references." }, "many references");
+            // The platform needs very long for some files, and nobody needs a key to write them.
+            foreach (string attribute in new[] { " xmlns:p{0}=\"u{0}\" p{0}:a=\"\"", " a{0}=\"\"" })
+            {
+                string element = "<x" + string.Concat(Enumerable.Range(0, 5000).Select(number => attribute.Replace("{0}", number.ToString()))) + "/>";
+                var slow = Open([.. Without("XA.xml"), new("slow", Encoding.UTF8.GetBytes(text.Replace("</ds:SignedInfo>", element + "</ds:SignedInfo>")))]);
+                Require(slow.Lists[1].Status == EuTrustedListStatus.Missing && slow.UnusedFiles["slow"].Contains("too many"), "many attributes");
+            }
+            Require(Open([.. Without("XA.xml"), new("mark", (byte[])[0xEF, 0xBB, 0xBF, .. Load("XA.xml")])]).Lists[1].Status == EuTrustedListStatus.Verified &&
+                    Open([.. Without("XA.xml"), new("wide", Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(text)).ToArray())]).UnusedFiles.ContainsKey("wide"), "encoding");
             // A second signature, or a list without one, does not count.
             int start = text.IndexOf("<ds:Signature ", StringComparison.Ordinal), end = text.IndexOf("</ds:Signature>", StringComparison.Ordinal) + "</ds:Signature>".Length;
             foreach (string wrong in new[] { text.Remove(start, end - start), text.Insert(end, text[start..end]) })
@@ -136,6 +145,8 @@ internal static class TrustedListChecks
                 ["early QCSSCDStatusAsInCert qcp+"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
                 // Table 5 applies to certificates from before July 2016 also today.
                 ["early QCStatement silent"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
+                // Another key signed this certificate. DSS leaves that to its check of the chain.
+                ["copy of a listed service"] = (EuQualificationStatus.NotQualified, null, null),
                 // The standard does not cover a type that does not exist yet. DSS ignores it.
                 ["unknown type"] = (EuQualificationStatus.NotQualified, null, null),
                 // DSS did not get the certificate in between.
@@ -303,6 +314,15 @@ internal static class TrustedListChecks
             }
             Require(Sign(Open(), "qualified", at) is { Trust: null, Qualification: { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable } }, "no lists");
 
+            // The platform cannot load this signer's certificate, because the unused bits of its last value are wrong.
+            string hex = Encoding.Latin1.GetString(Load("not-listed.pdf"));
+            string own;
+            using (var pdf = PdfDocument.OpenReadOnly(Load("not-listed.pdf"))) own = Convert.ToHexString(pdf.ReadSignatures().Single().SignerCertificate!.Value.Span);
+            int from = hex.IndexOf(own, StringComparison.OrdinalIgnoreCase), last = own.LastIndexOf("0030", own.Length - 130, StringComparison.Ordinal);
+            Require(from > 0 && last > 0, "signer's certificate");
+            using (var pdf = PdfDocument.OpenReadOnly(Encoding.Latin1.GetBytes(hex.Remove(from + last, 2).Insert(from + last, "09"))))
+                Require(lists.CheckSignature(pdf.ReadSignatures().Single(), at).Qualification is { Status: EuQualificationStatus.NotChecked, Problem: SignatureNotIntact }, "unreadable signer");
+
             var bytes = Load("qualified.pdf");
             bytes[bytes.AsSpan().IndexOf("/Page"u8) + 1] ^= 1;
             using var changed = PdfDocument.OpenReadOnly(bytes);
@@ -355,7 +375,8 @@ internal static class TrustedListChecks
         async Task CheckDownload()
         {
             const string start = "https://example.invalid/EU-next.xml";
-            var server = new ListServer(name => name is "XB.xml" ? null : Load(name));
+            var server = new ListServer(name => name is "XB.xml" ? null
+                : name is "EU-unusable.xml" ? Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Load("EU-next.xml")).Replace("Invented Agency", "Changed")) : Load(name));
             using var client = new HttpClient(server);
             // The second issue needs the first one, which it names.
             var download = await EuTrustedListDownload.RunAsync(client, null, options, start);
@@ -385,6 +406,10 @@ internal static class TrustedListChecks
             using var partial = new HttpClient(new ListServer(name => name is "XA.xml" ? "<html>Back soon</html>"u8.ToArray() : Load(name)));
             var page = await EuTrustedListDownload.RunAsync(partial, ["XA"], options, start);
             Require(page.Files.Count == 2 && page.Failures.Single() is { Territory: "XA" } bad && bad.Message.StartsWith("The file cannot be read"), "web page in place of a country list");
+
+            // The current issue is unusable, but an older one is not.
+            var older = await EuTrustedListDownload.RunAsync(client, ["XA"], options, "https://example.invalid/EU-unusable.xml");
+            Require(older.Files.Count == 3 && older.Failures.Single() is { Territory: "EU", Location: "https://example.invalid/EU-unusable.xml" }, "older issue");
 
             using var stuck = new HttpClient(new ListServer(_ => throw new HttpRequestException("No connection.")));
             Require((await EuTrustedListDownload.RunAsync(stuck, null, options, start)).Failures.Single().Message == "No connection.", "no connection");

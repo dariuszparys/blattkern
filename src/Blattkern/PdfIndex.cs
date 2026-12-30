@@ -174,7 +174,12 @@ internal sealed class PdfIndex
             if (stored is { StreamOffset: not null } or { IsCompressed: true } ||
                 (stored?.Value ?? encryption) is not PdfDictionary dictionary)
                 throw PdfDecryptor.UnsupportedEncryption();
-            byte[] fileId = Trailer.Entries.GetValueOrDefault("ID") is PdfArray { Items: [PdfString id, ..] } ? id.Bytes : [];
+            byte[]? fileId = Trailer.Entries.GetValueOrDefault("ID") switch
+            {
+                null or PdfNull => [],
+                PdfArray { Items: [PdfString id, ..] } => id.Bytes,
+                _ => null
+            };
             Security = PdfDecryptor.Authenticate(dictionary, reference, fileId, password!, cancellationToken);
         }
         appendBudget = syntax.Remaining with { SyntaxBytes = syntax.Remaining.SyntaxBytes + finalFooterWork };

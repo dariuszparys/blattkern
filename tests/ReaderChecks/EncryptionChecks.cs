@@ -89,6 +89,13 @@ internal static class EncryptionChecks
             Refuses(reason, () => PdfDocument.OpenReadOnly(bytes).Dispose(), $"{name}: {changed}");
         }
 
+        string inBytes = Encoding.Latin1.GetString(load("rc4-128-password")).Replace("/Length 128", "/Length 16 ");
+        using (var document = PdfDocument.OpenReadOnly(Encoding.Latin1.GetBytes(inBytes), "Prüfung"))
+            if (document.ListAttachments().Count != 1) throw new InvalidDataException("A key length in bytes was not accepted.");
+        // The file ID is part of the key.
+        string invalidId = Encoding.Latin1.GetString(load("rc4-40")).Replace("/ID [", "/ID 9 0 R /X [");
+        Refuses(PdfProtectionReason.UnsupportedEncryption, () => PdfDocument.OpenReadOnly(Encoding.Latin1.GetBytes(invalidId)).Dispose());
+
         // The permission flags are 32 bits. Some producers write them unsigned.
         string signed = Encoding.Latin1.GetString(load("rc4-40"));
         int start = signed.IndexOf("/Encrypt ", StringComparison.Ordinal) + 9;

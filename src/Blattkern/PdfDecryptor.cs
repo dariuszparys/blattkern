@@ -43,9 +43,9 @@ internal sealed class PdfDecryptor : IDisposable
 
     /// <param name="encryption">The encryption dictionary.</param>
     /// <param name="dictionaryRef">Its reference, or null for a direct dictionary in the trailer.</param>
-    /// <param name="fileId">The first string of the trailer's /ID, or an empty array.</param>
+    /// <param name="fileId">The first string of the trailer's /ID, an empty array without /ID, or null for an invalid one.</param>
     /// <param name="password">Tried as the user password, then as the owner password.</param>
-    internal static PdfDecryptor Authenticate(PdfDictionary encryption, PdfRef? dictionaryRef, byte[] fileId,
+    internal static PdfDecryptor Authenticate(PdfDictionary encryption, PdfRef? dictionaryRef, byte[]? fileId,
         string password, CancellationToken token)
     {
         var e = encryption.Entries;
@@ -81,6 +81,8 @@ internal sealed class PdfDecryptor : IDisposable
             key = new Revision6(e, permissions, encryptMetadata).Authenticate(password, out isOwner, token);
         else
         {
+            // The ID is part of the key, so no password could match.
+            if (fileId is null) throw UnsupportedEncryption();
             // Version 1 fixes the key at 40 bits and version 4 at 128 bits.
             long bits = version.Value switch
             {
@@ -90,6 +92,8 @@ internal sealed class PdfDecryptor : IDisposable
                 {
                     null or PdfNull => 40,
                     PdfInteger { Value: >= 40 and <= 128 } length when length.Value % 8 == 0 => length.Value,
+                    // Some producers give the length in bytes.
+                    PdfInteger { Value: >= 5 and <= 16 } length => length.Value * 8,
                     _ => throw UnsupportedEncryption()
                 }
             };
@@ -430,8 +434,8 @@ internal sealed class PdfObjectCipher(byte[] key, bool aes)
     internal byte[] Decrypt(ReadOnlySpan<byte> encrypted, PdfSyntax syntax)
     {
         syntax.Cancellation.ThrowIfCancellationRequested();
-        // Some producers leave empty values without an initialization vector.
-        if (encrypted.IsEmpty) return [];
+        // Some producers store an empty value without padding, or without an initialization vector too.
+        if (encrypted.IsEmpty || (aes && encrypted.Length == 16)) return [];
         if (!aes)
         {
             syntax.ChargeDecoded(encrypted.Length);

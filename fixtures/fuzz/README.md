@@ -89,19 +89,19 @@ Run seed 1, cases 0 to 199999
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `Open` | 68616 | 103420 | 1889 | 349 | 25726 | 0 |
 | `OpenReadOnlyWithEmptyPassword` | 6913 | 7305 | 82 | 1 | 11425 | 0 |
-| `ListAttachments` | 53216 | 21639 | 347 | 327 | 0 | 0 |
-| `ReadAttachment + CopyAttachmentTo` | 35162 | 2218 | 583 | 0 | 0 | 0 |
-| `ListFileSpecifications` | 57725 | 17429 | 50 | 325 | 0 | 0 |
-| `ReadEmbeddedFile` | 41065 | 5763 | 540 | 2 | 0 | 0 |
+| `ListAttachments` | 53217 | 21638 | 347 | 327 | 0 | 0 |
+| `ReadAttachment + CopyAttachmentTo` | 35163 | 2218 | 583 | 0 | 0 | 0 |
+| `ListFileSpecifications` | 57726 | 17428 | 50 | 325 | 0 | 0 |
+| `ReadEmbeddedFile` | 41066 | 5763 | 540 | 2 | 0 | 0 |
 | `TryCopyCatalogXmpTo` | 67825 | 7671 | 33 | 0 | 0 | 0 |
-| `ReadInformation` | 73546 | 1974 | 9 | 0 | 0 | 0 |
+| `ReadInformation` | 73548 | 1972 | 9 | 0 | 0 | 0 |
 | `ReadPageEvidence` | 56807 | 16698 | 22 | 1 | 2001 | 0 |
-| `InspectPdfA3Carrier` | 30318 | 42827 | 2376 | 8 | 0 | 0 |
+| `InspectPdfA3Carrier` | 30321 | 42824 | 2376 | 8 | 0 | 0 |
 | `WriteWithAttachment` | 37993 | 6014 | 6639 | 296 | 24587 | 0 |
 | `ListPageAttachments` | 50982 | 24202 | 22 | 323 | 0 | 0 |
 | `ListFigureAttachments` | 50538 | 24645 | 23 | 323 | 0 | 0 |
 
-Decoded attachment bytes: 47515991. Page glyphs read: 10460823.
+Decoded attachment bytes: 47516015. Page glyphs read: 10460823.
 Defects: 0
 ```
 

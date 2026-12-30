@@ -65,6 +65,8 @@ public sealed partial class PdfDocument : IDisposable
     /// Opens a read-only document with an empty password. Equivalent to <see cref="OpenReadOnly(ReadOnlyMemory{byte}, string,
     /// CancellationToken, PdfOpenOptions?)"/> without a password.
     /// </summary>
+    /// <remarks>A document that does not permit copying its text also opens. <see cref="O:Blattkern.PdfDocument.ReadPageEvidence"/>
+    /// is refused then, and attachments and metadata stay readable. Up to version 0.11 such a document did not open.</remarks>
     public static PdfDocument OpenReadOnlyWithEmptyPassword(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default,
         PdfOpenOptions? options = null) => OpenReadOnly(input, "", cancellationToken, options);
 

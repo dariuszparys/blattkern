@@ -63,6 +63,14 @@ internal static class EmptyPasswordChecks
                 throw new InvalidDataException($"Incorrect crypt filter for {entries}.");
         }
 
+        // An empty value can lack its padding, or its initialization vector too.
+        foreach (string description in new[] { "", "00112233445566778899aabbccddeeff" })
+        {
+            using var document = PdfDocument.OpenReadOnly(Make(Encryption, specificationEntries: $"/Desc <{description}>"));
+            if (document.ListFileSpecifications() is not [{ Description: "", UnicodeFileName: "hello.txt" }])
+                throw new InvalidDataException("An empty encrypted string was not accepted.");
+        }
+
         // Without a marker the stored bytes might be ciphertext, so they are not returned as the file.
         foreach (string entries in new[] { "", "/Type /XObject", "/Filter [/ASCIIHexDecode /Crypt]" })
         {
@@ -80,13 +88,14 @@ internal static class EmptyPasswordChecks
         throw new InvalidDataException("An unknown crypt filter was accepted.");
     }
 
-    private static byte[] Make(string encryption, string streamEntries = "/Type /EmbeddedFile", bool plainStrings = false)
+    private static byte[] Make(string encryption, string streamEntries = "/Type /EmbeddedFile", bool plainStrings = false,
+        string specificationEntries = "")
     {
         string filename = plainStrings ? "68656c6c6f2e747874" : "ba888bb1c35fcbff515d1dd6ffba328f05df448fb9ae3b689bcd69c54865cc44";
         string stream = Encoding.Latin1.GetString(Convert.FromHexString("1c9535be2674ff55d39a6845a9ee3c027ba9538890380447d2b72921bff64e5f"));
         return TestPdfFile.Build([
             "<< /Type /Catalog /Pages 5 0 R /AF [2 0 R] >>",
-            $"<< /Type /Filespec /UF <{filename}> /EF << /UF 3 0 R >> >>",
+            $"<< /Type /Filespec /UF <{filename}> {specificationEntries} /EF << /UF 3 0 R >> >>",
             $"<< {streamEntries} /Length 32 >>\nstream\n{stream}\nendstream",
             encryption,
             "<< /Type /Pages /Count 1 /Kids [6 0 R] >>",

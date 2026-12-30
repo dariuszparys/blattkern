@@ -14,7 +14,7 @@ public sealed partial class PdfDocument
     /// each one covers is unchanged.</summary>
     /// <param name="cancellationToken">Cancels the check.</param>
     /// <remarks><para>The result does not say whether to trust the signer. Anyone can create a certificate in any name, so
-    /// check <see cref="PdfSignature.SignerCertificate"/> yourself. No network access takes place.</para>
+    /// use <see cref="PdfSignature.CheckTrust"/> for that. No network access takes place.</para>
     /// <para>A signature covers one revision of the file. Later revisions can add content. See
     /// <see cref="PdfSignature.CoversWholeDocument"/>.</para>
     /// <para>The method reads the form fields and the certification in the catalog, in this order. It does not return a

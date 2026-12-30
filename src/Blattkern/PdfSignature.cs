@@ -105,8 +105,8 @@ public sealed record PdfSignature
     /// contains, even though the signature is intact. Also false if <see cref="CoveredLength"/> is zero.</summary>
     public bool CoversWholeDocument { get; internal init; }
 
-    /// <summary>The DER-encoded certificate of the signer, or null if the signature does not contain it. Its trust is not
-    /// checked.</summary>
+    /// <summary>The DER-encoded certificate of the signer, or null if the signature does not contain it. Use
+    /// <see cref="CheckTrust"/> to find out whether to trust it.</summary>
     public ReadOnlyMemory<byte>? SignerCertificate { get; internal init; }
 
     /// <summary>All DER-encoded certificates in the signature, in stored order.</summary>
@@ -114,4 +114,15 @@ public sealed record PdfSignature
 
     /// <summary>The timestamp for this signature. For a document timestamp, its own time and result.</summary>
     public PdfSignatureTimestamp? Timestamp { get; internal init; }
+
+    /// <summary>Checks whether the signer's certificate leads to one that the application trusts.</summary>
+    /// <param name="options">Whom to trust, and how to check it.</param>
+    /// <param name="cancellationToken">Cancels the check before the next certificate chain. A running request to an issuer ends at
+    /// <see cref="PdfTrustOptions.RevocationTimeout"/>.</param>
+    /// <remarks><para>The operating system or OpenSSL checks the chain. Blattkern uses the network only if
+    /// <see cref="PdfTrustOptions.CheckRevocation"/> is set.</para>
+    /// <para>The result does not cover content that was added after the signature. See <see cref="CoversWholeDocument"/>.</para></remarks>
+    /// <exception cref="ArgumentException">The options name nobody to trust, or a certificate that cannot be read.</exception>
+    public PdfSignatureTrust CheckTrust(PdfTrustOptions options, CancellationToken cancellationToken = default) =>
+        TrustVerifier.Check(this, options, cancellationToken);
 }

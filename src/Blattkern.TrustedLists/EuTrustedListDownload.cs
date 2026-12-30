@@ -22,7 +22,8 @@ public sealed class EuTrustedListDownload
         Failures = [.. failures];
     }
 
-    /// <summary>The files that can be used, named after their country, such as <c>DE.xml</c>. The list of trusted lists is <c>EU.xml</c>.</summary>
+    /// <summary>The files that can be used, named after their country, such as <c>DE.xml</c>. The list of trusted lists is <c>EU.xml</c>, and
+    /// earlier issues that prove its signer have their number in the name, such as <c>EU-400.xml</c>.</summary>
     public IReadOnlyList<EuTrustedListFile> Files { get; }
 
     /// <summary>The lists that could not be downloaded or cannot be used. If you saved an earlier file for one of them, keep it.</summary>
@@ -45,30 +46,36 @@ public sealed class EuTrustedListDownload
         ArgumentNullException.ThrowIfNull(client);
         ArgumentException.ThrowIfNullOrEmpty(location);
         options ??= new EuTrustedListOptions();
+        var known = (saved ?? []).Select(file => file with { Name = SavedPrefix + file.Name }).ToList();
         var files = new List<EuTrustedListFile>();
-        var (main, problem) = await FetchAsync(client, "EU.xml", location, cancellationToken).ConfigureAwait(false);
-        if (main is null) return new EuTrustedListDownload([], [new EuTrustedListFailure("EU", location, problem!)]);
-        files.Add(main);
-        var addresses = new Dictionary<string, string>(StringComparer.Ordinal) { [main.Name] = location };
-
         var failures = new List<EuTrustedListFailure>();
+        var addresses = new Dictionary<string, string>(StringComparer.Ordinal) { ["EU.xml"] = location };
+        var (main, problem) = await FetchAsync(client, "EU.xml", location, cancellationToken).ConfigureAwait(false);
+        if (main is null) failures.Add(new EuTrustedListFailure("EU", location, problem!));
+        else files.Add(main);
+
+        // The new files should be complete without the saved ones, so this does not look at those.
         var lists = EuTrustedLists.Open(files, options, cancellationToken);
-        if (lists.Lists[0].Status == EuTrustedListStatus.UnknownSigner)
+        if (main is not null && (lists.Lists[0].FileName != main.Name || lists.Lists[0].Status == EuTrustedListStatus.UnknownSigner) && EuTrustedLists.TryRead(main, out var document, out _))
         {
             // The Commission announces new certificates in earlier issues. The addresses are not verified yet, so stay on its own server.
-            int number = 0;
-            foreach (string pivot in ReadPivots(main, location).Take(MaximumPivots))
+            foreach (string pivot in ReadPivots(document!, location).Take(MaximumPivots))
             {
-                var (file, why) = await FetchAsync(client, $"EU-pivot-{++number}.xml", pivot, cancellationToken).ConfigureAwait(false);
-                if (file is null) failures.Add(new EuTrustedListFailure("EU", pivot, why!));
-                else
+                var (file, why) = await FetchAsync(client, "EU-pivot.xml", pivot, cancellationToken).ConfigureAwait(false);
+                if (file is null)
                 {
-                    files.Add(file);
-                    addresses[file.Name] = pivot;
+                    failures.Add(new EuTrustedListFailure("EU", pivot, why!));
+                    continue;
                 }
+                // The place among the others changes with every new issue, but the number does not. So a new file never replaces another issue.
+                string name = "EU-" + (EuTrustedLists.TryRead(file, out var issue, out _) ? issue!.SequenceNumber : null);
+                while (!addresses.TryAdd(name + ".xml", pivot)) name += "-again";
+                files.Add(file with { Name = name + ".xml" });
             }
-            lists = EuTrustedLists.Open(files, options, cancellationToken);
         }
+
+        // The saved files can hold what the new ones lack. If two issues have the same number, the later one here counts.
+        lists = EuTrustedLists.Open([.. known, .. files], options, cancellationToken);
 
         var chosen = territories?.Select(EuTrustedLists.ToTerritory).ToHashSet();
         var wanted = lists.Lists.Skip(1).Where(list => chosen is null || chosen.Contains(list.Territory)).ToList();
@@ -85,10 +92,9 @@ public sealed class EuTrustedListDownload
             else failures.Add(new EuTrustedListFailure(wanted[i].Territory, wanted[i].Location!, results[i].Problem!));
 
         // A server can answer with a web page or an old list, and http can be changed on the way. Such a file must not replace a saved one.
-        // If two issues have the same number, the later one here counts.
-        var result = EuTrustedLists.Open([.. (saved ?? []).Select(file => file with { Name = SavedPrefix + file.Name }), .. files], options, cancellationToken);
-        if (result.Lists[0] is { Status: EuTrustedListStatus.Verified, FileName: { } newest } && newest.StartsWith(SavedPrefix, StringComparison.Ordinal) && files.Remove(main))
-            failures.Add(new EuTrustedListFailure("EU", location, result.UnusedFiles.GetValueOrDefault(main.Name) ?? "The saved list is newer."));
+        var result = EuTrustedLists.Open([.. known, .. files], options, cancellationToken);
+        if (main is not null && result.Lists[0].FileName != main.Name && files.Remove(main))
+            failures.Add(new EuTrustedListFailure("EU", location, result.UnusedFiles.GetValueOrDefault(main.Name) ?? "There is a newer issue of this list."));
         foreach (var file in files.ToList())
         {
             var info = result.Lists.FirstOrDefault(list => list.FileName == file.Name);
@@ -99,15 +105,16 @@ public sealed class EuTrustedListDownload
                 result.UnusedFiles.GetValueOrDefault(file.Name) ?? info?.Message ?? "The list cannot be used."));
         }
         foreach (string territory in chosen ?? [])
-            if (lists.Lists.Count > 1 && !lists.Lists.Any(list => list.Territory == territory))
-                failures.Add(new EuTrustedListFailure(territory, "", "The list of trusted lists does not name this country."));
+            if (!lists.Lists.Any(list => list.Territory == territory))
+                failures.Add(new EuTrustedListFailure(territory, "", lists.Lists.Count > 1 ? "The list of trusted lists does not name this country."
+                    : "Without the list of trusted lists, the address is unknown."));
         return new EuTrustedListDownload(files, failures);
     }
 
-    private static List<string> ReadPivots(EuTrustedListFile file, string location)
+    private static List<string> ReadPivots(TrustedListDocument document, string location)
     {
         var main = new Uri(location);
-        return [.. TrustedListDocument.Read(file).SchemeInformation.TakeWhile(address => address.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+        return [.. document.SchemeInformation.TakeWhile(address => address.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
             .Where(address => Uri.TryCreate(address, UriKind.Absolute, out var pivot) && pivot.Scheme == main.Scheme && pivot.Authority == main.Authority)];
     }
 

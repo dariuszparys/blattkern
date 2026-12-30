@@ -379,6 +379,9 @@ unknown type	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 service that left a closed list	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 service that has another type now	CERT_FOR_ESIG	QCERT_FOR_ESIG_QSCD
 early service of another type	QCERT_FOR_ESIG	CERT_FOR_ESIG
+service granted again	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+usage missing	QCERT_FOR_ESEAL	QCERT_FOR_ESEAL
+usage missing too	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 critical statements	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 below an authority with an unknown limit	NA	NA
 unknown status	CERT_FOR_ESIG	CERT_FOR_ESIG

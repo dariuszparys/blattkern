@@ -187,12 +187,15 @@ public sealed class EuTrustedLists
             FindMissingList(service, [.. timestamp.Certificates, .. options.IntermediateCertificates], true, claimed, cancellationToken) is { } missing)
         {
             if (trust?.Problem == PdfTrustProblem.NotValidAtTime && !hasOwnTrust) trust = null;
-            if (qualification.Status == EuQualificationStatus.NotQualified &&
-                CheckCertificate(signer, intermediates, claimed, cancellationToken).Status != EuQualificationStatus.NotQualified)
+            var earlier = CheckCertificate(signer, intermediates, claimed, cancellationToken);
+            if (qualification.Status != EuQualificationStatus.NotChecked && (earlier.Status, earlier.Purpose, earlier.HasQualifiedDevice) !=
+                (qualification.Status, qualification.Purpose, qualification.HasQualifiedDevice))
                 qualification = qualification with
                 {
                     Status = EuQualificationStatus.NotChecked,
                     Problem = EuQualificationProblem.ListUnavailable,
+                    Purpose = null,
+                    HasQualifiedDevice = null,
                     List = missing.List,
                     Message = "The time of the signature is unknown, because the service of its timestamp cannot be checked. " + missing.Message
                 };
@@ -621,7 +624,7 @@ public sealed class EuTrustedLists
         return info;
     }
 
-    private static bool TryRead(EuTrustedListFile file, out TrustedListDocument? document, out string? problem)
+    internal static bool TryRead(EuTrustedListFile file, out TrustedListDocument? document, out string? problem)
     {
         try
         {

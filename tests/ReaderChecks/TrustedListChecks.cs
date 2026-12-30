@@ -148,6 +148,8 @@ internal static class TrustedListChecks
                 ["early QCStatement silent"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
                 // Another key signed this certificate. DSS leaves that to its check of the chain.
                 ["copy of a listed service"] = (EuQualificationStatus.NotQualified, null, null),
+                // TS 119 612, clause 5.5.9.2.2.1: a rule about key usage needs the extension in the certificate.
+                ["usage missing"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
                 // The standard does not cover a type that does not exist yet. DSS ignores it.
                 ["unknown type"] = (EuQualificationStatus.NotQualified, null, null),
                 // DSS did not get the certificate in between.
@@ -345,6 +347,8 @@ internal static class TrustedListChecks
             Require(Sign(lists, "withdrawn-with-unchecked-timestamp") is
                 { Trust.Status: PdfTrustStatus.Trusted, Qualification: { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XG", Message: not null } } &&
                     Sign(lists, "withdrawn-with-unchecked-timestamp", at).Qualification!.Status == EuQualificationStatus.NotQualified, "timestamp from a missing list");
+            // The other way round: withdrawn at the time of the timestamp and granted again now.
+            Require(Sign(lists, "regranted-with-unchecked-timestamp").Qualification is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, Purpose: null }, "granted again");
             // Trust gives no answer either if the list of the signer's country is missing, unless the application trusts someone itself.
             var without = Open(Without("XA.xml"));
             Require(Sign(without, "qualified", at) is { Trust: null, Qualification.Problem: ListUnavailable } &&
@@ -401,7 +405,7 @@ internal static class TrustedListChecks
             using var client = new HttpClient(server);
             // The second issue needs the first one, which it names.
             var download = await EuTrustedListDownload.RunAsync(client, null, options, start);
-            Require(string.Join(' ', download.Files.Select(file => file.Name)) == "EU.xml EU-pivot-1.xml XA.xml XE.xml" &&
+            Require(string.Join(' ', download.Files.Select(file => file.Name)) == "EU.xml EU-1.xml XA.xml XE.xml" &&
                     string.Join(' ', download.Failures.Select(failure => failure.Territory)) == "XB XG XC XD XF XH", "files");
             var opened = EuTrustedLists.Open(download.Files, options);
             Require(opened.Lists.Count == lists.Lists.Count && Check(opened, "none stated 1").Status == EuQualificationStatus.Qualified, "downloaded lists");
@@ -435,7 +439,16 @@ internal static class TrustedListChecks
             Require((await EuTrustedListDownload.RunAsync(client, ["XA"], options, start, all)).Files.Count == 3, "the same lists");
             var journal = await EuTrustedListDownload.RunAsync(client, ["XA"], options with { ListOfListsCertificates = [Load("commission.cer"), Load("commission-new.cer")] }, start,
                 [Read("EU-new-journal.xml")]);
-            Require(journal.Files.All(file => file.Name != "EU.xml") && journal.Failures.Single() is { Territory: "EU", Message: "The saved list is newer." }, "saved list of lists");
+            Require(journal.Files.All(file => file.Name != "EU.xml") && journal.Failures.Single() is { Territory: "EU", Message: "There is a newer issue of this list." }, "saved list of lists");
+            // Also if the newer one has expired.
+            var late = options with { Time = new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero), AcceptExpiredLists = true };
+            var rolledBack = await EuTrustedListDownload.RunAsync(client, ["XA"], late, "https://example.invalid/EU.xml", [Read("EU-next.xml"), Read("EU.xml")]);
+            Require(rolledBack.Files.Single().Name == "XA.xml" && rolledBack.Failures.Single().Territory == "EU", "older list of lists");
+            // The saved list of lists is enough to download the countries.
+            using var closedAtHome = new HttpClient(new ListServer(name => name.StartsWith("EU") ? "<html>Back soon</html>"u8.ToArray() : Load(name)));
+            var others = await EuTrustedListDownload.RunAsync(closedAtHome, ["XA"], options, start, [Read("EU-next.xml"), Read("EU.xml")]);
+            Require(others.Files.Single().Name == "XA.xml" && others.Failures.Single().Territory == "EU", "saved list of lists instead of a web page");
+            Require((await EuTrustedListDownload.RunAsync(closedAtHome, ["XA"], options, start)).Failures.Select(failure => failure.Territory).SequenceEqual(["EU", "XA"]), "countries that were not tried");
 
             // The current issue is unusable, but an older one is not.
             var older = await EuTrustedListDownload.RunAsync(client, ["XA"], options, "https://example.invalid/EU-unusable.xml");

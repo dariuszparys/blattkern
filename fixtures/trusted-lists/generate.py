@@ -53,8 +53,9 @@ class Party:
         builder = (x509.CertificateBuilder().subject_name(self.name).issuer_name(by.name).public_key(self.key.public_key())
                    .serial_number(x509.random_serial_number()).not_valid_before(start).not_valid_after(end)
                    .add_extension(x509.BasicConstraints(authority, None), True)
-                   .add_extension(x509.SubjectKeyIdentifier.from_public_key(self.key.public_key()), False)
-                   .add_extension(x509.KeyUsage(*usage), True))
+                   .add_extension(x509.SubjectKeyIdentifier.from_public_key(self.key.public_key()), False))
+        if key_usage is not False:
+            builder = builder.add_extension(x509.KeyUsage(*usage), True)
         if issuer_key_id:
             builder = builder.add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(by.key.public_key()), False)
         for extension in extensions:
@@ -353,6 +354,8 @@ def main():
         (["QCForESeal"], ("all", ("policy", POLICY + "56"), ("purpose", "1.3.6.1.5.5.7.3.4"))),
         (["QCForESeal"], ("all", ("policy", POLICY + "57"), ("subject", "2.5.4.10"))),
         (["QCForESeal"], ("all", ("policy", POLICY + "58"), ("subject", "2.5.4.42"))),
+        (["QCForESeal"], ("all", ("policy", POLICY + "60"), ("usage", {"nonRepudiation": False}))),
+        (["QCForESeal"], ("all", ("policy", POLICY + "61"), ("usage", {"nonRepudiation": True}))),
     ]
     rules = by_policy + by_criteria
     root = Party("Invented Root", authority=True)
@@ -437,6 +440,10 @@ def main():
     before, after = Party("Invented Former CA", root, authority=True), Party("Invented Later CA", root, authority=True)
     case("service that has another type now", before, stated)
     case("early service of another type", after, statements(True), start=early)
+    regranted = Party("Invented Regranted CA", root, authority=True)
+    again = case("service granted again", regranted, stated)
+    case("usage missing", full, statements(True, (1,)) + policies(POLICY + "60"), key_usage=False)
+    case("usage missing too", full, statements(True, (1,)) + policies(POLICY + "61"), key_usage=False)
     case("critical statements", full, stated, critical=True)
     case("below an authority with an unknown limit", limited, stated)
     case("unknown status", odd, stated)
@@ -467,6 +474,8 @@ def main():
              ("CA/QC", "Invented Leaving CA", guest, [("granted", NEW, ALL, [])]),
              ("CA/QC", "Invented Former CA", before, [("PKC:recognisedatnationallevel", datetime.datetime(2026, 6, 1), [], []), ("granted", NEW, ALL, [])]),
              ("CA/QC", "Invented Later CA", after, [("granted", NEW, ALL, []), ("PKC:undersupervision", OLD, [], [])]),
+             ("CA/QC", "Invented Regranted CA", regranted, [("granted", datetime.datetime(2026, 6, 1), ALL, []), ("withdrawn", datetime.datetime(2025, 12, 1), ALL, []),
+                                                            ("granted", NEW, ALL, [])]),
              ("CA/QC", "Invented Restricted CA", restricted, [("granted", NEW, (*ALL, "unknown"), [])]),
              ("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])]),
              ("CA/QC", "Invented Guest CA", absent, [("granted", NEW, ALL, [])]),
@@ -559,6 +568,7 @@ def main():
     distant_stamps = Party("Invented Distant Timestamps", country="XG", key=rsa.generate_private_key(65537, 2048),
                            extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
     files["withdrawn-with-unchecked-timestamp.pdf"] = sign(lost, withdrawn, service=distant_stamps)
+    files["regranted-with-unchecked-timestamp.pdf"] = sign(again, regranted, service=distant_stamps)
     files["renewed-authority.pdf"] = sign(person, reissued)
     files["not-listed.pdf"] = sign(Party("Test Stranger", unlisted, start=ISSUED, extensions=stated, organization="Test"), unlisted)
     files["certificates.txt"] = "".join(f"{name}\t{base64.b64encode(party.der()).decode()}\n" for name, party in cases + [("lower authority", below), ("renewed lower authority", renewed), ("limited authority", limited),

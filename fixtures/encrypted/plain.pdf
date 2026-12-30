@@ -1,0 +1,58 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R /AF [6 0 R] /Names << /EmbeddedFiles << /Names [(flow.csv) 6 0 R] >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 1 /Kids [3 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<<  /Length 45 >>
+stream
+BT /F1 12 Tf 20 100 Td (Encrypted page) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+6 0 obj
+<< /Type /Filespec /F (flow.csv) /UF (flow.csv) /Desc (Flow) /AFRelationship /Data /EF << /F 7 0 R >> >>
+endobj
+7 0 obj
+<< /Type /EmbeddedFile /Subtype /text#2Fcsv /Length 24 >>
+stream
+time;flow
+0;1.25
+1;1.50
+
+endstream
+endobj
+8 0 obj
+<< /Type /Metadata /Subtype /XML /Length 106 >>
+stream
+<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"/><?xpacket end="r"?>
+endstream
+endobj
+9 0 obj
+<< /Title (Flow report) /Author () >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000015 00000 n 
+0000000152 00000 n 
+0000000209 00000 n 
+0000000335 00000 n 
+0000000431 00000 n 
+0000000528 00000 n 
+0000000648 00000 n 
+0000000763 00000 n 
+0000000950 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R /Info 9 0 R /ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>] >>
+startxref
+1003
+%%EOF

@@ -5,8 +5,8 @@ internal static class CorpusReport
 {
     private static readonly (string Operation, string Heading)[] Columns =
     [
-        ("open", "Open"), ("attachments", "Attachments"), ("specifications", "File specifications"), ("xmp", "XMP"), ("information", "Information"),
-        ("pages", "Pages"), ("inspection", "Inspection"), ("append", "Append"), ("inputs", "Inputs"), ("emptyPassword", "Empty password"),
+        ("open", "Open"), ("password", "Password"), ("attachments", "Attachments"), ("specifications", "File specifications"), ("xmp", "XMP"), ("information", "Information"),
+        ("pages", "Pages"), ("inspection", "Inspection"), ("append", "Append"), ("inputs", "Inputs"),
     ];
 
     internal static string Summary(IReadOnlyList<FixtureResult> results)

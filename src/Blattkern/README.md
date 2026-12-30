@@ -448,9 +448,37 @@ Always validate the finished PDF.
 | Attachment filters | `ReadAttachment`, `CopyAttachmentTo` and `ReadEmbeddedFile` accept unfiltered data and chains of up to eight FlateDecode, ASCIIHexDecode, ASCII85Decode or LZWDecode filters, including their short names. Attachment decoding supports predictor 1 and LZW EarlyChange 0 or 1. |
 | Xref stream predictors | PNG predictors 10–15 for 8-bit, single-component rows |
 | Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
-| Encryption | Reading only, with `OpenReadOnlyWithEmptyPassword`: Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table. `Open` and `OpenReadOnlyWithEmptyPassword` refuse any other encrypted input with `ProtectedDocument`. |
+| Encryption | Reading only, with `OpenReadOnly`: password-based encryption with RC4 (40 to 128 bits), AES-128 and AES-256 in every supported file layout. [Read an encrypted PDF](#read-an-encrypted-pdf) |
 
 The incremental writer refuses encrypted and signed input. A linearized input gets an ordinary incremental update, so the result is a valid PDF that is no longer linearized. Rendering, editing existing page content, forms, signing and structural recovery of damaged files are outside the library's scope.
+
+### Read an encrypted PDF
+
+`Open` refuses every encrypted PDF. `OpenReadOnly` reads it, with the user or the owner password. Many encrypted PDFs need no password to open, so leave it out first.
+
+```csharp
+try
+{
+    using var pdf = PdfDocument.OpenReadOnly("protected.pdf", password: "secret");
+    foreach (var file in pdf.ListAttachments())
+        Console.WriteLine($"{file.DisplayName}: {pdf.ReadAttachment(file.Handle).Length} bytes");
+}
+catch (PdfException error) when (error.ProtectionReason == PdfProtectionReason.IncorrectPassword)
+{
+    // Ask for the password, or for another one.
+}
+```
+
+| `ProtectionReason` | Meaning |
+| --- | --- |
+| `Encrypted` | The file is encrypted and was opened with `Open`. `OpenReadOnly` may read it. |
+| `IncorrectPassword` | The password is neither the user nor the owner password. |
+| `UnsupportedEncryption` | Another password does not help. The file uses certificates, a security handler of another vendor or Acrobat 9's AES-256 (revision 5), its encryption settings are damaged, or its revisions disagree on them. |
+| `ExtractionNotPermitted` | The document does not permit copying its text, so `ReadPageEvidence` is refused. Attachments and metadata stay readable. The owner password lifts the restriction. |
+
+The code of these errors is `ProtectedDocument`. For RC4 and AES-128, a file whose encryption settings were changed can also report `IncorrectPassword`, because the password check covers those settings. PDF encryption does not detect changed content, so a successful read does not show that a file is genuine.
+
+`OpenReadOnly` also opens unencrypted files. The document cannot be updated in either case, and Blattkern never writes a decrypted copy. If a PDF encrypts only its attachments, `OpenReadOnly` still needs the password to open it.
 
 ## Limits and errors
 

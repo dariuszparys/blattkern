@@ -10,7 +10,7 @@ internal sealed class PdfIndex
     private readonly List<Section> history = [];
     private readonly int remainingEntries;
     private readonly PdfSyntax.RemainingBudget appendBudget;
-    internal PdfEmptyPasswordReader? Security { get; }
+    internal PdfDecryptor? Security { get; }
     internal PdfRef Root { get; }
     internal long Size { get; }
     internal long LatestOffset { get; }
@@ -29,7 +29,7 @@ internal sealed class PdfIndex
         bool CompletedByNewer = false);
     private readonly record struct ObjectRange(int First, int Count);
 
-    internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken, bool allowEmptyPassword = false)
+    internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken, string? password = null)
     {
         (HeaderVersion, SecondLineOffset) = ValidateHeader(syntax);
         var (latestOffset, footerOffset) = ReadFooter(syntax);
@@ -38,6 +38,8 @@ internal sealed class PdfIndex
         var visited = new HashSet<long>();
         var unindexedStreams = new List<(PdfRef Object, long Offset)>();
         PdfRef? root = null;
+        PdfValue? encryption = null;
+        bool unencryptedRevision = false;
         long newestSize = 0;
         long newerSize = long.MaxValue;
         long? next = latestOffset;
@@ -58,7 +60,7 @@ internal sealed class PdfIndex
             try
             {
                 section = table ? ReadTable(syntax, cancellationToken, ref entryBudget) :
-                    ReadXrefStream(syntax, offset, cancellationToken, ref entryBudget);
+                    ReadXrefStream(syntax, offset, cancellationToken, ref entryBudget, allowEncryption: password is not null);
             }
             catch (PdfException exception) when (offset == latestOffset && exception.Code == PdfErrorCode.MalformedPdf)
             {
@@ -79,9 +81,7 @@ internal sealed class PdfIndex
             }
             if (size > newerSize) throw Malformed("Trailer size decreases in an incremental update.");
             newerSize = size;
-            if (!allowEmptyPassword || !table || offset != latestOffset ||
-                section.Trailer.Entries.ContainsKey("Prev") || section.Trailer.Entries.ContainsKey("XRefStm"))
-                CheckEncryption(section.Trailer);
+            NoteEncryption(section.Trailer, secondary: linearizedMain);
             if (root == null && section.Trailer.Entries.GetValueOrDefault("Root") is { } candidate && candidate is not PdfNull)
                 root = candidate as PdfRef ?? throw Malformed("Invalid catalog reference.");
 
@@ -106,7 +106,9 @@ internal sealed class PdfIndex
             if (companionOffset is long companion)
             {
                 if (!table || !visited.Add(companion)) throw Malformed("Invalid cross-reference companion pointer.");
-                var supplemental = ReadXrefStream(syntax, companion, cancellationToken, ref entryBudget);
+                var supplemental = ReadXrefStream(syntax, companion, cancellationToken, ref entryBudget,
+                    allowEncryption: password is not null);
+                NoteEncryption(supplemental.Trailer, secondary: true);
                 if (ReadSize(supplemental.Trailer) != size)
                     throw Malformed("Hybrid table and companion disagree on trailer size.");
                 if (supplemental.Trailer.Entries.GetValueOrDefault("XRefStm") is not (null or PdfNull))
@@ -164,14 +166,51 @@ internal sealed class PdfIndex
         Size = newestSize;
         revisionsRead = revisions;
         remainingEntries = entryBudget;
-        if (Trailer.Entries.GetValueOrDefault("Encrypt") is { } encrypt and not PdfNull)
+        if (encryption is not null)
         {
-            if (!allowEmptyPassword || encrypt is not PdfRef reference)
-                throw PdfEmptyPasswordReader.Protected();
-            Security = PdfEmptyPasswordReader.Authenticate(Resolve(reference, syntax), cancellationToken);
+            // The dictionary itself is unencrypted, so it cannot be inside an encrypted object stream.
+            var reference = encryption as PdfRef;
+            var stored = reference is null ? null : Resolve(reference, syntax);
+            if (stored is { StreamOffset: not null } or { IsCompressed: true } ||
+                (stored?.Value ?? encryption) is not PdfDictionary dictionary)
+                throw PdfDecryptor.UnsupportedEncryption();
+            byte[]? fileId = Trailer.Entries.GetValueOrDefault("ID") switch
+            {
+                null or PdfNull => [],
+                PdfArray { Items: [PdfString id, ..] } => id.Bytes,
+                _ => null
+            };
+            Security = PdfDecryptor.Authenticate(dictionary, reference, fileId, password!, cancellationToken);
         }
         appendBudget = syntax.Remaining with { SyntaxBytes = syntax.Remaining.SyntaxBytes + finalFooterWork };
+
+        // One key opens the whole file, so every revision has to name the same encryption dictionary. Without that, plain
+        // objects of one revision could be decrypted into garbage. The second section of a linearized or hybrid revision
+        // may omit the entry.
+        void NoteEncryption(PdfDictionary trailer, bool secondary)
+        {
+            if (trailer.Entries.GetValueOrDefault("Encrypt") is not { } encrypt || encrypt is PdfNull)
+            {
+                if (secondary) return;
+                if (encryption is not null) throw PdfDecryptor.UnsupportedEncryption();
+                unencryptedRevision = true;
+                return;
+            }
+            if (password is null) throw Encrypted();
+            if (unencryptedRevision || (encryption is not null && !SameValue(encryption, encrypt)))
+                throw PdfDecryptor.UnsupportedEncryption();
+            encryption = encrypt;
+        }
     }
+
+    private static bool SameValue(PdfValue left, PdfValue right) => (left, right) switch
+    {
+        (PdfString a, PdfString b) => a.Bytes.AsSpan().SequenceEqual(b.Bytes),
+        (PdfArray a, PdfArray b) => a.Items.Count == b.Items.Count && a.Items.Zip(b.Items).All(pair => SameValue(pair.First, pair.Second)),
+        (PdfDictionary a, PdfDictionary b) => a.Entries.Count == b.Entries.Count &&
+            a.Entries.All(entry => b.Entries.TryGetValue(entry.Key, out var other) && SameValue(entry.Value, other)),
+        _ => left == right
+    };
 
     // ISO 19005-3, 6.1.2. A space followed by LF and a CRLF give the same second-line offset.
     // Only the latter starts the line ending immediately after the version.
@@ -297,13 +336,13 @@ internal sealed class PdfIndex
     }
 
     private static Section ReadXrefStream(PdfSyntax syntax, long offset, CancellationToken cancellationToken,
-        ref int remainingEntries)
+        ref int remainingEntries, bool allowEncryption = false)
     {
         var obj = syntax.ReadIndirect(offset);
         if (obj.StreamOffset == null || obj.Value is not PdfDictionary dict ||
             dict.Entries.GetValueOrDefault("Type") is not PdfName { Value: "XRef" })
             throw Malformed("Cross-reference offset does not identify an xref table or stream.");
-        CheckEncryption(dict);
+        if (!allowEncryption && dict.Entries.GetValueOrDefault("Encrypt") is not (null or PdfNull)) throw Encrypted();
         long size = ReadSize(dict);
         if (dict.Entries.GetValueOrDefault("W") is not PdfArray { Items.Count: 3 } fields)
             throw Malformed("Cross-reference stream needs three field widths.");
@@ -432,11 +471,11 @@ internal sealed class PdfIndex
         entry.Kind == EntryKind.Direct && entry.Second == stream.Generation &&
         (entry.First == offset || (entry.First < offset && syntax.SkipWhitespace(entry.First) == offset));
 
-    private static void CheckEncryption(PdfDictionary trailer)
-    {
-        if (trailer.Entries.GetValueOrDefault("Encrypt") is not (null or PdfNull))
-            throw new PdfException(PdfErrorCode.ProtectedDocument, "Encrypted PDFs are unsupported.");
-    }
+    private static PdfException Encrypted() =>
+        new(PdfErrorCode.ProtectedDocument, "The PDF is encrypted.")
+        {
+            ProtectionReason = PdfProtectionReason.Encrypted
+        };
 
     private static long ReadSize(PdfDictionary trailer)
     {

@@ -4,14 +4,14 @@ The 41 PDFs include 32 upstream examples, five outputs from Poppler, LibTIFF and
 
 ## Results
 
-All three input routes agree on every operation. There are **29 full passes, 12 files with documented refusals and no unexpected results**. All 37 readable files return page evidence without a page diagnostic.
+All three input routes agree on every operation. There are **29 full passes, 12 files with documented refusals and no unexpected results**. All 39 readable files return page evidence without a page diagnostic.
 
 | Stage | Result |
 | --- | --- |
-| Open | 37 pass. Two encrypted inputs, a file with a 656-byte prefix and the inconsistent `pdfunite` trailer are refused. |
-| Read attachments, file specifications, metadata and pages | All 37 readable files match the independent expectations. |
-| Inspect for PDF/A-3 | 33 complete. Four have incompatible stream delimiters. |
-| Append and reopen | 29 pass. Seven carriers are older than PDF 1.4, including the four with incompatible delimiters. The interactive form in `pypdf2-overlay` has uncertain signature status. |
+| Open | 37 pass. Two encrypted inputs, which open for reading with their passwords, a file with a 656-byte prefix and the inconsistent `pdfunite` trailer are refused. |
+| Read attachments, file specifications, metadata and pages | All 39 readable files match the independent expectations. Two of them are encrypted. |
+| Inspect for PDF/A-3 | 35 complete. Four have incompatible stream delimiters. |
+| Append and reopen | 29 pass. The two encrypted files open only for reading. Seven carriers are older than PDF 1.4, including the four with incompatible delimiters. The interactive form in `pypdf2-overlay` has uncertain signature status. |
 
 The five codes that WeasyPrint maps to empty strings occur six times in the Arabic fixture. All 13 glyphs keep their positions. The mapped text includes “habibi”. The horizontal extents of the two runs match Poppler 26.12.0 `pdftotext -bbox` to 0.001 point. [Glyph checks](../../tests/ReaderChecks/PageEvidenceChecks.cs)
 
@@ -33,6 +33,7 @@ The check opens each fixture from a path, from memory and from a stream, and run
 | Column in the results | Operations | Expectation |
 | --- | --- | --- |
 | Open | `PdfDocument.Open` | The file opens. |
+| Password | `OpenReadOnly` | Runs for the two encrypted fixtures. The empty password is refused as incorrect, and the recorded user password opens the file for the other operations. |
 | Attachments | `ListAttachments`, `ReadAttachment`, `CopyAttachmentTo` | Order, display name, media type, relationship, declared size, byte length and SHA-256 of each payload |
 | File specifications | `ListFileSpecifications`, `ReadEmbeddedFile` | Display name, relationship and payload SHA-256 |
 | XMP | `TryCopyCatalogXmpTo` | Byte length and SHA-256 of the catalog packet, or no packet |
@@ -40,8 +41,7 @@ The check opens each fixture from a path, from memory and from a stream, and run
 | Pages | `ReadPageEvidence`, `ListPageAttachments`, `ListFigureAttachments` | Page count, no page diagnostics, selected text and image counts where recorded, the names of the files each page refers to, in order, and the annotations with files. `figures` lists these as `page [left bottom right top] title: files`, taken from `/Rect`, `/Contents` and `/FS` in the output of `qpdf --json` |
 | Inspection | `InspectPdfA3Carrier` | Inspection completes or returns a documented refusal. The finding kinds are listed as observations. |
 | Append | `WriteWithAttachment`, then reopen | Exact input prefix, new `0-test.txt` payload, original attachments in order with metadata and hashes, unchanged page geometry, glyphs and images |
-| Inputs | `PdfDocument.Open` from memory and from a stream | Every operation matches the path outcome, including the SHA-256 of each successful update. |
-| Empty password | `OpenReadOnlyWithEmptyPassword` | Runs for the two encrypted fixtures, which are outside the supported profile. |
+| Inputs | Opening from memory and from a stream | Every operation matches the path outcome, including the SHA-256 of each successful update. |
 
 A change in reader behavior changes the report. Review the difference, then write the new report:
 

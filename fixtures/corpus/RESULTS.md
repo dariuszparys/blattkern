@@ -6,49 +6,49 @@
 
 `pass` means the result equals the independent expectation in the manifest. `refusal` is a `PdfException` with the code the documentation announces for this input. `unexpected` is any other outcome. `–` marks an operation that did not run.
 
-| Fixture | Open | Attachments | File specifications | XMP | Information | Pages | Inspection | Append | Inputs | Empty password |
+| Fixture | Open | Password | Attachments | File specifications | XMP | Information | Pages | Inspection | Append | Inputs |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `control-flate-contents` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `control-object-stream-gap` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `control-table-lf` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `control-xref-self-lf` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `fpdf2-annotations` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `ghostscript-pdfa` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `imagemagick-lzw` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `libreoffice-form` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `libreoffice-password` | refusal | – | – | – | – | – | – | – | pass | refusal |
-| `libreoffice-writer` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `libtiff-flate` | pass | pass | pass | pass | pass | pass | pass | refusal | pass | – |
-| `libtiff-plain` | pass | pass | pass | pass | pass | pass | pass | refusal | pass | – |
-| `mustang-facturx` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `mustang-zugferd` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `pdfa-incremental-2.0` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `pdfa-offset-start-2.0` | refusal | – | – | – | – | – | – | – | pass | – |
-| `pdfa-simple-2.0` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `pdfa-utf8-2.0` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `pdfbox-page-files` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `pdftex-four-pages` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `pdftex-minimal` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `poppler-split-1` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `poppler-unite-size` | refusal | – | – | – | – | – | – | – | pass | – |
-| `pymupdf-xmp` | pass | pass | pass | pass | pass | pass | pass | refusal | pass | – |
-| `pypdf-attachment` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `pypdf2-overlay` | pass | pass | pass | pass | pass | pass | pass | refusal | pass | – |
-| `qpdf-attach-example` | pass | pass | pass | pass | pass | pass | refusal | refusal | pass | – |
-| `qpdf-duplicate-names` | pass | pass | pass | pass | pass | pass | refusal | refusal | pass | – |
-| `qpdf-encrypted-attachments` | refusal | – | – | – | – | – | – | – | pass | refusal |
-| `qpdf-linearized-attachments` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `qpdf-unicode-filename` | pass | pass | pass | pass | pass | pass | refusal | refusal | pass | – |
-| `qt-wkhtmltopdf` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `reportlab-inline-image` | pass | pass | pass | pass | pass | pass | refusal | refusal | pass | – |
-| `script-tagged-2.0` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `skia-google-docs` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `verapdf-a3b-alternative` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `verapdf-a3b-empty-file` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `verapdf-a3b-supplement` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `verapdf-a4e-five-files` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `verapdf-a4f-two-files` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
-| `weasyprint-arabic` | pass | pass | pass | pass | pass | pass | pass | pass | pass | – |
+| `control-flate-contents` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `control-object-stream-gap` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `control-table-lf` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `control-xref-self-lf` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `fpdf2-annotations` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `ghostscript-pdfa` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `imagemagick-lzw` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `libreoffice-form` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `libreoffice-password` | refusal | pass | pass | pass | pass | pass | pass | pass | refusal | pass |
+| `libreoffice-writer` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `libtiff-flate` | pass | – | pass | pass | pass | pass | pass | pass | refusal | pass |
+| `libtiff-plain` | pass | – | pass | pass | pass | pass | pass | pass | refusal | pass |
+| `mustang-facturx` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `mustang-zugferd` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `pdfa-incremental-2.0` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `pdfa-offset-start-2.0` | refusal | – | – | – | – | – | – | – | – | pass |
+| `pdfa-simple-2.0` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `pdfa-utf8-2.0` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `pdfbox-page-files` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `pdftex-four-pages` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `pdftex-minimal` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `poppler-split-1` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `poppler-unite-size` | refusal | – | – | – | – | – | – | – | – | pass |
+| `pymupdf-xmp` | pass | – | pass | pass | pass | pass | pass | pass | refusal | pass |
+| `pypdf-attachment` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `pypdf2-overlay` | pass | – | pass | pass | pass | pass | pass | pass | refusal | pass |
+| `qpdf-attach-example` | pass | – | pass | pass | pass | pass | pass | refusal | refusal | pass |
+| `qpdf-duplicate-names` | pass | – | pass | pass | pass | pass | pass | refusal | refusal | pass |
+| `qpdf-encrypted-attachments` | refusal | pass | pass | pass | pass | pass | pass | pass | refusal | pass |
+| `qpdf-linearized-attachments` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `qpdf-unicode-filename` | pass | – | pass | pass | pass | pass | pass | refusal | refusal | pass |
+| `qt-wkhtmltopdf` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `reportlab-inline-image` | pass | – | pass | pass | pass | pass | pass | refusal | refusal | pass |
+| `script-tagged-2.0` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `skia-google-docs` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `verapdf-a3b-alternative` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `verapdf-a3b-empty-file` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `verapdf-a3b-supplement` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `verapdf-a4e-five-files` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `verapdf-a4f-two-files` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
+| `weasyprint-arabic` | pass | – | pass | pass | pass | pass | pass | pass | pass | pass |
 
 ## Independent checks
 
@@ -63,7 +63,7 @@ qpdf 12.4.3 with recovery disabled warned on the following inputs. The other che
 ## Documented refusals
 
 - `libreoffice-password`, open: `ProtectedDocument`. `Open` rejects encrypted input (`ProtectedDocument`). [Reader rule 2](../../docs/TECHNICAL-SPEC.md#reader-rules)
-- `libreoffice-password`, empty password: `ProtectedDocument`. `OpenReadOnlyWithEmptyPassword` reads Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table, and refuses other encrypted input with `ProtectedDocument`. [Supported input](../../src/Blattkern/README.md#supported-input) This file uses revision 3 (RC4) and a user password.
+- `libreoffice-password`, append: `ProtectedDocument`. A document opened with `OpenReadOnly` cannot be updated. [Supported input](../../src/Blattkern/README.md#supported-input)
 - `libtiff-flate`, append: `UnsupportedFeature`. Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)
 - `libtiff-plain`, append: `UnsupportedFeature`. Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)
 - `pdfa-offset-start-2.0`, open: `MalformedPdf`. Each input represents a complete PDF starting at offset zero. This file has 656 bytes of other data before its header. [Opening](../../docs/TECHNICAL-SPEC.md#3-public-api)
@@ -75,7 +75,7 @@ qpdf 12.4.3 with recovery disabled warned on the following inputs. The other che
 - `qpdf-duplicate-names`, inspection: `UnsupportedFeature`. [PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The declared length includes the final line ending.
 - `qpdf-duplicate-names`, append: `UnsupportedFeature`. Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)
 - `qpdf-encrypted-attachments`, open: `ProtectedDocument`. `Open` rejects encrypted input (`ProtectedDocument`). [Reader rule 2](../../docs/TECHNICAL-SPEC.md#reader-rules)
-- `qpdf-encrypted-attachments`, empty password: `ProtectedDocument`. `OpenReadOnlyWithEmptyPassword` reads Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table, and refuses other encrypted input with `ProtectedDocument`. [Supported input](../../src/Blattkern/README.md#supported-input) This file is linearized, uses xref streams and has a user password.
+- `qpdf-encrypted-attachments`, append: `ProtectedDocument`. A document opened with `OpenReadOnly` cannot be updated. [Supported input](../../src/Blattkern/README.md#supported-input)
 - `qpdf-unicode-filename`, inspection: `UnsupportedFeature`. [PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The declared length includes the final line ending.
 - `qpdf-unicode-filename`, append: `UnsupportedFeature`. Ordinary attachments require effective PDF 1.4 or newer. [Supported input](../../docs/TECHNICAL-SPEC.md#1-product-and-first-use-case)
 - `reportlab-inline-image`, inspection: `UnsupportedFeature`. [PDF/A-3 inspection](../../src/Blattkern/README.md#supported-input) requires a separate line ending after the declared length of each retained stream. The stream data runs directly into `endstream`.
@@ -97,7 +97,7 @@ None.
 | `ghostscript-pdfa` | GPL Ghostscript 10.00.0 | PDF 1.4, classic xref table | 0 files | 1486 bytes | 1 page, 729 glyphs, 0 images | no findings |
 | `imagemagick-lzw` | https://imagemagick.org | PDF 1.7, classic xref table | 0 files | no packet | 1 page, 0 glyphs, 1 image | ForbiddenFilter ×2 |
 | `libreoffice-form` | LibreOffice 6.4 | PDF 1.5, classic xref table | 0 files | no packet | 1 page, 106 glyphs, 0 images | ForbiddenFormSetting |
-| `libreoffice-password` | LibreOffice 6.4 | PDF 1.5, classic xref table, encrypted (Standard revision 3) | – | – | – | – |
+| `libreoffice-password` | LibreOffice 6.4 | PDF 1.5, classic xref table, encrypted (Standard revision 3) | 0 files | no packet | 1 page, 591 glyphs, 0 images | Encrypted |
 | `libreoffice-writer` | LibreOffice 6.4 | PDF 1.5, classic xref table | 0 files | no packet | 1 page, 591 glyphs, 0 images | no findings |
 | `libtiff-flate` | LibTIFF 4.7.2 | PDF 1.2, space before LF, Flate image | 0 files | no packet | 1 page, 0 glyphs, 1 image | no findings |
 | `libtiff-plain` | LibTIFF 4.7.2 | PDF 1.1, space before LF, uncompressed image | 0 files | no packet | 1 page, 0 glyphs, 1 image | no findings |
@@ -117,7 +117,7 @@ None.
 | `pypdf2-overlay` | PyPDF2 | PDF 1.3, classic xref table | 0 files | no packet | 1 page, 63 glyphs, 0 images | DigitallySigned, ForbiddenFormSetting |
 | `qpdf-attach-example` | qpdf | PDF 1.3, classic xref table | 1 file | no packet | 2 pages, 28 glyphs, 0 images | – |
 | `qpdf-duplicate-names` | qpdf | PDF 1.3, classic xref table | 6 files | no packet | 1 page, 6 glyphs, 0 images | – |
-| `qpdf-encrypted-attachments` | Adobe Acrobat XI | PDF 1.7, xref stream, object streams, linearized, encrypted (Standard revision 6) | – | – | – | – |
+| `qpdf-encrypted-attachments` | Adobe Acrobat XI | PDF 1.7, xref stream, object streams, linearized, encrypted (Standard revision 6) | 2 files | 2988 bytes | 30 pages, 260 glyphs, 0 images | Encrypted, FontNotEmbedded, ForbiddenAction |
 | `qpdf-linearized-attachments` | qpdf | PDF 1.7, xref stream, object streams, linearized | 2 files | 2988 bytes | 30 pages, 260 glyphs, 0 images | FontNotEmbedded, ForbiddenAction |
 | `qpdf-unicode-filename` | qpdf | PDF 1.3, classic xref table | 2 files | no packet | 1 page, 6 glyphs, 0 images | – |
 | `qt-wkhtmltopdf` | Qt 5.12.8 | PDF 1.4, classic xref table | 0 files | no packet | 1 page, 22 glyphs, 0 images | no findings |

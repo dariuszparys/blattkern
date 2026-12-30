@@ -20,19 +20,12 @@ internal static class CorpusRun
         if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != fixture.GetProperty("sha256").GetString())
             throw new InvalidDataException($"{path} differs from the manifest. Run fixtures/corpus/verify.py.");
 
-        var outcomes = Read(fixture, bytes, () => PdfDocument.Open(path));
-        var memory = Read(fixture, bytes, () => PdfDocument.Open(bytes));
-        var stream = Read(fixture, bytes, () => PdfDocument.Open(new MemoryStream(bytes, writable: false)));
+        MemoryStream Input() => new(bytes, writable: false);
+        var outcomes = Read(fixture, bytes, () => PdfDocument.Open(path), password => PdfDocument.OpenReadOnly(path, password));
+        var memory = Read(fixture, bytes, () => PdfDocument.Open(bytes), password => PdfDocument.OpenReadOnly(bytes, password));
+        var stream = Read(fixture, bytes, () => PdfDocument.Open(Input()), password => PdfDocument.OpenReadOnly(Input(), password));
         outcomes.Add(Attempt(fixture, "inputs", () =>
             Difference(outcomes, memory, "memory") ?? Difference(outcomes, stream, "stream") ?? Observed("path, memory and stream agree")));
-        outcomes.Add(fixture.GetProperty("expected").TryGetProperty("encryption", out _)
-            ? Attempt(fixture, "emptyPassword", () =>
-            {
-                using var pdf = PdfDocument.OpenReadOnlyWithEmptyPassword(bytes);
-                return Observed("opened with the empty user password");
-            })
-            : new Outcome("emptyPassword", Status.NotRun, ""));
-
         var documented = new Dictionary<string, string>();
         if (fixture.TryGetProperty("refusals", out var refusals))
             foreach (var refusal in refusals.EnumerateObject())
@@ -42,11 +35,21 @@ internal static class CorpusRun
             outcomes, documented);
     }
 
-    private static List<Outcome> Read(JsonElement fixture, byte[] original, Func<PdfDocument> open)
+    private static List<Outcome> Read(JsonElement fixture, byte[] original, Func<PdfDocument> open, Func<string, PdfDocument> openWithPassword)
     {
         var expected = fixture.GetProperty("expected");
         PdfDocument? pdf = null;
         var outcomes = new List<Outcome> { Attempt(fixture, "open", () => { pdf = open(); return Observed("opened"); }) };
+        // An encrypted file is read with its password instead. The remaining operations use that document.
+        outcomes.Add(!expected.TryGetProperty("encryption", out _) ? new Outcome("password", Status.NotRun, "") :
+            Attempt(fixture, "password", () =>
+            {
+                string password = fixture.GetProperty("userPassword").GetString()!;
+                try { openWithPassword("").Dispose(); return Mismatch("opened without the password"); }
+                catch (PdfException error) when (error.ProtectionReason == PdfProtectionReason.IncorrectPassword) { }
+                pdf = openWithPassword(password);
+                return pdf.IsEncrypted ? Observed("opened with the user password") : Mismatch("IsEncrypted is false");
+            }));
         using (pdf)
         {
             foreach (var (operation, check) in new (string, Func<PdfDocument, JsonElement, Check>)[]

@@ -315,9 +315,9 @@
           "code": "ProtectedDocument",
           "documented": "`Open` rejects encrypted input (`ProtectedDocument`). [Reader rule 2](../../docs/TECHNICAL-SPEC.md#reader-rules)"
         },
-        "emptyPassword": {
+        "append": {
           "code": "ProtectedDocument",
-          "documented": "`OpenReadOnlyWithEmptyPassword` reads Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table, and refuses other encrypted input with `ProtectedDocument`. [Supported input](../../src/Blattkern/README.md#supported-input) This file uses revision 3 (RC4) and a user password."
+          "documented": "A document opened with `OpenReadOnly` cannot be updated. [Supported input](../../src/Blattkern/README.md#supported-input)"
         }
       }
     },
@@ -1080,9 +1080,9 @@
           "code": "ProtectedDocument",
           "documented": "`Open` rejects encrypted input (`ProtectedDocument`). [Reader rule 2](../../docs/TECHNICAL-SPEC.md#reader-rules)"
         },
-        "emptyPassword": {
+        "append": {
           "code": "ProtectedDocument",
-          "documented": "`OpenReadOnlyWithEmptyPassword` reads Standard security handler revision 6 (AES-256) with an empty user password, on a single revision with a classic cross-reference table, and refuses other encrypted input with `ProtectedDocument`. [Supported input](../../src/Blattkern/README.md#supported-input) This file is linearized, uses xref streams and has a user password."
+          "documented": "A document opened with `OpenReadOnly` cannot be updated. [Supported input](../../src/Blattkern/README.md#supported-input)"
         }
       },
       "qpdfWarning": "linearized file contains an uncompressed object after a compressed one"

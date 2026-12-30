@@ -74,10 +74,13 @@ internal static class QualificationRules
     {
         if (states.Select(state => state.Status).Distinct(StringComparer.Ordinal).Count() > 1)
             return Unclear("The list has several entries for the service with different statuses.");
+        string status = states[0].Status;
         if (time < Regulation
-            ? states[0].Status is "supervisionceased" or "supervisionrevoked" or "accreditationceased" or "accreditationrevoked"
-            : states[0].Status == "withdrawn" || !states.Any(state => state.Purposes.Contains("ForeSignatures")))
+            ? status is "supervisionceased" or "supervisionrevoked" or "accreditationceased" or "accreditationrevoked"
+            : status == "withdrawn" || !states.Any(state => state.Purposes.Contains("ForeSignatures")))
             return NotQualified(states);
+        if (time < Regulation ? status is not ("undersupervision" or "supervisionincessation" or "accredited") : status != "granted")
+            return Unclear("The list gives the service an unknown status.");
         if (ReadQualifiers(certificate, states) is not { } qualifiers || qualifiers.Contains("QCForESeal") || qualifiers.Contains("QCForWSA") ||
             (qualifiers.Contains("NotQualified") && qualifiers.Contains("QCStatement")))
             return Unclear("The list contradicts itself about the certificate, or uses a rule that is not supported.");

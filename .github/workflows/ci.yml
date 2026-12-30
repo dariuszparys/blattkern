@@ -45,11 +45,11 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           # Count both sides of renames. A missing base or any other diff error runs every check.
-          # The package contains src/Blattkern/README.md, so removing it runs everything, but its text affects no check.
+          # The packages contain their README.md, so removing one runs everything, but its text affects no check.
           if git diff --quiet --no-renames HEAD^1 HEAD -- . ':!*.md' ':!.agents' ':!.claude' ':!.gitignore' \
               ':!.github/dependabot.yml' ':!assets' &&
             git diff --quiet --no-renames HEAD^1 HEAD -- assets/blattkern-icon.png fixtures &&
-            test -f src/Blattkern/README.md; then
+            test -f src/Blattkern/README.md && test -f src/Blattkern.TrustedLists/README.md; then
             echo 'docs_only=true' >> "$GITHUB_OUTPUT"
           fi
 

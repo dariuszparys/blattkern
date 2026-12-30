@@ -19,20 +19,23 @@ internal sealed class TrustVerifier : IDisposable
     private readonly PdfTrustOptions options;
     private readonly CancellationToken cancellationToken;
     private readonly DateTimeOffset now = DateTimeOffset.UtcNow;
-    private readonly X509Certificate2Collection trusted = [];
+    private readonly X509Certificate2Collection trustedSigners = [];
+    private readonly X509Certificate2Collection trustedServices = [];
     private readonly X509Certificate2Collection intermediates = [];
 
     private TrustVerifier(PdfTrustOptions options, CancellationToken cancellationToken)
     {
         this.options = options;
         this.cancellationToken = cancellationToken;
-        if (options.TrustedCertificates.Count == 0 && !options.UseSystemStore)
+        if (options.TrustedCertificates.Count == 0 && options.TimestampCertificates is not { Count: > 0 } && !options.UseSystemStore)
             throw new ArgumentException("Name at least one trusted certificate, or choose the system store.", nameof(options));
         if (options.RevocationTimeout <= TimeSpan.Zero)
             throw new ArgumentException("The timeout for the revocation check must be positive.", nameof(options));
         try
         {
-            foreach (var certificate in options.TrustedCertificates) trusted.Add(X509CertificateLoader.LoadCertificate(certificate.Span));
+            foreach (var certificate in options.TrustedCertificates) trustedSigners.Add(X509CertificateLoader.LoadCertificate(certificate.Span));
+            foreach (var certificate in options.TimestampCertificates ?? options.TrustedCertificates)
+                trustedServices.Add(X509CertificateLoader.LoadCertificate(certificate.Span));
             foreach (var certificate in options.IntermediateCertificates) intermediates.Add(X509CertificateLoader.LoadCertificate(certificate.Span));
         }
         catch (CryptographicException error)
@@ -44,9 +47,12 @@ internal sealed class TrustVerifier : IDisposable
 
     public void Dispose()
     {
-        foreach (var certificate in trusted) certificate.Dispose();
+        foreach (var certificate in trustedSigners) certificate.Dispose();
+        foreach (var certificate in trustedServices) certificate.Dispose();
         foreach (var certificate in intermediates) certificate.Dispose();
     }
+
+    private X509Certificate2Collection Trusted(bool isTimestamp) => isTimestamp ? trustedServices : trustedSigners;
 
     internal static PdfSignatureTrust Check(PdfSignature signature, PdfTrustOptions options, CancellationToken cancellationToken)
     {
@@ -86,7 +92,7 @@ internal sealed class TrustVerifier : IDisposable
                 catch (CryptographicException) { }
 
             PdfSignatureTrust? outcome = null;
-            if (trusted.Count > 0) outcome = FindChain(leaf, extra, isTimestamp, result, X509ChainTrustMode.CustomRootTrust);
+            if (Trusted(isTimestamp).Count > 0 || !options.UseSystemStore) outcome = FindChain(leaf, extra, isTimestamp, result, X509ChainTrustMode.CustomRootTrust);
             // A second pass could lose the answer that a certificate was revoked.
             if (options.UseSystemStore && outcome?.Status != PdfTrustStatus.Trusted && outcome?.Problem != PdfTrustProblem.Revoked)
             {
@@ -128,13 +134,13 @@ internal sealed class TrustVerifier : IDisposable
     {
         wrongIssuer = null;
         cancellationToken.ThrowIfCancellationRequested();
-        using var chain = CreateChain([trusted, intermediates, extra], isTimestamp, mode, result.Time, certificate =>
+        using var chain = CreateChain([Trusted(isTimestamp), intermediates, extra], isTimestamp, mode, result.Time, certificate =>
             !wrong.Any(known => certificate.RawDataMemory.Span.SequenceEqual(known)));
         chain.Build(leaf);
         try
         {
             if (chain.ChainElements.Count == 0) return result with { Message = "This platform cannot check the certificate chain." };
-            int anchor = FindAnchor(chain, mode);
+            int anchor = FindAnchor(chain, isTimestamp, mode);
             // What is above the trusted certificate does not matter.
             int links = anchor < 0 ? chain.ChainElements.Count - 1 : anchor;
             for (int i = 0; wrongIssuer is null && i < links; i++)
@@ -198,7 +204,7 @@ internal sealed class TrustVerifier : IDisposable
         chain.Build(leaf);
         try
         {
-            int anchor = FindAnchor(chain, mode);
+            int anchor = FindAnchor(chain, isTimestamp, mode);
             if (anchor < 0) return PdfRevocationStatus.Unknown;
             var flags = Flags(chain, anchor, mode);
             if ((flags & X509ChainStatusFlags.Revoked) != 0) return PdfRevocationStatus.Revoked;
@@ -220,7 +226,7 @@ internal sealed class TrustVerifier : IDisposable
         policy.VerificationTimeIgnored = false;
         policy.VerificationTime = time.UtcDateTime;
         if (isTimestamp) policy.ApplicationPolicy.Add(new Oid(TimestampUsage));
-        if (mode == X509ChainTrustMode.CustomRootTrust) Add(policy.CustomTrustStore, trusted);
+        if (mode == X509ChainTrustMode.CustomRootTrust) Add(policy.CustomTrustStore, Trusted(isTimestamp));
         foreach (var certificates in stores) Add(policy.ExtraStore, certificates);
         return chain;
 
@@ -232,12 +238,12 @@ internal sealed class TrustVerifier : IDisposable
     }
 
     /// <summary>The platform accepts only a root as the end of a chain. An application can also trust a certificate below it.</summary>
-    private int FindAnchor(X509Chain chain, X509ChainTrustMode mode)
+    private int FindAnchor(X509Chain chain, bool isTimestamp, X509ChainTrustMode mode)
     {
         if (mode == X509ChainTrustMode.System)
             return chain.ChainStatus.Any(status => (status.Status & EndOfChain) != 0) ? -1 : chain.ChainElements.Count - 1;
         for (int i = 0; i < chain.ChainElements.Count; i++)
-            if (trusted.Any(certificate => certificate.RawDataMemory.Span.SequenceEqual(chain.ChainElements[i].Certificate.RawDataMemory.Span))) return i;
+            if (Trusted(isTimestamp).Any(certificate => certificate.RawDataMemory.Span.SequenceEqual(chain.ChainElements[i].Certificate.RawDataMemory.Span))) return i;
         return -1;
     }
 

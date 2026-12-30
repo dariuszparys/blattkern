@@ -14,6 +14,7 @@ public sealed class EuTrustedLists
     public const string OfficialJournalLocation = "https://eur-lex.europa.eu/eli/C/2026/1944/oj";
 
     private const int MaximumIssuers = 32;
+    private const int MaximumIssuerAttempts = 8;
 
     private static readonly Lazy<IReadOnlyList<ReadOnlyMemory<byte>>> SharedCertificates = new(ReadOfficialJournal);
 
@@ -84,7 +85,7 @@ public sealed class EuTrustedLists
                     foreach (var service in list.ReadServices())
                         foreach (var identity in service.Identities)
                         {
-                            string name = identity.Key[..identity.Key.IndexOf('\n')];
+                            string name = identity.Key[..identity.Key.LastIndexOf('\n')];
                             if (!result.services.TryGetValue(name, out var entries)) result.services[name] = entries = [];
                             entries.Add(new ListedService(info, service, identity));
                         }
@@ -113,14 +114,21 @@ public sealed class EuTrustedLists
         options ??= new PdfTrustOptions();
         IEnumerable<ReadOnlyMemory<byte>> all = [.. signature.Certificates, .. signature.Timestamp?.Certificates ?? [], .. options.IntermediateCertificates];
         // The platform needs long to handle thousands of certificates, so offer only those that can matter.
-        var trusted = FindIssuers(all.Concat(signature.SignerCertificate is { } own ? [own] : []))
-            .Where(listed => !listed.Service.IsTimestampService || IsActiveAt(listed.Service, signature.Timestamp?.Time))
+        var issuers = FindIssuers(all.Concat(signature.SignerCertificate is { } own ? [own] : []));
+        var trusted = issuers.Where(listed => !listed.Service.IsTimestampService).Select(listed => listed.Identity.Certificate).ToList();
+        // A service for certificates must not vouch for a time, and neither must a timestamping service that had lost its status.
+        var timestamping = issuers.Where(listed => listed.Service.IsTimestampService && IsActiveAt(listed.Service, signature.Timestamp?.Time))
             .Select(listed => listed.Identity.Certificate).ToList();
         // An unrelated authority leads to the right answer, which is that the signer's is unknown.
-        if (trusted.Count == 0 && services.Values.FirstOrDefault() is { } any) trusted.Add(any[0].Identity.Certificate);
+        if (trusted.Count == 0 && services.Values.SelectMany(entries => entries).FirstOrDefault(listed => !listed.Service.IsTimestampService) is { } any)
+            trusted.Add(any.Identity.Certificate);
         PdfSignatureTrust? trust = null;
-        if (trusted.Count > 0 || options.TrustedCertificates.Count > 0 || options.UseSystemStore)
-            trust = signature.CheckTrust(options with { TrustedCertificates = [.. options.TrustedCertificates, .. trusted] }, cancellationToken);
+        if (trusted.Count + timestamping.Count + options.TrustedCertificates.Count + (options.TimestampCertificates?.Count ?? 0) > 0 || options.UseSystemStore)
+            trust = signature.CheckTrust(options with
+            {
+                TrustedCertificates = [.. options.TrustedCertificates, .. trusted],
+                TimestampCertificates = [.. options.TimestampCertificates ?? options.TrustedCertificates, .. timestamping]
+            }, cancellationToken);
 
         if (signature.Kind == PdfSignatureKind.DocumentTimestamp) return new EuSignatureCheck { Trust = trust };
         var time = trust?.Time ?? options.Time ?? DateTimeOffset.UtcNow;
@@ -205,6 +213,8 @@ public sealed class EuTrustedLists
     {
         if (listOfLists.Status != EuTrustedListStatus.Verified && countries.Count == 0)
             return result with { List = listOfLists, Problem = EuQualificationProblem.ListUnavailable, Message = "The list of trusted lists cannot be used. " + listOfLists.Message };
+        string gaps = string.Join(", ", countries.Values.Where(info => !CanUse(info)).Select(info => info.Territory));
+        // The standard asks only the list of the issuer's country. In practice a few services are in the list of another one.
         if (country is not null && countries.TryGetValue(country, out var list))
             return CanUse(list)
                 ? result with
@@ -212,12 +222,17 @@ public sealed class EuTrustedLists
                     List = list,
                     Status = EuQualificationStatus.NotQualified,
                     Problem = EuQualificationProblem.ServiceNotListed,
-                    Message = $"The list for {country} does not name the service that issued the certificate."
+                    Message = $"The list for {country} does not name the service that issued the certificate." +
+                              (gaps.Length > 0 ? $" These lists cannot be used: {gaps}." : "")
                 }
                 : result with { List = list, Problem = EuQualificationProblem.ListUnavailable, Message = $"The list for {country} cannot be used. {list.Message}" };
-        // Without a country, any list could be the right one.
-        if (country is null && Lists.Any(info => !CanUse(info)))
-            return result with { Problem = EuQualificationProblem.ListUnavailable, Message = "The issuer does not name its country, and some lists cannot be used." };
+        // Any list could be the right one.
+        if (gaps.Length > 0)
+            return result with
+            {
+                Problem = EuQualificationProblem.ListUnavailable,
+                Message = $"The issuer does not name a country with a list, and these lists cannot be used: {gaps}."
+            };
         return result with
         {
             Status = EuQualificationStatus.NotQualified,
@@ -267,38 +282,52 @@ public sealed class EuTrustedLists
     {
         const X509ChainStatusFlags tolerated = X509ChainStatusFlags.NotTimeValid | X509ChainStatusFlags.PartialChain | X509ChainStatusFlags.UntrustedRoot |
             X509ChainStatusFlags.HasWeakSignature;
-        using var issuer = X509CertificateLoader.LoadCertificate(service.Certificate.Span);
-        using var chain = new X509Chain();
-        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        chain.ChainPolicy.DisableCertificateDownloads = true;
-        chain.ChainPolicy.VerificationTimeIgnored = false;
-        chain.ChainPolicy.VerificationTime = leaf.NotBefore;
-        chain.ChainPolicy.CustomTrustStore.Add(issuer);
-        chain.ChainPolicy.ExtraStore.Add(issuer);
-        var extra = new List<X509Certificate2>();
+        var offered = new X509Certificate2Collection { X509CertificateLoader.LoadCertificate(service.Certificate.Span) };
+        var trusted = offered[0];
         try
         {
             foreach (var encoded in intermediates)
-                try { extra.Add(X509CertificateLoader.LoadCertificate(encoded.Span)); }
+                try { offered.Add(X509CertificateLoader.LoadCertificate(encoded.Span)); }
                 catch (CryptographicException) { }
-            chain.ChainPolicy.ExtraStore.AddRange(extra.ToArray());
-            chain.Build(leaf);
-            for (int i = 0; i < chain.ChainElements.Count; i++)
+            // The platform can choose an issuer by its name alone. After a renewal, two can share one, so try again without a wrong one.
+            var wrong = new List<byte[]>();
+            while (wrong.Count <= MaximumIssuerAttempts)
             {
-                if (i > 0 && TrustedListDocument.IdentityKey(chain.ChainElements[i].Certificate) == service.Key) return true;
-                if (chain.ChainElements[i].ChainElementStatus.Any(status => (status.Status & ~tolerated) != 0)) return false;
+                byte[]? wrongIssuer = null;
+                using var chain = new X509Chain();
+                chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+                chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+                chain.ChainPolicy.DisableCertificateDownloads = true;
+                chain.ChainPolicy.VerificationTimeIgnored = false;
+                chain.ChainPolicy.VerificationTime = leaf.NotBefore;
+                chain.ChainPolicy.CustomTrustStore.Add(trusted);
+                foreach (var certificate in offered)
+                    if (!wrong.Any(known => certificate.RawDataMemory.Span.SequenceEqual(known))) chain.ChainPolicy.ExtraStore.Add(certificate);
+                try
+                {
+                    chain.Build(leaf);
+                    for (int i = 0; i < chain.ChainElements.Count; i++)
+                    {
+                        if (i > 0 && TrustedListDocument.IdentityKey(chain.ChainElements[i].Certificate) == service.Key) return true;
+                        var flags = chain.ChainElements[i].ChainElementStatus.Aggregate(X509ChainStatusFlags.NoError, (all, status) => all | status.Status) & ~tolerated;
+                        if (flags == X509ChainStatusFlags.NoError) continue;
+                        if ((flags & X509ChainStatusFlags.NotSignatureValid) != 0 && i + 1 < chain.ChainElements.Count) wrongIssuer = chain.ChainElements[i + 1].Certificate.RawData;
+                        break;
+                    }
+                }
+                finally
+                {
+                    foreach (var element in chain.ChainElements) element.Certificate.Dispose();
+                }
+                if (wrongIssuer is null || wrong.Any(known => known.AsSpan().SequenceEqual(wrongIssuer))) return false;
+                wrong.Add(wrongIssuer);
             }
             return false;
         }
-        catch (Exception error) when (error is CryptographicException or PlatformNotSupportedException)
-        {
-            return false;
-        }
+        catch (PlatformNotSupportedException) { return false; }
         finally
         {
-            foreach (var element in chain.ChainElements) element.Certificate.Dispose();
-            foreach (var certificate in extra) certificate.Dispose();
+            foreach (var certificate in offered) certificate.Dispose();
         }
     }
 
@@ -324,6 +353,8 @@ public sealed class EuTrustedLists
         foreach (var document in documents)
         {
             var info = Check(document, "EU", null, signers, options, time, out _, out var signer);
+            // A newer publication in the Official Journal starts a new row of issues.
+            if (info.Status == EuTrustedListStatus.UnknownSigner) info = Check(document, "EU", null, options.ListOfListsCertificates, options, time, out _, out signer);
             if (info.Status is EuTrustedListStatus.Verified or EuTrustedListStatus.Expired)
             {
                 List<ListPointer> announced;
@@ -347,7 +378,9 @@ public sealed class EuTrustedLists
             unused[document.File.Name] = info.Message!;
         }
         if (best is not var (newest, result)) return (null, failure!);
-        return (result.Status == EuTrustedListStatus.Verified || options.AcceptExpiredLists ? newest : null, result);
+        if (result.Status == EuTrustedListStatus.Verified || options.AcceptExpiredLists) return (newest, result);
+        // The reason for the newest issue helps more than the expiry of an old one.
+        return (null, failure?.SequenceNumber > result.SequenceNumber ? failure : result);
     }
 
     private static (TrustedListDocument?, EuTrustedListInfo) FindCountryList(string territory, string location, List<ReadOnlyMemory<byte>> signers,

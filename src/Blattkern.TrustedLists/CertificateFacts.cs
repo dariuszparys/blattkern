@@ -24,6 +24,7 @@ internal sealed class CertificateFacts
     /// <see cref="System.Security.Cryptography.CryptographicException"/> if one is damaged.</summary>
     internal CertificateFacts(X509Certificate2 certificate)
     {
+        bool isForeign = false;
         NotBefore = certificate.NotBefore.ToUniversalTime();
         foreach (var part in certificate.SubjectName.EnumerateRelativeDistinguishedNames())
         {
@@ -56,6 +57,10 @@ internal sealed class CertificateFacts
                             case Statement + "4":
                                 IsStatedOnDevice = true;
                                 break;
+                            // The certificate is qualified under the law of certain countries instead of the EU regulation.
+                            case Statement + "7":
+                                isForeign = true;
+                                break;
                             case Statement + "6" when statement.HasData:
                                 var types = statement.ReadSequence();
                                 while (types.HasData)
@@ -67,6 +72,7 @@ internal sealed class CertificateFacts
                     }
                     break;
             }
+        if (isForeign) IsStatedQualified = false;
     }
 
     /// <summary>Returns null if a criterion that this package does not know decides.</summary>

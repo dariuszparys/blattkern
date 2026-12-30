@@ -310,6 +310,8 @@ criteria purpose matches	QCERT_FOR_ESEAL	QCERT_FOR_ESEAL
 criteria purpose fails	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 criteria subject matches	QCERT_FOR_ESEAL	QCERT_FOR_ESEAL
 criteria subject fails	QCERT_FOR_ESIG	QCERT_FOR_ESIG
+law of GB	CERT_FOR_ESIG	CERT_FOR_ESIG
+law of EU	CERT_FOR_ESIG	CERT_FOR_ESIG
 early none stated	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 early none qcp	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 early none qcp+	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
@@ -361,9 +363,12 @@ early QCWithSSCD+QCNoSSCD silent	CERT_FOR_UNKNOWN	CERT_FOR_UNKNOWN
 withdrawn later	CERT_FOR_ESIG	QCERT_FOR_ESIG_QSCD
 issued after withdrawal	CERT_FOR_ESIG	CERT_FOR_ESIG
 two services	NA	QCERT_FOR_ESIG_QSCD
+line break in the name	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 unknown status	CERT_FOR_ESIG	CERT_FOR_ESIG
 early supervision ended	QCERT_FOR_ESIG	CERT_FOR_ESIG
 not listed	CERT_FOR_ESIG	CERT_FOR_ESIG
+early status unknown later	CERT_FOR_ESIG	QCERT_FOR_ESIG
+renewed authority	NA	NA
 below a listed service	NA	NA
 not listed yet	QCERT_FOR_ESIG_QSCD	CERT_FOR_ESIG
 list XB	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
@@ -374,3 +379,4 @@ list XF	NA	NA
 list XG	NA	NA
 list XH	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 lower authority	CERT_FOR_UNKNOWN	CERT_FOR_UNKNOWN
+renewed lower authority	CERT_FOR_UNKNOWN	CERT_FOR_UNKNOWN

@@ -54,13 +54,14 @@ public sealed class EuTrustedListDownload
             int number = 0;
             foreach (string pivot in ReadPivots(main, location).Take(MaximumPivots))
             {
-                var (file, reason) = await FetchAsync(client, $"EU-pivot-{++number}.xml", pivot, cancellationToken).ConfigureAwait(false);
-                if (file is null) failures.Add(new EuTrustedListFailure("EU", pivot, reason!));
+                var (file, why) = await FetchAsync(client, $"EU-pivot-{++number}.xml", pivot, cancellationToken).ConfigureAwait(false);
+                if (file is null) failures.Add(new EuTrustedListFailure("EU", pivot, why!));
                 else files.Add(file);
             }
             lists = EuTrustedLists.Open(files, options, cancellationToken);
         }
 
+        if (lists.Lists is [{ Message: { } reason }]) failures.Add(new EuTrustedListFailure("EU", location, reason));
         var wanted = lists.Lists.Skip(1).Where(list => territories is null || territories.Contains(list.Territory, StringComparer.OrdinalIgnoreCase)).ToList();
         using var gate = new SemaphoreSlim(ParallelDownloads);
         var results = await Task.WhenAll(wanted.Select(async list =>

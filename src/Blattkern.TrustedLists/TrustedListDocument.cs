@@ -228,7 +228,13 @@ internal sealed class TrustedListDocument
         return (names.FirstOrDefault(entry => entry.GetAttribute("xml:lang").Equals("en", StringComparison.OrdinalIgnoreCase)) ?? names.FirstOrDefault())?.InnerText.Trim();
     }
 
-    private static DateTimeOffset ReadTime(string value) => XmlConvert.ToDateTimeOffset(value);
+    /// <summary>Reads a time. Without an offset it is in UTC, as the standard requires, and not in the time zone of this computer.</summary>
+    private static DateTimeOffset ReadTime(string value)
+    {
+        bool hasOffset = value.EndsWith('Z') || (value.Length > 6 && value[^6] is '+' or '-' && value[^3] == ':');
+        try { return XmlConvert.ToDateTimeOffset(hasOffset ? value : value + "Z"); }
+        catch (ArgumentOutOfRangeException error) { throw new FormatException("A time is out of range.", error); }
+    }
 
     private static bool Is(XmlElement element, string name, string space) => element.LocalName == name && element.NamespaceURI == space;
 

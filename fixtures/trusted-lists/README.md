@@ -5,6 +5,7 @@
 | File | Content |
 | --- | --- |
 | `EU.xml`, `EU-next.xml` | Two issues of the list of trusted lists. The first is signed with the key of `commission.cer` and announces the signer of the second. |
+| `EU-new-journal.xml` | A third issue, signed with the key of `commission-new.cer`, which no earlier issue announces. |
 | `XA.xml` | Services with every set of qualifiers that matters, some of them withdrawn or contradictory. |
 | `XB.xml` to `XH.xml` | One problem each: version 5 (XB), an unknown signer (XC), an unsupported canonical form (XD), a closed list (XE), a wrong date (XF) and an expired list (XH). XG has no file. |
 | `certificates.txt` | A name and a certificate per line. The name gives the qualifiers in the list, whether the certificate states that it is qualified, and its types: 1 for signatures, 2 for seals and 3 for websites. |

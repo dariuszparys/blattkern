@@ -50,6 +50,7 @@ The time is that of a timestamp from a qualified service, otherwise the current 
 Only `EuTrustedListDownload` downloads lists, and only when you call it. Save the files and open them later:
 
 ```csharp
+Directory.CreateDirectory("lists");
 foreach (var file in download.Files) File.WriteAllBytes(Path.Combine("lists", file.Name), file.Content.ToArray());
 
 var saved = Directory.GetFiles("lists").Select(path => new EuTrustedListFile(Path.GetFileName(path), File.ReadAllBytes(path)));
@@ -63,7 +64,7 @@ All lists have about 40 MB. `RunAsync(client, ["DE", "AT"])` downloads only some
 
 ## If a list has a problem
 
-`EuTrustedLists.Lists` names every country and the state of its list: missing, expired, changed, signed by someone else, or in an unsupported form. The other countries stay usable. A signature from an affected country gets `NotChecked` with the reason, never `NotQualified`. `AcceptExpiredLists` uses expired lists anyway. The United Kingdom's list was closed at the end of 2020 and gives no answer for later times.
+`EuTrustedLists.Lists` names every country and the state of its list: missing, expired, changed, signed by someone else, or in an unsupported form. The other countries stay usable. A signature from an affected country gets `NotChecked` with the reason, not `NotQualified`. A few services are in the list of another country than the one in their certificate. If only that list cannot be used, the answer is `NotQualified`, and the message names the lists that are missing. `AcceptExpiredLists` uses expired lists anyway. The United Kingdom's list was closed at the end of 2020 and gives no answer for later times.
 
 ## The EU's certificates
 
@@ -74,7 +75,7 @@ After a new publication in the Official Journal, the list has the status `Unknow
 ## What is supported
 
 - Lists in version 6 of the format in [ETSI TS 119 612](https://www.etsi.org/deliver/etsi_ts/119600_119699/119612/), signed with one enveloped signature, exclusive canonicalization, SHA-256, SHA-384 or SHA-512, and RSA from 2048 bits, RSA-PSS or ECDSA from 256 bits. The list of trusted lists and all 31 country lists that it named on 30 December 2026 pass.
-- The decision follows clauses 4.4 and 4.5 of [ETSI TS 119 615](https://www.etsi.org/deliver/etsi_ts/119600_119699/119615/) V1.2.1, including the rules for certificates from before July 2016. A service is recognized by its name and key in any list, and the list of the issuer's country comes first. The provider's name in the certificate is not compared with the list.
+- The decision follows clauses 4.4 and 4.5 of [ETSI TS 119 615](https://www.etsi.org/deliver/etsi_ts/119600_119699/119615/) V1.2.1, including the rules for certificates from before July 2016. A service is recognized by its name and key in any list, and the list of the issuer's country comes first. The provider's name in the certificate is not compared with the list. A certificate that states that it is qualified under the law of certain countries, instead of the EU regulation, does not count as stated.
 - Certificates for websites count as `NotQualified`. For timestamps, the lists decide only whether to trust the service. There is no answer about qualified timestamps.
 - A file can have up to 64 MB.
 

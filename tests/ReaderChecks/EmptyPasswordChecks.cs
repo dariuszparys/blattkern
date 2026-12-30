@@ -71,6 +71,14 @@ internal static class EmptyPasswordChecks
                 throw new InvalidDataException("An empty encrypted string was not accepted.");
         }
 
+        // A stream with only an initialization vector has lost its data.
+        using (var document = PdfDocument.OpenReadOnly(Make(Encryption, streamLength: 16)))
+        {
+            var damaged = document.ListFileSpecifications().Single();
+            try { document.ReadEmbeddedFile(damaged.Handle); throw new InvalidDataException("A truncated encrypted file was accepted."); }
+            catch (PdfException error) when (error.Code == PdfErrorCode.MalformedPdf) { }
+        }
+
         // Without a marker the stored bytes might be ciphertext, so they are not returned as the file.
         foreach (string entries in new[] { "", "/Type /XObject", "/Filter [/ASCIIHexDecode /Crypt]" })
         {
@@ -89,14 +97,14 @@ internal static class EmptyPasswordChecks
     }
 
     private static byte[] Make(string encryption, string streamEntries = "/Type /EmbeddedFile", bool plainStrings = false,
-        string specificationEntries = "")
+        string specificationEntries = "", int streamLength = 32)
     {
         string filename = plainStrings ? "68656c6c6f2e747874" : "ba888bb1c35fcbff515d1dd6ffba328f05df448fb9ae3b689bcd69c54865cc44";
         string stream = Encoding.Latin1.GetString(Convert.FromHexString("1c9535be2674ff55d39a6845a9ee3c027ba9538890380447d2b72921bff64e5f"));
         return TestPdfFile.Build([
             "<< /Type /Catalog /Pages 5 0 R /AF [2 0 R] >>",
             $"<< /Type /Filespec /UF <{filename}> {specificationEntries} /EF << /UF 3 0 R >> >>",
-            $"<< {streamEntries} /Length 32 >>\nstream\n{stream}\nendstream",
+            $"<< {streamEntries} /Length {streamLength} >>\nstream\n{stream[..streamLength]}\nendstream",
             encryption,
             "<< /Type /Pages /Count 1 /Kids [6 0 R] >>",
             "<< /Type /Page /Parent 5 0 R /MediaBox [0 0 100 100] /Resources << >> >>"

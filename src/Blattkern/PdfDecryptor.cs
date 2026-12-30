@@ -81,8 +81,6 @@ internal sealed class PdfDecryptor : IDisposable
             key = new Revision6(e, permissions, encryptMetadata).Authenticate(password, out isOwner, token);
         else
         {
-            // The ID is part of the key, so no password could match.
-            if (fileId is null) throw UnsupportedEncryption();
             // Version 1 fixes the key at 40 bits and version 4 at 128 bits.
             long bits = version.Value switch
             {
@@ -99,8 +97,10 @@ internal sealed class PdfDecryptor : IDisposable
             };
             // Revision 2 always uses five bytes, whatever /Length says.
             int keyLength = revision.Value == 2 ? 5 : (int)bits / 8;
-            key = new Revision2To4(e, (int)revision.Value, keyLength, permissions, encryptMetadata, fileId)
+            key = new Revision2To4(e, (int)revision.Value, keyLength, permissions, encryptMetadata, fileId ?? [])
                 .Authenticate(password, out isOwner);
+            // The ID is part of the key. With an invalid one, a failure says nothing about the password.
+            if (key is null && fileId is null) throw UnsupportedEncryption();
         }
         if (key is null)
             throw new PdfException(PdfErrorCode.ProtectedDocument, "The password does not open this encrypted PDF.")
@@ -411,7 +411,8 @@ internal sealed class PdfObjectCipher(byte[] key, bool aes)
         switch (value)
         {
             case PdfString text:
-                return new PdfString(Decrypt(text.Bytes, syntax));
+                // Some producers store an empty string as an initialization vector alone. In a stream that is damage.
+                return new PdfString(aes && text.Bytes.Length == 16 ? [] : Decrypt(text.Bytes, syntax));
             case PdfArray array:
                 return new PdfArray(array.Items.Select(item => OpenValue(item, syntax)).ToArray());
             case PdfDictionary dictionary:
@@ -434,8 +435,8 @@ internal sealed class PdfObjectCipher(byte[] key, bool aes)
     internal byte[] Decrypt(ReadOnlySpan<byte> encrypted, PdfSyntax syntax)
     {
         syntax.Cancellation.ThrowIfCancellationRequested();
-        // Some producers store an empty value without padding, or without an initialization vector too.
-        if (encrypted.IsEmpty || (aes && encrypted.Length == 16)) return [];
+        // Some producers leave empty values without an initialization vector.
+        if (encrypted.IsEmpty) return [];
         if (!aes)
         {
             syntax.ChargeDecoded(encrypted.Length);

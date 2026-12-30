@@ -483,9 +483,9 @@ def main():
              ("TSA/QTST", "Invented Timestamps", stamps, [("granted", NEW, [], [])]),
              ("TSA/QTST", "Invented Withdrawn Timestamps", old_stamps, [("withdrawn", datetime.datetime(2025, 6, 1), [], []), ("granted", NEW, [], [])]))
     files["XA.xml"] = sign_list(listed, agency)
-    # Two later issues. The dates of the last one are damaged.
-    for name, number in (("XA-next.xml", 8), ("XA-damaged.xml", 9)):
-        later = trusted_list("XA", number)
+    # Three later issues. The dates of the second one are damaged, and the last one expires before the others.
+    for name, number in (("XA-next.xml", 8), ("XA-damaged.xml", 9), ("XA-short.xml", 10)):
+        later = trusted_list("XA", number, **({"due": datetime.datetime(2026, 12, 15)} if number == 10 else {}))
         services(later, ("CA/QC", "Invented CA", full, [("withdrawn", datetime.datetime(2026, 7, 1), ALL, []), ("granted", NEW, ALL, [])]))
         if number == 9:
             next(later.iter(f"{{{TSL}}}StatusStartingTime")).text = "yesterday"
@@ -504,7 +504,8 @@ def main():
                  *([("TSA/QTST", "Invented Closed Timestamps", closed_stamps, [("granted", NEW, [], [])]),
                     ("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])]),
                     ("CA/QC", "Invented Leaving CA", guest, [("granted", NEW, ALL, [])]),
-                    ("CA/QC", "Invented Unreadable CA", Unreadable(), [("granted", NEW, ALL, [])])] if territory == "XE" else []),
+                    ("CA/QC", "Invented Unreadable CA", Unreadable(), [("granted", NEW, ALL, [])]),
+                    ("CA/QC", "Invented Misspelled CA", None, [("granted", NEW, ALL, [])])] if territory == "XE" else []),
                  *([("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])])] if territory == "XC" else []))
         if territory == "XF":
             next(listed.iter(f"{{{TSL}}}StatusStartingTime")).text = "yesterday"

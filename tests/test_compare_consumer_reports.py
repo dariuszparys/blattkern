@@ -81,6 +81,7 @@ class ConsumerReportComparison(unittest.TestCase):
             (("rid",), "linux-x64", "RID win-x64"),
             (("package",), "Blattkern.2.0.nupkg", "Consumer packages differ"),
             (("packageSha256",), "d" * 64, "Consumer packages differ"),
+            (("trustedListsPackage",), None, "invalid package name"),
             (("trustedListsPackageSha256",), "d" * 64, "Consumer packages differ"),
             (("fontSha256",), "d" * 64, "pinned Lato"),
             (("offlineGeneration",), False, "offlineGeneration"),

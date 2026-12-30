@@ -84,7 +84,7 @@ The run found one defect. A Flate stream whose zlib header requests a preset dic
 The default run includes the encrypted, signed, trust and trusted-list files. About 50% of the cases open, 2% only for reading, and 12% reach a successful update that passes the round-trip check. The new seed set changes the generated inputs.
 
 ```text
-Seeds: 148 files up to 100000 bytes, SHA-256 250e947d84474fe3db23df48796d0a74b68825f776c6e58f72f915b997e40aba
+Seeds: 148 files up to 100000 bytes, SHA-256 d229916f7224d05a8cd1697f76e01fa47007edd75459e63112944076b45d203b
 Regression cases replayed: 2
 Run seed 1, cases 0 to 199999
 
@@ -92,20 +92,20 @@ Run seed 1, cases 0 to 199999
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `Open` | 101849 | 80560 | 1192 | 187 | 16212 | 0 |
 | `OpenReadOnlyWithEmptyPassword` | 4643 | 4648 | 56 | 0 | 6865 | 0 |
-| `ListAttachments` | 90682 | 15364 | 227 | 219 | 0 | 0 |
-| `ReadAttachment + CopyAttachmentTo` | 79666 | 1472 | 361 | 0 | 0 | 0 |
-| `ListFileSpecifications` | 93728 | 12497 | 48 | 219 | 0 | 0 |
-| `ReadEmbeddedFile` | 83508 | 3822 | 340 | 0 | 0 | 0 |
-| `TryCopyCatalogXmpTo` | 100267 | 6193 | 32 | 0 | 0 | 0 |
-| `ReadInformation` | 104997 | 1489 | 6 | 0 | 0 | 0 |
-| `ReadPageEvidence` | 92766 | 12537 | 23 | 0 | 1166 | 0 |
-| `InspectPdfA3Carrier` | 42325 | 62745 | 1414 | 8 | 0 | 0 |
+| `ListAttachments` | 90674 | 15371 | 228 | 219 | 0 | 0 |
+| `ReadAttachment + CopyAttachmentTo` | 79660 | 1470 | 361 | 0 | 0 | 0 |
+| `ListFileSpecifications` | 93719 | 12506 | 48 | 219 | 0 | 0 |
+| `ReadEmbeddedFile` | 83503 | 3818 | 340 | 0 | 0 | 0 |
+| `TryCopyCatalogXmpTo` | 100264 | 6196 | 32 | 0 | 0 | 0 |
+| `ReadInformation` | 104996 | 1490 | 6 | 0 | 0 | 0 |
+| `ReadPageEvidence` | 92759 | 12544 | 23 | 0 | 1166 | 0 |
+| `InspectPdfA3Carrier` | 42322 | 62748 | 1414 | 8 | 0 | 0 |
 | `WriteWithAttachment` | 22901 | 3604 | 3938 | 208 | 75841 | 0 |
-| `ListPageAttachments` | 89075 | 17176 | 23 | 218 | 0 | 0 |
-| `ListFigureAttachments` | 88461 | 17790 | 23 | 218 | 0 | 0 |
-| `ReadSignatures` | 100453 | 6027 | 11 | 1 | 0 | 0 |
+| `ListPageAttachments` | 89066 | 17185 | 23 | 218 | 0 | 0 |
+| `ListFigureAttachments` | 88453 | 17798 | 23 | 218 | 0 | 0 |
+| `ReadSignatures` | 100449 | 6031 | 11 | 1 | 0 | 0 |
 
-Decoded attachment bytes: 29488715. Page glyphs read: 7090605.
+Decoded attachment bytes: 29488571. Page glyphs read: 7090479.
 Defects: 0
 ```
 

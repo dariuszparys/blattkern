@@ -593,13 +593,16 @@ public sealed class EuTrustedLists
                 best = candidate;
                 continue;
             }
-            // Prefer a list that can be used, then the newest one.
-            bool isBetter = canUse != known.Document is not null ? canUse : (info.SequenceNumber ?? 0) >= (known.Info.SequenceNumber ?? 0);
+            // The newest genuine issue counts, also if it has expired. An older one could name a service that the newer one withdrew.
+            bool isGenuine = IsGenuine(info);
+            bool isBetter = isGenuine != IsGenuine(known.Info) ? isGenuine : (info.SequenceNumber ?? 0) >= (known.Info.SequenceNumber ?? 0);
             var other = isBetter ? known.Info : info;
             unused[other.FileName!] = other.Message ?? "There is a newer issue of this list.";
             if (isBetter) best = candidate;
         }
         return best ?? (null, new EuTrustedListInfo { Territory = territory, Location = location, Message = "There is no file for this list." });
+
+        static bool IsGenuine(EuTrustedListInfo info) => info.Status is EuTrustedListStatus.Verified or EuTrustedListStatus.Expired;
     }
 
     private static EuTrustedListInfo Check(TrustedListDocument document, string territory, string? location, IReadOnlyList<ReadOnlyMemory<byte>> signers,

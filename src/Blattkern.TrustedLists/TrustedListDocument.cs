@@ -166,14 +166,14 @@ internal sealed class TrustedListDocument
 
     private static ServiceIdentity? ReadIdentity(XmlElement element)
     {
-        byte[] encoded = Convert.FromBase64String(element.InnerText);
         try
         {
+            byte[] encoded = Convert.FromBase64String(element.InnerText);
             using var certificate = X509CertificateLoader.LoadCertificate(encoded);
             return new ServiceIdentity(encoded, IdentityKey(certificate));
         }
         // One certificate that the platform cannot read must not hide the others.
-        catch (CryptographicException) { return null; }
+        catch (Exception error) when (error is CryptographicException or FormatException) { return null; }
     }
 
     private static ServiceState ReadState(XmlElement element)

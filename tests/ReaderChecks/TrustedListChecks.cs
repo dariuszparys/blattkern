@@ -382,6 +382,14 @@ internal static class TrustedListChecks
             var broken = Open([Read("XA-damaged.xml"), .. all]);
             Require(broken.Lists[1] is { Status: EuTrustedListStatus.Verified, SequenceNumber: 7 } && broken.UnusedFiles.Keys.Single() == "XA-damaged.xml" &&
                     Open([.. Without("XA.xml"), Read("XA-damaged.xml")]).Lists[1].Status == EuTrustedListStatus.Unreadable, "damaged issue");
+            // Also if the newest one has expired and an older one has not.
+            var january = options with { Time = new DateTimeOffset(2027, 1, 15, 0, 0, 0, TimeSpan.Zero) };
+            foreach (var files in new EuTrustedListFile[][] { [Read("XA-short.xml"), .. all], [.. all, Read("XA-short.xml")] })
+            {
+                var expired = EuTrustedLists.Open(files, january);
+                Require(expired.Lists[1] is { Status: EuTrustedListStatus.Expired, SequenceNumber: 10 } && expired.UnusedFiles.ContainsKey("XA.xml") &&
+                        Check(expired, "none stated 1").Status == EuQualificationStatus.NotChecked, "newest issue expired");
+            }
             // An unsigned list cannot claim that it was closed.
             var fake = new EuTrustedListFile("fake", Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Load("XA.xml")).Replace("<dateTime>2027-05-01T00:00:00Z</dateTime>", "")));
             Require(Check(Open([.. Without("XA.xml"), fake]), "none stated 1").Message!.Contains("was changed"), "forged closing");
@@ -405,7 +413,7 @@ internal static class TrustedListChecks
             using var client = new HttpClient(server);
             // The second issue needs the first one, which it names.
             var download = await EuTrustedListDownload.RunAsync(client, null, options, start);
-            Require(string.Join(' ', download.Files.Select(file => file.Name)) == "EU.xml EU-1.xml XA.xml XE.xml" &&
+            Require(string.Join(' ', download.Files.Select(file => file.Name)) == "EU-1.xml EU.xml XA.xml XE.xml" &&
                     string.Join(' ', download.Failures.Select(failure => failure.Territory)) == "XB XG XC XD XF XH", "files");
             var opened = EuTrustedLists.Open(download.Files, options);
             Require(opened.Lists.Count == lists.Lists.Count && Check(opened, "none stated 1").Status == EuQualificationStatus.Qualified, "downloaded lists");
@@ -440,6 +448,9 @@ internal static class TrustedListChecks
             var journal = await EuTrustedListDownload.RunAsync(client, ["XA"], options with { ListOfListsCertificates = [Load("commission.cer"), Load("commission-new.cer")] }, start,
                 [Read("EU-new-journal.xml")]);
             Require(journal.Files.All(file => file.Name != "EU.xml") && journal.Failures.Single() is { Territory: "EU", Message: "There is a newer issue of this list." }, "saved list of lists");
+            var replayed = await EuTrustedListDownload.RunAsync(client, ["XA"], options with { Time = new DateTimeOffset(2027, 1, 15, 0, 0, 0, TimeSpan.Zero) }, start,
+                [Read("EU-next.xml"), Read("EU.xml"), Read("XA-short.xml")]);
+            Require(replayed.Files.All(file => file.Name != "XA.xml") && replayed.Failures.Single().Territory == "XA", "older country list");
             // Also if the newer one has expired.
             var late = options with { Time = new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero), AcceptExpiredLists = true };
             var rolledBack = await EuTrustedListDownload.RunAsync(client, ["XA"], late, "https://example.invalid/EU.xml", [Read("EU-next.xml"), Read("EU.xml")]);
@@ -449,6 +460,20 @@ internal static class TrustedListChecks
             var others = await EuTrustedListDownload.RunAsync(closedAtHome, ["XA"], options, start, [Read("EU-next.xml"), Read("EU.xml")]);
             Require(others.Files.Single().Name == "XA.xml" && others.Failures.Single().Territory == "EU", "saved list of lists instead of a web page");
             Require((await EuTrustedListDownload.RunAsync(closedAtHome, ["XA"], options, start)).Failures.Select(failure => failure.Territory).SequenceEqual(["EU", "XA"]), "countries that were not tried");
+
+            // A server sends the genuine list of another country, the list of lists, or damaged data.
+            foreach (string sent in new[] { "XE.xml", "EU-next.xml", "" })
+            {
+                using var mixed = new HttpClient(new ListServer(name => name is not "XA.xml" ? Load(name) : sent.Length > 0 ? Load(sent) : throw new InvalidDataException("Damaged.")));
+                var swapped = await EuTrustedListDownload.RunAsync(mixed, ["XA", "XE"], options, start);
+                Require(string.Join(' ', swapped.Files.Select(file => file.Name)) == "EU-1.xml EU.xml XE.xml" && swapped.Failures.Single().Territory == "XA", "another list");
+                var only = await EuTrustedListDownload.RunAsync(mixed, ["XA"], options, start);
+                Require(only.Files.Count == 2 && only.Failures.Single().Territory == "XA", "another list alone");
+            }
+            // The Commission names a copy of the current issue among the earlier ones.
+            using var twice = new HttpClient(new ListServer(name => Load(name is "EU.xml" ? "EU-next.xml" : name)));
+            var copied = await EuTrustedListDownload.RunAsync(twice, ["XA"], options, start, [Read("EU.xml")]);
+            Require(copied.Files.Any(file => file.Name == "EU.xml") && copied.Files.Any(file => file.Name == "XA.xml") && copied.Failures.Count == 0, "copy of the current issue");
 
             // The current issue is unusable, but an older one is not.
             var older = await EuTrustedListDownload.RunAsync(client, ["XA"], options, "https://example.invalid/EU-unusable.xml");

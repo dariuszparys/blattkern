@@ -70,7 +70,8 @@ public sealed class EuTrustedListDownload
                 // The place among the others changes with every new issue, but the number does not. So a new file never replaces another issue.
                 string name = "EU-" + (EuTrustedLists.TryRead(file, out var issue, out _) ? issue!.SequenceNumber : null);
                 while (!addresses.TryAdd(name + ".xml", pivot)) name += "-again";
-                files.Add(file with { Name = name + ".xml" });
+                // The main file stays the last one, because the Commission can also name a copy of it.
+                files.Insert(files.Count - 1, file with { Name = name + ".xml" });
             }
         }
 
@@ -88,7 +89,13 @@ public sealed class EuTrustedListDownload
             finally { gate.Release(); }
         })).ConfigureAwait(false);
         for (int i = 0; i < results.Length; i++)
-            if (results[i].File is { } file) files.Add(file);
+            if (results[i].File is { } file)
+            {
+                // The genuine list of another country must not replace the right one.
+                if (EuTrustedLists.TryRead(file, out var answer, out _) && (answer!.IsListOfLists || answer.Territory != wanted[i].Territory))
+                    failures.Add(new EuTrustedListFailure(wanted[i].Territory, wanted[i].Location!, "The server sent another list."));
+                else files.Add(file);
+            }
             else failures.Add(new EuTrustedListFailure(wanted[i].Territory, wanted[i].Location!, results[i].Problem!));
 
         // A server can answer with a web page or an old list, and http can be changed on the way. Such a file must not replace a saved one.
@@ -143,7 +150,7 @@ public sealed class EuTrustedListDownload
                 return (new EuTrustedListFile(name, content.ToArray()), null);
             }
         }
-        catch (Exception error) when (error is HttpRequestException or IOException || (error is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException || (error is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return (null, error is OperationCanceledException ? "The server took too long." : error.Message);
         }

@@ -111,6 +111,12 @@ public sealed class EuTrustedListDownload
             failures.Add(new EuTrustedListFailure(file.Name.StartsWith("EU", StringComparison.Ordinal) ? "EU" : file.Name[..2], addresses[file.Name],
                 result.UnusedFiles.GetValueOrDefault(file.Name) ?? info?.Message ?? "The list cannot be used."));
         }
+        // The main file can depend on a saved issue that announces its signer. Return that one too, because the caller may overwrite or drop it.
+        var issues = files.Where(file => file.Name.StartsWith("EU", StringComparison.Ordinal)).ToList();
+        if (main is not null && files.Contains(main) && EuTrustedLists.Open(issues, options, cancellationToken).Lists[0].Status == EuTrustedListStatus.UnknownSigner)
+            foreach (var file in known.Where(file => !result.UnusedFiles.ContainsKey(file.Name)))
+                if (EuTrustedLists.TryRead(file, out var issue, out _) && issue!.IsListOfLists && !files.Any(other => other.Name == $"EU-{issue.SequenceNumber}.xml"))
+                    files.Insert(0, file with { Name = $"EU-{issue.SequenceNumber}.xml" });
         foreach (string territory in chosen ?? [])
             if (!lists.Lists.Any(list => list.Territory == territory))
                 failures.Add(new EuTrustedListFailure(territory, "", lists.Lists.Count > 1 ? "The list of trusted lists does not name this country."
@@ -150,7 +156,9 @@ public sealed class EuTrustedListDownload
                 return (new EuTrustedListFile(name, content.ToArray()), null);
             }
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException || (error is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException ||
+            // This is how damaged Brotli data fails.
+            error is InvalidOperationException and not ObjectDisposedException || (error is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return (null, error is OperationCanceledException ? "The server took too long." : error.Message);
         }

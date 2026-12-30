@@ -348,7 +348,10 @@ internal static class TrustedListChecks
                 { Trust.Status: PdfTrustStatus.Trusted, Qualification: { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XG", Message: not null } } &&
                     Sign(lists, "withdrawn-with-unchecked-timestamp", at).Qualification!.Status == EuQualificationStatus.NotQualified, "timestamp from a missing list");
             // The other way round: withdrawn at the time of the timestamp and granted again now.
-            Require(Sign(lists, "regranted-with-unchecked-timestamp").Qualification is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, Purpose: null }, "granted again");
+            Require(Sign(lists, "regranted-with-unchecked-timestamp").Qualification is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, Purpose: null, ServiceName: null }, "granted again");
+            // The list names the timestamping service, but its certificate is damaged. The signer was qualified until July.
+            Require(Sign(Open([.. Without("XA.xml"), Read("XA-next.xml")]), "misspelled-timestamps").Qualification is
+                { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear }, "unreadable timestamping service");
             // Trust gives no answer either if the list of the signer's country is missing, unless the application trusts someone itself.
             var without = Open(Without("XA.xml"));
             Require(Sign(without, "qualified", at) is { Trust: null, Qualification.Problem: ListUnavailable } &&
@@ -462,9 +465,10 @@ internal static class TrustedListChecks
             Require((await EuTrustedListDownload.RunAsync(closedAtHome, ["XA"], options, start)).Failures.Select(failure => failure.Territory).SequenceEqual(["EU", "XA"]), "countries that were not tried");
 
             // A server sends the genuine list of another country, the list of lists, or damaged data.
-            foreach (string sent in new[] { "XE.xml", "EU-next.xml", "" })
+            foreach (string sent in new[] { "XE.xml", "EU-next.xml", "", "br" })
             {
-                using var mixed = new HttpClient(new ListServer(name => name is not "XA.xml" ? Load(name) : sent.Length > 0 ? Load(sent) : throw new InvalidDataException("Damaged.")));
+                using var mixed = new HttpClient(new ListServer(name => name is not "XA.xml" ? Load(name) : sent.Contains('.') ? Load(sent)
+                    : throw (sent == "br" ? new InvalidOperationException("Damaged.") : new InvalidDataException("Damaged."))));
                 var swapped = await EuTrustedListDownload.RunAsync(mixed, ["XA", "XE"], options, start);
                 Require(string.Join(' ', swapped.Files.Select(file => file.Name)) == "EU-1.xml EU.xml XE.xml" && swapped.Failures.Single().Territory == "XA", "another list");
                 var only = await EuTrustedListDownload.RunAsync(mixed, ["XA"], options, start);
@@ -474,6 +478,11 @@ internal static class TrustedListChecks
             using var twice = new HttpClient(new ListServer(name => Load(name is "EU.xml" ? "EU-next.xml" : name)));
             var copied = await EuTrustedListDownload.RunAsync(twice, ["XA"], options, start, [Read("EU.xml")]);
             Require(copied.Files.Any(file => file.Name == "EU.xml") && copied.Files.Any(file => file.Name == "XA.xml") && copied.Failures.Count == 0, "copy of the current issue");
+            // Only the saved issue announces the signer of the new one, so it comes back under a name that does not collide.
+            using var partly = new HttpClient(new ListServer(name => name is "EU.xml" ? null : Load(name)));
+            var proven = await EuTrustedListDownload.RunAsync(partly, ["XA"], options, start, [Read("EU.xml")]);
+            Require(string.Join(' ', proven.Files.Select(file => file.Name)) == "EU-1.xml EU.xml XA.xml" && proven.Failures.Single().Territory == "EU" &&
+                    Open(proven.Files).Lists[0].Status == EuTrustedListStatus.Verified && Open(copied.Files).Lists[0].Status == EuTrustedListStatus.Verified, "saved proof");
 
             // The current issue is unusable, but an older one is not.
             var older = await EuTrustedListDownload.RunAsync(client, ["XA"], options, "https://example.invalid/EU-unusable.xml");

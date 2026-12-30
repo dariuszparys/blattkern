@@ -8,7 +8,7 @@
 | `EU-new-journal.xml` | A third issue, signed with the key of `commission-new.cer`, which no earlier issue announces. |
 | `EU-retired-signer.xml` | A fourth issue, signed with the key of `commission.cer`, which the second issue no longer announces. |
 | `XA.xml` | Services with every set of qualifiers that matters, some of them withdrawn or contradictory. |
-| `XA-next.xml`, `XA-damaged.xml` | Later issues of the same list. A date in the last one is wrong. |
+| `XA-next.xml`, `XA-damaged.xml`, `XA-short.xml` | Later issues of the same list. `XA-damaged.xml` has a wrong date, and `XA-short.xml` expires before the others. |
 | `XB.xml` to `XH.xml` | One problem each: version 5 (XB), an unknown signer (XC), an unsupported canonical form (XD), a closed list (XE), a wrong date (XF) and an expired list (XH). XG has no file. |
 | `certificates.txt` | A name and a certificate per line. The name gives the qualifiers in the list, whether the certificate states that it is qualified, and its types: 1 for signatures, 2 for seals and 3 for websites. |
 | `dss.txt` | The answers of the Commission's Digital Signature Service for 1 December 2026, now and at the time of issue. [How to repeat this](../../tests/dss/README.md) |

@@ -28,6 +28,7 @@ public sealed class EuTrustedLists
 
     // Countries with a service that this platform cannot recognize.
     private readonly HashSet<string> incomplete = new(StringComparer.Ordinal);
+    private readonly HashSet<string> incompleteTimestamps = new(StringComparer.Ordinal);
 
     private sealed record ListedService(EuTrustedListInfo List, TrustedService Service, ServiceIdentity Identity);
 
@@ -98,7 +99,7 @@ public sealed class EuTrustedLists
                 {
                     foreach (var service in list.ReadServices())
                     {
-                        if (!service.IsComplete && !service.IsTimestampService) result.incomplete.Add(info.Territory);
+                        if (!service.IsComplete) (service.IsTimestampService ? result.incompleteTimestamps : result.incomplete).Add(info.Territory);
                         foreach (var identity in service.Identities)
                         {
                             string name = identity.Key[..identity.Key.LastIndexOf('\n')];
@@ -193,9 +194,13 @@ public sealed class EuTrustedLists
                 qualification = qualification with
                 {
                     Status = EuQualificationStatus.NotChecked,
-                    Problem = EuQualificationProblem.ListUnavailable,
+                    Problem = missing.Problem,
                     Purpose = null,
                     HasQualifiedDevice = null,
+                    // These belong to the list of the signer.
+                    ProviderName = null,
+                    ServiceName = null,
+                    ServiceStatus = null,
                     List = missing.List,
                     Message = "The time of the signature is unknown, because the service of its timestamp cannot be checked. " + missing.Message
                 };
@@ -211,9 +216,20 @@ public sealed class EuTrustedLists
     private EuQualification? FindMissingList(ReadOnlyMemory<byte> certificate, List<ReadOnlyMemory<byte>> intermediates, bool isTimestamp, DateTimeOffset time,
         CancellationToken cancellationToken)
     {
+        string? country;
         using (var leaf = X509CertificateLoader.LoadCertificate(certificate.Span))
+        {
             if (FindIssuers([certificate, .. intermediates], leaf).Any(listed => listed.Service.IsTimestampService == isTimestamp)) return null;
+            country = ReadCountry(leaf.IssuerName);
+        }
         var answer = CheckCertificate(certificate, intermediates, time, cancellationToken);
+        if (isTimestamp && answer.Status == EuQualificationStatus.NotQualified &&
+            (country is not null && countries.ContainsKey(country) ? incompleteTimestamps.Contains(country) : incompleteTimestamps.Count > 0))
+            return answer with
+            {
+                Problem = EuQualificationProblem.Unclear,
+                Message = "A list names a timestamping service whose certificate this platform cannot read."
+            };
         return answer.Problem is EuQualificationProblem.ListUnavailable or EuQualificationProblem.Unclear ? answer : null;
     }
 

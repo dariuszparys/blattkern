@@ -486,7 +486,8 @@ def main():
     # Three later issues. The dates of the second one are damaged, and the last one expires before the others.
     for name, number in (("XA-next.xml", 8), ("XA-damaged.xml", 9), ("XA-short.xml", 10)):
         later = trusted_list("XA", number, **({"due": datetime.datetime(2026, 12, 15)} if number == 10 else {}))
-        services(later, ("CA/QC", "Invented CA", full, [("withdrawn", datetime.datetime(2026, 7, 1), ALL, []), ("granted", NEW, ALL, [])]))
+        services(later, ("CA/QC", "Invented CA", full, [("withdrawn", datetime.datetime(2026, 7, 1), ALL, []), ("granted", NEW, ALL, [])]),
+                 ("TSA/QTST", "Invented Misspelled Timestamps", None, [("granted", NEW, [], [])]))
         if number == 9:
             next(later.iter(f"{{{TSL}}}StatusStartingTime")).text = "yesterday"
         files[name] = sign_list(later, agency)
@@ -570,6 +571,9 @@ def main():
                            extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
     files["withdrawn-with-unchecked-timestamp.pdf"] = sign(lost, withdrawn, service=distant_stamps)
     files["regranted-with-unchecked-timestamp.pdf"] = sign(again, regranted, service=distant_stamps)
+    files["misspelled-timestamps.pdf"] = sign(person, full, service=Party(
+        "Invented Misspelled Timestamps", country="XA", key=rsa.generate_private_key(65537, 2048),
+        extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])]))
     files["renewed-authority.pdf"] = sign(person, reissued)
     files["not-listed.pdf"] = sign(Party("Test Stranger", unlisted, start=ISSUED, extensions=stated, organization="Test"), unlisted)
     files["certificates.txt"] = "".join(f"{name}\t{base64.b64encode(party.der()).decode()}\n" for name, party in cases + [("lower authority", below), ("renewed lower authority", renewed), ("limited authority", limited),

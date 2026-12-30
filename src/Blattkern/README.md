@@ -448,7 +448,7 @@ Always validate the finished PDF.
 | Attachment filters | `ReadAttachment`, `CopyAttachmentTo` and `ReadEmbeddedFile` accept unfiltered data and chains of up to eight FlateDecode, ASCIIHexDecode, ASCII85Decode or LZWDecode filters, including their short names. Attachment decoding supports predictor 1 and LZW EarlyChange 0 or 1. |
 | Xref stream predictors | PNG predictors 10–15 for 8-bit, single-component rows |
 | Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
-| Signatures | Listing signatures and timestamps, and checking the signed content. Trust in a certificate is not checked. [Read signatures](#read-signatures) |
+| Signatures | Listing signatures and timestamps, and checking the signed content. Checking a signer against the application's trusted certificates. No list of authorities is included. [Read signatures](#read-signatures) |
 | Encryption | Reading only, with `OpenReadOnly`: password-based encryption with RC4 (40 to 128 bits), AES-128 and AES-256 in every supported file layout. [Read an encrypted PDF](#read-an-encrypted-pdf) |
 
 The incremental writer refuses encrypted and signed input. A linearized input gets an ordinary incremental update, so the result is a valid PDF that is no longer linearized. Rendering, editing existing page content, forms, signing and structural recovery of damaged files are outside the library's scope.
@@ -503,12 +503,34 @@ foreach (var signature in pdf.ReadSignatures())
 
 An intact signature does not answer two other questions:
 
-- **Who signed?** Anyone can create a certificate in any name. Blattkern returns the signer's certificate but does not check whether it is trusted, expired or revoked. `Name`, `Reason`, `Location` and `ClaimedSigningTime` are statements by the signing software. A signature does not always protect its certificate, so one with the same key could replace it. A trust check finds that.
+- **Who signed?** Anyone can create a certificate in any name. `CheckTrust` tells whether the certificate leads to an authority that you trust. [Check the signer](#check-the-signer) `Name`, `Reason`, `Location` and `ClaimedSigningTime` are statements by the signing software. A signature does not always protect its certificate, so one with the same key could replace it. The replacement would still have to come from an authority that you trust.
 - **Does the whole file belong to the signed version?** A signature covers one revision. If `CoversWholeDocument` is false, later content can change what the document shows, its attachments included. The signed version is the first `CoveredLength` bytes of the file. They open as a PDF of their own if the signer covered a complete revision, as signing software normally does.
 
 `Timestamp` holds the time from a timestamping service, with its own `Integrity`. `Certification` gives the changes that a certifying author permits. Blattkern does not check whether later changes keep to it.
 
 It checks the formats `adbe.pkcs7.detached`, `ETSI.CAdES.detached` and `ETSI.RFC3161` with SHA-256, SHA-384 or SHA-512, and RSA from 1024 bits, ECDSA, or RSA-PSS with a salt as long as the hash. An elliptic curve also needs the support of the operating system. A document can contain up to 256 signatures with up to 256 certificates each, and one call hashes up to 4 GiB. A signature that only a page annotation refers to is not listed. A signature can be stored directly inside another object, such as its field or the form, instead of through a reference. If a later revision rewrites that object, the result is `Invalid`, because the new copy is not signed.
+
+### Check the signer
+
+`CheckTrust` checks whether the signer's certificate leads to one that you trust. Blattkern has no list of authorities, so you supply the certificates or choose the operating system's store.
+
+```csharp
+var options = new PdfTrustOptions { TrustedCertificates = [File.ReadAllBytes("company-root.cer")] };
+using var pdf = PdfDocument.Open("signed.pdf");
+foreach (var signature in pdf.ReadSignatures())
+{
+    var trust = signature.CheckTrust(options);
+    Console.WriteLine($"{signature.FieldName}: {signature.Integrity}, {trust.Status} {trust.Message}");
+}
+```
+
+- **Accept a signature only if both results are good:** `Integrity` is `Intact` and `Status` is `Trusted`. Look at `CoversWholeDocument` too.
+- `NotTrusted` comes with a `Problem`: an unknown authority, a missing issuer certificate, an expired or revoked certificate, one for another purpose such as a web server, or an invalid chain. `NotChecked` means that no statement is possible, for example because the signature is not intact.
+- **Time.** Certificates have to be valid at the time in a timestamp if you trust its service, which needs its authority among the trusted certificates. Without such a timestamp, the current time counts, so a signature stops being trusted when the certificate expires. `PdfTrustOptions.Time` sets another time. `Time` and `TimeSource` in the result state which one was used. The timestamp service's own certificate has to be valid at the current time, or at the time you set.
+- **Revocation.** `CheckRevocation` asks the issuers for revoked certificates. It is off by default, and it is the only setting that uses the network. The addresses come from the certificates in the PDF. A `Trusted` result with `Revocation` set to `Unknown` means that no answer came. This always happens on some systems if the trusted certificate is not a root certificate. A revoked certificate gives `NotTrusted`, even if a timestamp shows that the signature is older.
+- **Issuer certificates.** Blattkern does not download a missing one. Supply it in `IntermediateCertificates`.
+
+The operating system checks the chain, on Linux through OpenSSL, so rare rules can have different results on different systems.
 
 ## Limits and errors
 

@@ -48,7 +48,8 @@ To start from an existing report, use `PdfDocument.Open("existing.pdf")` instead
 building the pages. Write to a new path each time. Blattkern copies the original bytes
 unchanged and appends one revision. The writer refuses signed or encrypted inputs. To read an
 encrypted PDF, use [`OpenReadOnly`](src/Blattkern/README.md#read-an-encrypted-pdf). To check
-whether signed content was changed, use [`ReadSignatures`](src/Blattkern/README.md#read-signatures).
+whether signed content was changed and who signed it, use
+[`ReadSignatures`](src/Blattkern/README.md#read-signatures).
 
 For an archival report, run the [PDF/A-3b example](examples/FlowReport/README.md) from
 this checkout. It calculates the flow rate from the CSV, attaches the measurements and

@@ -1,0 +1,20 @@
+# Invented trusted lists
+
+`generate.py` wrote these lists, certificates and signed PDFs. The countries XA to XH and all companies are invented. [Checks](../../tests/ReaderChecks/TrustedListChecks.cs)
+
+| File | Content |
+| --- | --- |
+| `EU.xml`, `EU-next.xml` | Two issues of the list of trusted lists. The first is signed with the key of `commission.cer` and announces the signer of the second. |
+| `XA.xml` | Services with every set of qualifiers that matters, some of them withdrawn or contradictory. |
+| `XB.xml` to `XH.xml` | One problem each: version 5 (XB), an unknown signer (XC), an unsupported canonical form (XD), a closed list (XE), a wrong date (XF) and an expired list (XH). XG has no file. |
+| `certificates.txt` | A name and a certificate per line. The name gives the qualifiers in the list, whether the certificate states that it is qualified, and its types: 1 for signatures, 2 for seals and 3 for websites. |
+| `dss.txt` | The answers of the Commission's Digital Signature Service for 1 December 2026, now and at the time of issue. [How to repeat this](../../tests/dss/README.md) |
+| `*.pdf` | Small PDFs signed by pyHanko 0.38.2. |
+
+lxml writes the canonical form for the signatures, so the checks compare two implementations.
+
+To write a new set, run the following command and then the comparison with DSS. It creates new keys and discards them, so the bytes change, and with them the seed digest of the [fuzz run](../fuzz/README.md).
+
+```sh
+python3 fixtures/trusted-lists/generate.py fixtures/trusted-lists
+```

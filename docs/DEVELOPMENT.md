@@ -84,9 +84,19 @@ The [compatibility checks](TECHNICAL-SPEC.md#previous-release-compatibility) com
 the public API and run a consumer compiled against the previous stable release with
 both libraries.
 
+## Update the EU's certificates
+
+[Blattkern.TrustedLists](../src/Blattkern.TrustedLists/README.md) contains the certificates from the Official
+Journal that verify the list of trusted lists. After a new publication, the first address in the list's
+`SchemeInformationURI` changes. Then replace the PEM file and the address in `EuTrustedLists.OfficialJournalLocation`,
+compare the digests with the ones in the publication, update them in the
+[checks](../tests/ReaderChecks/TrustedListChecks.cs) and publish a release soon.
+
 ## Publish a release
 
-1. Update `Version` and `PackageReleaseNotes` in [Blattkern.csproj](../src/Blattkern/Blattkern.csproj).
+A tag publishes Blattkern and Blattkern.TrustedLists with the same version.
+
+1. Update `Version` in both project files, and `PackageReleaseNotes` in [Blattkern.csproj](../src/Blattkern/Blattkern.csproj).
    Describe changed results, errors or limits, the affected inputs and what callers should do.
    Keep version summaries in [GitHub Releases](https://github.com/dariuszparys/blattkern/releases).
    Update the [project README](../README.md) when the introduction or examples change.

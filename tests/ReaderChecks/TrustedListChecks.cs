@@ -1,0 +1,320 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Blattkern;
+using Blattkern.TrustedLists;
+using static Blattkern.TrustedLists.EuQualificationProblem;
+
+/// <summary>Checks the invented lists in fixtures/trusted-lists. Nothing here uses the network.</summary>
+internal static class TrustedListChecks
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset Withdrawal = new(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
+
+    internal static void Run(string fixtures)
+    {
+        byte[] Load(string name) => File.ReadAllBytes(Path.Combine(fixtures, "trusted-lists", name));
+        EuTrustedListFile Read(string name) => new(name, Load(name));
+        EuTrustedListFile[] all = [.. "EU-next.xml XH.xml XF.xml XE.xml XD.xml XC.xml XB.xml XA.xml EU.xml".Split(' ').Select(Read)];
+        EuTrustedListFile[] Without(string name) => [.. all.Where(file => file.Name != name)];
+        var options = new EuTrustedListOptions { ListOfListsCertificates = [Load("commission.cer")], Time = Now };
+        EuTrustedLists Open(params IEnumerable<EuTrustedListFile> files) => EuTrustedLists.Open(files, options);
+        var certificates = File.ReadLines(Path.Combine(fixtures, "trusted-lists", "certificates.txt")).Select(line => line.Split('\t'))
+            .ToDictionary(parts => parts[0], parts => (ReadOnlyMemory<byte>)Convert.FromBase64String(parts[1]));
+        var lists = Open(all);
+
+        CheckLists();
+        CheckListOfLists();
+        CompareWithDss();
+        CheckTimes();
+        CheckSignatures();
+        CheckFiles();
+        CheckOfficialJournal();
+        CheckDownload().GetAwaiter().GetResult();
+
+        void CheckLists()
+        {
+            string statuses = string.Join(' ', lists.Lists.Select(list => $"{list.Territory}:{list.Status}"));
+            Require(statuses == "EU:Verified XA:Verified XB:UnsupportedVersion XC:UnknownSigner XD:UnsupportedSignature XE:Verified XF:Unreadable XG:Missing XH:Expired", statuses);
+            Require(lists.UnusedFiles.Count == 0 && lists.Lists.All(list => (list.Message is null) == (list.Status == EuTrustedListStatus.Verified)), "messages");
+            Require(lists.Lists[0] is { FileName: "EU-next.xml", SequenceNumber: 2 } && lists.Lists[1] is
+            {
+                FileName: "XA.xml", SequenceNumber: 7, Location: "https://example.invalid/XA.xml"
+            } && lists.Lists[1].IssueDate == new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero) &&
+                lists.Lists[1].NextUpdate == new DateTimeOffset(2027, 5, 1, 0, 0, 0, TimeSpan.Zero), "XA");
+
+            // One problem in one country does not affect the others.
+            foreach (string country in new[] { "XB", "XC", "XD", "XF", "XG", "XH" })
+            {
+                var answer = Check(lists, $"list {country}");
+                Require(answer is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, Purpose: null, Message: not null } &&
+                        answer.List!.Territory == country, $"{country}: {answer}");
+            }
+            var expired = EuTrustedLists.Open(all, options with { AcceptExpiredLists = true });
+            Require(Check(expired, "list XH") is { Status: EuQualificationStatus.Qualified, List.Status: EuTrustedListStatus.Expired }, "accept an expired list");
+            Require(Check(EuTrustedLists.Open(all, options with { Time = Withdrawal }), "list XH").Status == EuQualificationStatus.Qualified, "time of the check");
+
+            // Any change breaks the signature: in the list, in the signed properties, and in what the signature says about itself.
+            string text = Encoding.UTF8.GetString(Load("XA.xml"));
+            foreach (var (old, changed) in new[]
+                     {
+                         ("Svcstatus/withdrawn", "Svcstatus/granted"), ("2026-11-01T00:00:00Z</x:SigningTime>", "2026-11-02T00:00:00Z</x:SigningTime>"),
+                         ("Id=\"document\"", "Id=\"other\""), ("<ds:SignatureValue>", "<ds:SignatureValue>AAAA"), ("Söhne", "Sohne"), ("&amp;", "&amp;amp;")
+                     })
+            {
+                Require(text.Contains(old), old);
+                var broken = Open([.. Without("XA.xml"), new("changed", Encoding.UTF8.GetBytes(text.Replace(old, changed)))]);
+                Require(broken.Lists[1] is { Status: EuTrustedListStatus.InvalidSignature, FileName: "changed" } && broken.Lists[0].Status == EuTrustedListStatus.Verified &&
+                        Check(broken, "none stated 1") is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable }, $"changed {old}: {broken.Lists[1]}");
+            }
+            // The canonical form leaves out comments and the order of attributes, so this is still the signed list.
+            string same = text.Replace(" Invented for tests ", " Something else ").Replace("TSLTag=\"http://uri.etsi.org/19612/TSLTag\" Id=\"list-XA\"",
+                "Id='list-XA'   TSLTag='http://uri.etsi.org/19612/TSLTag'");
+            Require(same != text && Open([.. Without("XA.xml"), new("same", Encoding.UTF8.GetBytes(same))]).Lists[1].Status == EuTrustedListStatus.Verified, "same content");
+            // A second signature, or a list without one, does not count.
+            int start = text.IndexOf("<ds:Signature ", StringComparison.Ordinal), end = text.IndexOf("</ds:Signature>", StringComparison.Ordinal) + "</ds:Signature>".Length;
+            foreach (string wrong in new[] { text.Remove(start, end - start), text.Insert(end, text[start..end]) })
+                Require(Open([.. Without("XA.xml"), new("wrong", Encoding.UTF8.GetBytes(wrong))]).Lists[1].Status == EuTrustedListStatus.InvalidSignature, "signatures");
+        }
+
+        void CheckListOfLists()
+        {
+            // The first issue announces the certificate of the second.
+            Require(Open(Without("EU-next.xml")).Lists[0] is { Status: EuTrustedListStatus.Verified, SequenceNumber: 1 }, "first issue");
+            var unknown = Open(Without("EU.xml"));
+            Require(unknown.Lists.Count == 1 && unknown.Lists[0] is { Status: EuTrustedListStatus.UnknownSigner, FileName: "EU-next.xml" } &&
+                    unknown.UnusedFiles.Count == all.Length - 1, "second issue without the first");
+            foreach (var none in new[] { unknown, Open(), Open(Read("XA.xml")) })
+                Require(Check(none, "none stated 1") is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "EU" }, "without the list of lists");
+            Require(Open().Lists.Single() is { Territory: "EU", Status: EuTrustedListStatus.Missing, Message: not null }, "nothing");
+
+            var late = EuTrustedLists.Open(all, options with { Time = new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero) });
+            Require(late.Lists.Single().Status == EuTrustedListStatus.Expired && Check(late, "none stated 1").Problem == ListUnavailable, "expired list of lists");
+            Require(EuTrustedLists.Open(all).Lists.Single().Status == EuTrustedListStatus.UnknownSigner, "the Commission did not sign the invented list");
+        }
+
+        // The Commission's own validator, DSS, gave these answers for the same lists and time.
+        void CompareWithDss()
+        {
+            // The standard, ETSI TS 119 615, decides these differently from DSS, or DSS does not see the same input.
+            var exceptions = new Dictionary<string, (EuQualificationStatus, EuCertificatePurpose?, bool?)>
+            {
+                // The service is listed for signatures only.
+                ["signatures only stated 2"] = (EuQualificationStatus.NotQualified, null, null),
+                // Italy's list writes policies as oid:1.2.3, which DSS does not read.
+                ["criteria one matches"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Seal, false),
+                // Table 7 does not look at the policy QCP+.
+                ["early none qcp+"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
+                ["early QCStatement qcp+"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
+                ["early QCSSCDStatusAsInCert qcp+"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
+                // Table 5 applies to certificates from before July 2016 also today.
+                ["early QCStatement silent"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
+                // DSS did not get the certificate in between.
+                ["below a listed service"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, true)
+            };
+            int compared = 0;
+            foreach (string line in File.ReadLines(Path.Combine(fixtures, "trusted-lists", "dss.txt")))
+            {
+                string[] parts = line.Split('\t');
+                // DSS uses lists of version 5, closed lists and expired lists with a warning. CheckLists covers these.
+                if (parts[0].StartsWith("list ")) continue;
+                string[] now = parts[1].Split('_'), issued = parts[2].Split('_');
+                bool isQualified = now is ["QCERT", _, "ESIG" or "ESEAL", ..] && issued[0] == "QCERT" && issued[2] == now[2];
+                var expected = exceptions.TryGetValue(parts[0], out var exception) ? exception
+                    : isQualified ? (EuQualificationStatus.Qualified, now[2] == "ESIG" ? EuCertificatePurpose.Signature : EuCertificatePurpose.Seal, now[^1] == "QSCD")
+                    : (EuQualificationStatus.NotQualified, null, null);
+                var answer = Check(lists, parts[0]);
+                var status = answer is { Status: EuQualificationStatus.NotChecked, Problem: Unclear } ? EuQualificationStatus.NotQualified : answer.Status;
+                // DSS gives no answer about the device if the list contradicts itself.
+                bool? device = parts[0].StartsWith("QC") || parts[0].StartsWith("early ") ? answer.HasQualifiedDevice ?? (status == EuQualificationStatus.Qualified ? false : null)
+                    : answer.HasQualifiedDevice;
+                Require((status, answer.Purpose, device) == expected && (answer.Problem is null) == (answer.Status == EuQualificationStatus.Qualified) &&
+                        (answer.Message is null) == (answer.Problem is null), $"{line}: {answer}");
+                compared++;
+            }
+            Require(compared == certificates.Count - 7, $"compared {compared}");
+            Require(exceptions.Keys.All(certificates.ContainsKey), "exceptions");
+            foreach (var (name, problem) in new[]
+                     {
+                         ("NotQualified stated 1", CertificateNotQualified), ("none stated 3", CertificateNotQualified), ("none stated 12", Unclear),
+                         ("NotQualified+QCStatement stated 1", Unclear), ("unknown status", Unclear), ("two services", Unclear),
+                         ("withdrawn later", ServiceNotQualified), ("not listed", ServiceNotListed), ("early supervision ended", NotQualifiedWhenIssued)
+                     })
+                Require(Check(lists, name).Problem == problem, $"{name}: {Check(lists, name)}");
+            Require(Check(lists, "QCWithQSCD+QCNoQSCD stated 1") is { Status: EuQualificationStatus.Qualified, HasQualifiedDevice: null }, "contradiction about the device");
+            Require(Check(lists, "none stated 1") is
+            {
+                ProviderName: "Invented Trust Company", ServiceName: "Invented CA", ServiceStatus: "granted", List: { Territory: "XA", SequenceNumber: 7 }
+            }, "names");
+        }
+
+        void CheckTimes()
+        {
+            Require(Check(lists, "withdrawn later", Withdrawal.AddDays(-1)) is { Status: EuQualificationStatus.Qualified, ServiceStatus: "granted" } &&
+                    Check(lists, "withdrawn later", Withdrawal) is { Status: EuQualificationStatus.NotQualified, ServiceStatus: "withdrawn" }, "withdrawal");
+            Require(Check(lists, "issued after withdrawal", Withdrawal.AddDays(-1)).Problem == NotQualifiedWhenIssued, "issued after the withdrawal");
+            Require(Check(lists, "not listed yet").Problem == NotQualifiedWhenIssued && Check(lists, "none stated 1", new DateTimeOffset(2015, 1, 1, 0, 0, 0, TimeSpan.Zero)) is
+                { Problem: ServiceNotQualified, ServiceStatus: null }, "not listed yet");
+            Require(Check(lists, "early none qcp+", new DateTimeOffset(2016, 1, 1, 0, 0, 0, TimeSpan.Zero)) is
+                { Status: EuQualificationStatus.Qualified, HasQualifiedDevice: true, ServiceStatus: "accredited" }, "under the directive");
+            // The closed list was issued on 1 November 2026.
+            Require(Check(lists, "list XE", Withdrawal).Status == EuQualificationStatus.Qualified && Check(lists, "list XE") is
+                { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable }, "closed list");
+            Require(lists.CheckCertificate(certificates["below a listed service"], [], Now).Problem == ServiceNotListed, "missing certificate in between");
+            // Another certificate for the same authority changes nothing.
+            Require(lists.CheckCertificate(certificates["none stated 1"], [certificates["lower authority"], new byte[] { 1 }], Now).Status == EuQualificationStatus.Qualified, "noise");
+            bool isRefused = false;
+            try { lists.CheckCertificate(new byte[] { 1, 2, 3 }, [], Now); }
+            catch (ArgumentException) { isRefused = true; }
+            Require(isRefused, "not a certificate");
+            // The platform notices an impossible date only when it reads it.
+            byte[] damaged = certificates["none stated 1"].ToArray();
+            damaged[damaged.AsSpan().IndexOf("250101000000Z"u8) + 2] = (byte)'9';
+            try { Require(lists.CheckCertificate(damaged, [], Now) is { Status: not EuQualificationStatus.Qualified, Message: not null }, "impossible date"); }
+            catch (ArgumentException) when (!OperatingSystem.IsLinux()) { }
+        }
+
+        void CheckSignatures()
+        {
+            EuSignatureCheck Sign(EuTrustedLists source, string name, PdfTrustOptions? trust = null)
+            {
+                using var pdf = PdfDocument.OpenReadOnly(Load(name + ".pdf"));
+                return source.CheckSignature(pdf.ReadSignatures().Single(), trust);
+            }
+            var at = new PdfTrustOptions { Time = Now };
+            Require(Sign(lists, "qualified", at) is
+            {
+                Trust: { Status: PdfTrustStatus.Trusted, Chain.Count: 2 },
+                Qualification: { Status: EuQualificationStatus.Qualified, Purpose: EuCertificatePurpose.Signature, HasQualifiedDevice: true, ServiceName: "Invented CA" }
+            } good && good.Qualification.Time == Now, "qualified");
+            // The timestamp is from before the withdrawal. It counts only if the timestamping service was qualified itself.
+            Require(Sign(lists, "withdrawn-with-timestamp") is
+            {
+                Trust: { Status: PdfTrustStatus.Trusted, TimeSource: PdfTrustTimeSource.Timestamp }, Qualification.Status: EuQualificationStatus.Qualified
+            }, "timestamp before the withdrawal");
+            Require(Sign(lists, "withdrawn-with-old-timestamp") is
+            {
+                Trust: { Status: PdfTrustStatus.Trusted, TimeSource: PdfTrustTimeSource.CurrentTime, Timestamp.Status: PdfTrustStatus.NotTrusted },
+                Qualification: { Status: EuQualificationStatus.NotQualified, Problem: ServiceNotQualified, ServiceStatus: "withdrawn" }
+            }, "timestamp from a withdrawn service");
+            Require(Sign(lists, "not-listed", at) is
+            {
+                Trust: { Status: PdfTrustStatus.NotTrusted },
+                Qualification: { Status: EuQualificationStatus.NotQualified, Problem: ServiceNotListed }
+            }, "not listed");
+            // The application's own trust does not make a certificate qualified.
+            using (var pdf = PdfDocument.OpenReadOnly(Load("not-listed.pdf")))
+            {
+                var signature = pdf.ReadSignatures().Single();
+                Require(Sign(lists, "not-listed", at with { TrustedCertificates = [signature.SignerCertificate!.Value] }) is
+                {
+                    Trust.Status: PdfTrustStatus.Trusted, Qualification.Status: EuQualificationStatus.NotQualified
+                }, "own trust");
+            }
+            Require(Sign(Open(), "qualified", at) is { Trust: null, Qualification: { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable } }, "no lists");
+
+            var bytes = Load("qualified.pdf");
+            bytes[bytes.AsSpan().IndexOf("/Page"u8) + 1] ^= 1;
+            using var changed = PdfDocument.OpenReadOnly(bytes);
+            var damaged = changed.ReadSignatures().Single();
+            Require(damaged.Integrity == PdfSignatureIntegrity.Invalid && lists.CheckSignature(damaged, at) is
+            {
+                Trust.Status: PdfTrustStatus.NotChecked, Qualification: { Status: EuQualificationStatus.NotChecked, Problem: SignatureNotIntact }
+            }, "changed document");
+            using var stamped = PdfDocument.OpenReadOnly(File.ReadAllBytes(Path.Combine(fixtures, "trust", "document-timestamp.pdf")));
+            Require(lists.CheckSignature(stamped.ReadSignatures().Single()) is { Trust.Status: PdfTrustStatus.NotTrusted, Qualification: null }, "document timestamp");
+        }
+
+        void CheckFiles()
+        {
+            var nested = new StringBuilder();
+            for (int i = 0; i < 100_000; i++) nested.Append("<a>");
+            EuTrustedListFile[] unreadable =
+            [
+                new("empty", default), new("page", "<html>Not found</html>"u8.ToArray()), new("text", "Not found"u8.ToArray()),
+                new("nested", Encoding.UTF8.GetBytes(nested.ToString())),
+                new("entity", "<!DOCTYPE a [<!ENTITY b \"b\">]><a>&b;</a>"u8.ToArray()),
+                new("cut", Load("XA.xml").AsMemory(0, 5000))
+            ];
+            var result = Open([.. unreadable, .. all]);
+            Require(result.Lists.SequenceEqual(lists.Lists) && result.UnusedFiles.Keys.Order().SequenceEqual(unreadable.Select(file => file.Name).Order()), "unreadable files");
+
+            // A usable list wins over a damaged or a repeated one, in any order.
+            var damaged = new EuTrustedListFile("damaged", Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Load("XA.xml")).Replace("Sequence>7<", "Sequence>9<").Replace("SequenceNumber>7<", "SequenceNumber>9<")));
+            foreach (var files in new EuTrustedListFile[][] { [damaged, .. all], [.. all, damaged] })
+            {
+                var chosen = Open(files);
+                Require(chosen.Lists[1] is { Status: EuTrustedListStatus.Verified, FileName: "XA.xml" } && chosen.UnusedFiles.Keys.Single() == "damaged", "damaged copy");
+            }
+            var foreign = Open([Read("XA.xml") with { Name = "copy" }, .. all]);
+            Require(foreign.Lists[1].Status == EuTrustedListStatus.Verified && foreign.UnusedFiles.Count == 1, "repeated list");
+        }
+
+        // The digests are in the text of the publication.
+        static void CheckOfficialJournal() => Require(EuTrustedLists.OfficialJournalCertificates.Select(certificate => Convert.ToHexStringLower(SHA256.HashData(certificate.Span))).SequenceEqual(
+        [
+            "c0641c4f7d56c431b1c924742db7fce9c1eef7d7fd212113a2768486b3abcdc5", "e0a620fbb6747362bb933ac44169d676a553444716cf5f31605f12a22b8396b1",
+            "df7e29360c34b2b8d6d5f40325c1d4d12c9922cecd33b7407674a74b2b3ca1e5", "b63d416744e7098bf9ec2caa596a93bc2468e37f8284ba65ecc061711bcbaa18",
+            "236103f03a8031ae8f47f9059bf8de38564cdbfebedde4a597d50f8980aa653b", "d2064fdd70f6982dcc516b86d9d5c56aea939417c624b2e478c0b29de54f8474"
+        ]), "Official Journal");
+
+        async Task CheckDownload()
+        {
+            const string start = "https://example.invalid/EU-next.xml";
+            var server = new ListServer(name => name is "XB.xml" ? null : Load(name));
+            using var client = new HttpClient(server);
+            // The second issue needs the first one, which it names.
+            var download = await EuTrustedListDownload.RunAsync(client, null, options, start);
+            Require(string.Join(' ', download.Files.Select(file => file.Name)) == "EU.xml EU-pivot-1.xml XA.xml XC.xml XD.xml XE.xml XF.xml XH.xml" &&
+                    string.Join(' ', download.Failures.Select(failure => failure.Territory)) == "XB XG", "files");
+            var opened = EuTrustedLists.Open(download.Files, options);
+            Require(opened.Lists.Count == lists.Lists.Count && Check(opened, "none stated 1").Status == EuQualificationStatus.Qualified, "downloaded lists");
+
+            server.Requests.Clear();
+            var some = await EuTrustedListDownload.RunAsync(client, ["xa", "ZZ"], options, start);
+            Require(server.Requests.Order().SequenceEqual(["EU-next.xml", "EU.xml", "XA.xml"]) && some.Failures.Single().Territory == "ZZ", "chosen countries");
+            // Without the right certificate, no address in the list counts except issues on the same server.
+            server.Requests.Clear();
+            var foreign = await EuTrustedListDownload.RunAsync(client, null, new EuTrustedListOptions { Time = Now }, start);
+            Require(server.Requests.SequenceEqual(["EU-next.xml", "EU.xml"]) && foreign.Files.Count == 2, "unknown signer");
+            var nothing = await EuTrustedListDownload.RunAsync(client, null, options, "https://example.invalid/none.xml");
+            Require(nothing.Files.Count == 0 && nothing.Failures.Single() is { Territory: "EU", Message: "The server answered with status 404." }, "no list of lists");
+            var wrong = await EuTrustedListDownload.RunAsync(client, null, options, "file:///etc/hostname");
+            Require(wrong.Files.Count == 0 && wrong.Failures.Count == 1, "not a web address");
+
+            using var stuck = new HttpClient(new ListServer(_ => throw new HttpRequestException("No connection.")));
+            Require((await EuTrustedListDownload.RunAsync(stuck, null, options, start)).Failures.Single().Message == "No connection.", "no connection");
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            bool isCanceled = false;
+            try { await EuTrustedListDownload.RunAsync(client, null, options, start, canceled.Token); }
+            catch (OperationCanceledException) { isCanceled = true; }
+            Require(isCanceled, "canceled");
+        }
+
+        EuQualification Check(EuTrustedLists source, string name, DateTimeOffset? time = null) =>
+            source.CheckCertificate(certificates[name], [certificates["lower authority"]], time ?? Now);
+    }
+
+    private sealed class ListServer(Func<string, byte[]?> load) : HttpMessageHandler
+    {
+        internal List<string> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string name = request.RequestUri!.AbsolutePath[1..];
+            lock (Requests) Requests.Add(name);
+            byte[]? content = null;
+            if (request.RequestUri.Host == "example.invalid")
+                try { content = load(name); }
+                catch (FileNotFoundException) { }
+            return Task.FromResult(content is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : new HttpResponseMessage { Content = new ByteArrayContent(content) });
+        }
+    }
+
+    private static void Require(bool condition, string name)
+    {
+        if (!condition) throw new InvalidOperationException($"Trusted list check failed: {name}");
+    }
+}

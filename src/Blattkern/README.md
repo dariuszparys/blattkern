@@ -534,6 +534,8 @@ Below the trusted certificate, a chain can use RSA from 1024 bits, RSA-PSS or EC
 
 The operating system checks the chain, on Linux through OpenSSL, so rare rules can have different results on different systems.
 
+To recognize qualified signatures under the EU's eIDAS regulation, use the separate package [Blattkern.TrustedLists](https://github.com/dariuszparys/blattkern/blob/main/src/Blattkern.TrustedLists/README.md).
+
 ## Limits and errors
 
 Each parser operation allows 250,000 parsed values and operators by default, counted across the operation’s nested streams. To raise the limit for a known carrier, pass a positive `MaximumParsedValues` when opening the document. Inspection and incremental writing each start with that limit.

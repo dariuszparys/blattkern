@@ -1,0 +1,429 @@
+using System.Formats.Asn1;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Xml;
+
+namespace Blattkern.TrustedLists;
+
+/// <summary>The verified EU trusted lists. They name the services that issue qualified certificates in each country.</summary>
+/// <remarks>An instance never changes and never uses the network by itself. Open the lists again after new ones are published.
+/// Several threads can use one instance.</remarks>
+public sealed class EuTrustedLists
+{
+    /// <summary>The European Commission's publication that names the <see cref="OfficialJournalCertificates"/>.</summary>
+    public const string OfficialJournalLocation = "https://eur-lex.europa.eu/eli/C/2026/1944/oj";
+
+    private const int MaximumIssuers = 32;
+
+    private static readonly Lazy<IReadOnlyList<ReadOnlyMemory<byte>>> SharedCertificates = new(ReadOfficialJournal);
+
+    private readonly EuTrustedListInfo listOfLists;
+    private readonly Dictionary<string, EuTrustedListInfo> countries = new(StringComparer.Ordinal);
+    // Services by the name of their certificate.
+    private readonly Dictionary<string, List<ListedService>> services = new(StringComparer.Ordinal);
+
+    private sealed record ListedService(EuTrustedListInfo List, TrustedService Service, ServiceIdentity Identity);
+
+    private readonly bool acceptsExpired;
+
+    private EuTrustedLists(EuTrustedListInfo listOfLists, bool acceptsExpired)
+    {
+        this.listOfLists = listOfLists;
+        this.acceptsExpired = acceptsExpired;
+    }
+
+    /// <summary>The DER-encoded certificates from the Official Journal of the European Union, C/2026/1944 of 15 April 2026. One of them signs the
+    /// list of trusted lists.</summary>
+    public static IReadOnlyList<ReadOnlyMemory<byte>> OfficialJournalCertificates => SharedCertificates.Value;
+
+    /// <summary>The list of trusted lists first, then every country that it names. A country with a problem stays in this list and does not
+    /// affect the others.</summary>
+    public IReadOnlyList<EuTrustedListInfo> Lists { get; private init; } = [];
+
+    /// <summary>The names of the files that were not used, each with the reason.</summary>
+    public IReadOnlyDictionary<string, string> UnusedFiles { get; private init; } = new Dictionary<string, string>();
+
+    /// <summary>Verifies the lists and reads the services in them.</summary>
+    /// <param name="files">The list of trusted lists and any number of country lists, in any order. After the certificates in the Official
+    /// Journal changed, older issues of the list of trusted lists (pivot lists) can be needed too.</param>
+    /// <param name="options">How to verify the lists.</param>
+    /// <param name="cancellationToken">Cancels the work before the next list.</param>
+    /// <remarks>A list with a problem does not raise an exception. <see cref="Lists"/> gives the reason.</remarks>
+    public static EuTrustedLists Open(IEnumerable<EuTrustedListFile> files, EuTrustedListOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        options ??= new EuTrustedListOptions();
+        var time = options.Time ?? DateTimeOffset.UtcNow;
+        var unused = new Dictionary<string, string>(StringComparer.Ordinal);
+        var countryFiles = new Dictionary<string, List<EuTrustedListFile>>(StringComparer.Ordinal);
+        var listsOfLists = new List<TrustedListDocument>();
+        foreach (var file in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // Keep only one parsed country list in memory at a time.
+            if (TryRead(file, out var document, out string? problem))
+            {
+                if (document!.IsListOfLists) listsOfLists.Add(document);
+                else if (countryFiles.TryGetValue(document.Territory, out var known)) known.Add(file);
+                else countryFiles[document.Territory] = [file];
+            }
+            else unused[file.Name] = problem!;
+        }
+
+        var (current, information) = FindListOfLists(listsOfLists, options, time, unused);
+        var infos = new List<EuTrustedListInfo> { information };
+        var result = new EuTrustedLists(information, options.AcceptExpiredLists) { Lists = infos.AsReadOnly(), UnusedFiles = unused.AsReadOnly() };
+        foreach (var pointers in current is null ? [] : current.ReadPointers().Where(pointer => pointer.Territory != "EU").GroupBy(pointer => pointer.Territory))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            countryFiles.Remove(pointers.Key, out var candidates);
+            var (list, info) = FindCountryList(pointers.Key, pointers.First().Location, [.. pointers.SelectMany(pointer => pointer.Signers)], candidates ?? [], options, time, unused);
+            if (list is not null)
+                try
+                {
+                    foreach (var service in list.ReadServices())
+                        foreach (var identity in service.Identities)
+                        {
+                            string name = identity.Key[..identity.Key.IndexOf('\n')];
+                            if (!result.services.TryGetValue(name, out var entries)) result.services[name] = entries = [];
+                            entries.Add(new ListedService(info, service, identity));
+                        }
+                }
+                catch (FormatException error)
+                {
+                    info = info with { Status = EuTrustedListStatus.Unreadable, Message = "The list is genuine but cannot be read: " + error.Message };
+                }
+            infos.Add(info);
+            result.countries[info.Territory] = info;
+        }
+        foreach (var file in countryFiles.Values.SelectMany(left => left))
+            unused[file.Name] = current is null ? "Without the list of trusted lists, no other list can be verified." : "The list of trusted lists does not name this list.";
+        return result;
+    }
+
+    /// <summary>Checks a signature against the lists.</summary>
+    /// <param name="signature">The signature. Check its <see cref="PdfSignature.Integrity"/> and
+    /// <see cref="PdfSignature.CoversWholeDocument"/> too.</param>
+    /// <param name="options">How to check trust. The services in the lists are trusted in addition to the certificates that this names.</param>
+    /// <param name="cancellationToken">Cancels the check.</param>
+    /// <remarks>This uses the network only if <see cref="PdfTrustOptions.CheckRevocation"/> is set.</remarks>
+    public EuSignatureCheck CheckSignature(PdfSignature signature, PdfTrustOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(signature);
+        options ??= new PdfTrustOptions();
+        IEnumerable<ReadOnlyMemory<byte>> all = [.. signature.Certificates, .. signature.Timestamp?.Certificates ?? [], .. options.IntermediateCertificates];
+        // The platform needs long to handle thousands of certificates, so offer only those that can matter.
+        var trusted = FindIssuers(all.Concat(signature.SignerCertificate is { } own ? [own] : []))
+            .Where(listed => !listed.Service.IsTimestampService || IsActiveAt(listed.Service, signature.Timestamp?.Time))
+            .Select(listed => listed.Identity.Certificate).ToList();
+        // An unrelated authority leads to the right answer, which is that the signer's is unknown.
+        if (trusted.Count == 0 && services.Values.FirstOrDefault() is { } any) trusted.Add(any[0].Identity.Certificate);
+        PdfSignatureTrust? trust = null;
+        if (trusted.Count > 0 || options.TrustedCertificates.Count > 0 || options.UseSystemStore)
+            trust = signature.CheckTrust(options with { TrustedCertificates = [.. options.TrustedCertificates, .. trusted] }, cancellationToken);
+
+        if (signature.Kind == PdfSignatureKind.DocumentTimestamp) return new EuSignatureCheck { Trust = trust };
+        var time = trust?.Time ?? options.Time ?? DateTimeOffset.UtcNow;
+        return new EuSignatureCheck
+        {
+            Trust = trust,
+            Qualification = signature.Integrity == PdfSignatureIntegrity.Intact && signature.SignerCertificate is { } signer
+                ? CheckCertificate(signer, [.. signature.Certificates, .. options.IntermediateCertificates], time)
+                : new EuQualification
+                {
+                    Time = time,
+                    Problem = EuQualificationProblem.SignatureNotIntact,
+                    Message = "The signature is not known to be intact, so its certificate does not say who signed."
+                }
+        };
+    }
+
+    /// <summary>Finds out whether the lists show a certificate as qualified. This does not check whether it had expired or was revoked.</summary>
+    /// <param name="certificate">The DER-encoded certificate of a signer.</param>
+    /// <param name="intermediateCertificates">DER-encoded certificates that can lead from this one to a listed service.</param>
+    /// <param name="time">The time that matters, usually when the document was signed.</param>
+    /// <exception cref="ArgumentException">The certificate cannot be read.</exception>
+    public EuQualification CheckCertificate(ReadOnlyMemory<byte> certificate, IEnumerable<ReadOnlyMemory<byte>> intermediateCertificates, DateTimeOffset time)
+    {
+        ArgumentNullException.ThrowIfNull(intermediateCertificates);
+        var result = new EuQualification { Time = time };
+        X509Certificate2 leaf;
+        try
+        {
+            leaf = X509CertificateLoader.LoadCertificate(certificate.Span);
+        }
+        catch (CryptographicException error)
+        {
+            throw new ArgumentException("The certificate cannot be read.", nameof(certificate), error);
+        }
+        // The platform reads most of a certificate only when it is needed.
+        using (leaf)
+            try { return CheckCertificate(leaf, [.. intermediateCertificates], result); }
+            catch (Exception error) when (error is CryptographicException or AsnContentException)
+            {
+                return result with { Problem = EuQualificationProblem.Unclear, Message = "A part of the certificate is damaged." };
+            }
+    }
+
+    private EuQualification CheckCertificate(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, EuQualification result)
+    {
+        var time = result.Time;
+        string? country = ReadCountry(leaf.IssuerName);
+        var matches = FindServices(leaf, intermediates);
+        // An authority can be in the lists of two countries. Its own country decides.
+        if (matches.Any(match => match.List.Territory == country)) matches.RemoveAll(match => match.List.Territory != country);
+        if (matches.Count == 0) return ExplainNoMatch(result, country);
+
+        var listed = matches[0];
+        var state = matches.Select(match => QualificationRules.StateAt(match.Service, time)).FirstOrDefault(found => found is not null);
+        result = result with
+        {
+            List = listed.List,
+            ProviderName = listed.Service.Provider,
+            ServiceName = listed.Service.Name,
+            ServiceStatus = state?.Status
+        };
+        // The United Kingdom's list was closed at the end of 2020 and still shows its services as granted.
+        if (matches.Any(match => match.List.NextUpdate is null && match.List.IssueDate < time))
+            return result with
+            {
+                Problem = EuQualificationProblem.ListUnavailable,
+                Message = $"The list for {listed.List.Territory} was closed and says nothing about this time."
+            };
+        var decision = QualificationRules.Decide(new CertificateFacts(leaf), [.. matches.Select(match => match.Service).Distinct()], time);
+        return result with
+        {
+            Status = decision.Status,
+            Problem = decision.Problem,
+            Message = decision.Message,
+            Purpose = decision.Purpose,
+            HasQualifiedDevice = decision.HasQualifiedDevice
+        };
+    }
+
+    private EuQualification ExplainNoMatch(EuQualification result, string? country)
+    {
+        if (listOfLists.Status != EuTrustedListStatus.Verified && countries.Count == 0)
+            return result with { List = listOfLists, Problem = EuQualificationProblem.ListUnavailable, Message = "The list of trusted lists cannot be used. " + listOfLists.Message };
+        if (country is not null && countries.TryGetValue(country, out var list))
+            return CanUse(list)
+                ? result with
+                {
+                    List = list,
+                    Status = EuQualificationStatus.NotQualified,
+                    Problem = EuQualificationProblem.ServiceNotListed,
+                    Message = $"The list for {country} does not name the service that issued the certificate."
+                }
+                : result with { List = list, Problem = EuQualificationProblem.ListUnavailable, Message = $"The list for {country} cannot be used. {list.Message}" };
+        // Without a country, any list could be the right one.
+        if (country is null && Lists.Any(info => !CanUse(info)))
+            return result with { Problem = EuQualificationProblem.ListUnavailable, Message = "The issuer does not name its country, and some lists cannot be used." };
+        return result with
+        {
+            Status = EuQualificationStatus.NotQualified,
+            Problem = EuQualificationProblem.ServiceNotListed,
+            Message = "No list names the service that issued the certificate."
+        };
+    }
+
+    private bool CanUse(EuTrustedListInfo info) => info.Status == EuTrustedListStatus.Verified || (info.Status == EuTrustedListStatus.Expired && acceptsExpired);
+
+    /// <summary>Finds the listed services whose key leads to the certificate.</summary>
+    private List<ListedService> FindServices(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates)
+    {
+        var result = new List<ListedService>();
+        string ownKey = TrustedListDocument.IdentityKey(leaf);
+        foreach (var group in FindIssuers([leaf.RawDataMemory, .. intermediates], leaf).Where(listed => !listed.Service.IsTimestampService)
+                     .GroupBy(listed => listed.Identity.Key).Take(MaximumIssuers))
+            if (group.Key == ownKey || LeadsTo(leaf, intermediates, group.First().Identity)) result.AddRange(group);
+        return result;
+    }
+
+    /// <summary>Follows issuer names from the certificates, or from only one of them, to listed services.</summary>
+    private List<ListedService> FindIssuers(IEnumerable<ReadOnlyMemory<byte>> certificates, X509Certificate2? start = null)
+    {
+        var issuers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var encoded in certificates)
+            try
+            {
+                using var certificate = X509CertificateLoader.LoadCertificate(encoded.Span);
+                string subject = TrustedListDocument.NameKey(certificate.SubjectName);
+                if (!issuers.TryGetValue(subject, out var known)) issuers[subject] = known = new HashSet<string>(StringComparer.Ordinal);
+                known.Add(TrustedListDocument.NameKey(certificate.IssuerName));
+            }
+            // Someone else's unreadable certificate does not matter.
+            catch (CryptographicException) { }
+
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var next = new Queue<string>(start is null ? issuers.Keys : [TrustedListDocument.NameKey(start.SubjectName)]);
+        while (next.TryDequeue(out string? name))
+            if (names.Add(name) && issuers.TryGetValue(name, out var above))
+                foreach (string issuer in above) next.Enqueue(issuer);
+        return [.. names.SelectMany(name => services.TryGetValue(name, out var listed) ? listed : [])];
+    }
+
+    /// <summary>Whether a chain of correct signatures leads from the certificate to the service. Expiry is a matter of trust, not of the lists.</summary>
+    private static bool LeadsTo(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, ServiceIdentity service)
+    {
+        const X509ChainStatusFlags tolerated = X509ChainStatusFlags.NotTimeValid | X509ChainStatusFlags.PartialChain | X509ChainStatusFlags.UntrustedRoot |
+            X509ChainStatusFlags.HasWeakSignature;
+        using var issuer = X509CertificateLoader.LoadCertificate(service.Certificate.Span);
+        using var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        chain.ChainPolicy.DisableCertificateDownloads = true;
+        chain.ChainPolicy.VerificationTimeIgnored = false;
+        chain.ChainPolicy.VerificationTime = leaf.NotBefore;
+        chain.ChainPolicy.CustomTrustStore.Add(issuer);
+        chain.ChainPolicy.ExtraStore.Add(issuer);
+        var extra = new List<X509Certificate2>();
+        try
+        {
+            foreach (var encoded in intermediates)
+                try { extra.Add(X509CertificateLoader.LoadCertificate(encoded.Span)); }
+                catch (CryptographicException) { }
+            chain.ChainPolicy.ExtraStore.AddRange(extra.ToArray());
+            chain.Build(leaf);
+            for (int i = 0; i < chain.ChainElements.Count; i++)
+            {
+                if (i > 0 && TrustedListDocument.IdentityKey(chain.ChainElements[i].Certificate) == service.Key) return true;
+                if (chain.ChainElements[i].ChainElementStatus.Any(status => (status.Status & ~tolerated) != 0)) return false;
+            }
+            return false;
+        }
+        catch (Exception error) when (error is CryptographicException or PlatformNotSupportedException)
+        {
+            return false;
+        }
+        finally
+        {
+            foreach (var element in chain.ChainElements) element.Certificate.Dispose();
+            foreach (var certificate in extra) certificate.Dispose();
+        }
+    }
+
+    private static bool IsActiveAt(TrustedService service, DateTimeOffset? time) => time is { } moment &&
+        QualificationRules.StateAt(service, moment)?.Status is "granted" or "undersupervision" or "supervisionincessation" or "accredited";
+
+    private static string? ReadCountry(X500DistinguishedName name)
+    {
+        string? country = name.EnumerateRelativeDistinguishedNames().Where(part => !part.HasMultipleElements && part.GetSingleElementType().Value == "2.5.4.6")
+            .Select(part => part.GetSingleElementValue()).FirstOrDefault()?.Trim().ToUpperInvariant();
+        return country switch { "GR" => "EL", "GB" => "UK", _ => country };
+    }
+
+    /// <summary>Follows the changes of the Commission's certificates from the trusted ones to the newest list of trusted lists.</summary>
+    private static (TrustedListDocument?, EuTrustedListInfo) FindListOfLists(List<TrustedListDocument> documents, EuTrustedListOptions options, DateTimeOffset time,
+        Dictionary<string, string> unused)
+    {
+        if (documents.Count == 0) return (null, new EuTrustedListInfo { Territory = "EU", Message = "The list of trusted lists is missing." });
+        documents.Sort(static (a, b) => Nullable.Compare(a.SequenceNumber, b.SequenceNumber));
+        IReadOnlyList<ReadOnlyMemory<byte>> signers = options.ListOfListsCertificates;
+        (TrustedListDocument Document, EuTrustedListInfo Info)? best = null;
+        EuTrustedListInfo? failure = null;
+        foreach (var document in documents)
+        {
+            var info = Check(document, "EU", null, signers, options, time, out _, out var signer);
+            if (info.Status is EuTrustedListStatus.Verified or EuTrustedListStatus.Expired)
+            {
+                List<ListPointer> announced;
+                try { announced = [.. document.ReadPointers().Where(pointer => pointer.Territory == "EU")]; }
+                catch (FormatException error)
+                {
+                    failure = info with { Status = EuTrustedListStatus.Unreadable, Message = "The list is genuine but cannot be read: " + error.Message };
+                    unused[document.File.Name] = failure.Message;
+                    continue;
+                }
+                var own = announced.SelectMany(pointer => pointer.Signers).ToList();
+                if (own.Any(certificate => certificate.Span.SequenceEqual(signer.Span)))
+                {
+                    signers = own;
+                    best = (document, info with { Location = announced[0].Location });
+                    continue;
+                }
+                info = info with { Status = EuTrustedListStatus.UnknownSigner, Message = "The list does not announce the certificate that signed it." };
+            }
+            failure = info;
+            unused[document.File.Name] = info.Message!;
+        }
+        if (best is not var (newest, result)) return (null, failure!);
+        return (result.Status == EuTrustedListStatus.Verified || options.AcceptExpiredLists ? newest : null, result);
+    }
+
+    private static (TrustedListDocument?, EuTrustedListInfo) FindCountryList(string territory, string location, List<ReadOnlyMemory<byte>> signers,
+        List<EuTrustedListFile> files, EuTrustedListOptions options, DateTimeOffset time, Dictionary<string, string> unused)
+    {
+        (TrustedListDocument? Document, EuTrustedListInfo Info)? best = null;
+        foreach (var file in files)
+        {
+            if (!TryRead(file, out var document, out _)) continue;
+            var info = Check(document!, territory, location, signers, options, time, out bool canUse, out _);
+            var candidate = (canUse ? document : null, info);
+            if (best is not { } known)
+            {
+                best = candidate;
+                continue;
+            }
+            // Prefer a list that can be used, then the newest one.
+            bool isBetter = canUse != known.Document is not null ? canUse : (info.SequenceNumber ?? 0) > (known.Info.SequenceNumber ?? 0);
+            var other = isBetter ? known.Info : info;
+            unused[other.FileName!] = other.Message ?? "There is a newer issue of this list.";
+            if (isBetter) best = candidate;
+        }
+        return best ?? (null, new EuTrustedListInfo { Territory = territory, Location = location, Message = "There is no file for this list." });
+    }
+
+    private static EuTrustedListInfo Check(TrustedListDocument document, string territory, string? location, IReadOnlyList<ReadOnlyMemory<byte>> signers,
+        EuTrustedListOptions options, DateTimeOffset time, out bool canUse, out ReadOnlyMemory<byte> signer)
+    {
+        var info = new EuTrustedListInfo
+        {
+            Territory = territory,
+            Location = location,
+            FileName = document.File.Name,
+            IssueDate = document.IssueDate,
+            NextUpdate = document.NextUpdate,
+            SequenceNumber = document.SequenceNumber,
+            Status = EuTrustedListStatus.Verified
+        };
+        if (XmlSignatureVerifier.Verify(document.Xml, signers, out signer) is var (status, message)) info = info with { Status = status, Message = message };
+        else if (document.Version != "6")
+            info = info with { Status = EuTrustedListStatus.UnsupportedVersion, Message = $"The list uses version {document.Version} of the format. Only version 6 is supported." };
+        else if (document.IssueDate is null) info = info with { Status = EuTrustedListStatus.Unreadable, Message = "The list does not say when it was issued." };
+        else if (document.NextUpdate < time)
+            info = info with { Status = EuTrustedListStatus.Expired, Message = $"The list expired on {document.NextUpdate.Value.UtcDateTime:yyyy-MM-dd}." };
+        canUse = info.Status == EuTrustedListStatus.Verified || (info.Status == EuTrustedListStatus.Expired && options.AcceptExpiredLists);
+        return info;
+    }
+
+    private static bool TryRead(EuTrustedListFile file, out TrustedListDocument? document, out string? problem)
+    {
+        try
+        {
+            document = TrustedListDocument.Read(file);
+            problem = null;
+            return true;
+        }
+        catch (Exception error) when (error is XmlException or FormatException)
+        {
+            document = null;
+            problem = "The file cannot be read: " + error.Message;
+            return false;
+        }
+    }
+
+    private static IReadOnlyList<ReadOnlyMemory<byte>> ReadOfficialJournal()
+    {
+        using var stream = typeof(EuTrustedLists).Assembly.GetManifestResourceStream("Blattkern.TrustedLists.official-journal.pem")!;
+        using var reader = new StreamReader(stream);
+        var certificates = new X509Certificate2Collection();
+        certificates.ImportFromPem(reader.ReadToEnd());
+        var result = new List<ReadOnlyMemory<byte>>();
+        foreach (var certificate in certificates)
+        {
+            result.Add(certificate.RawData);
+            certificate.Dispose();
+        }
+        return result.AsReadOnly();
+    }
+}

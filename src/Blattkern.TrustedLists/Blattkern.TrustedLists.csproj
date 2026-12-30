@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <!-- The same version as Blattkern. Both are released with one tag. -->
+    <Version>0.11.0</Version>
+    <Description>Recognizes qualified electronic signatures and seals in PDFs with the EU trusted lists. Works with Blattkern, online or with saved lists, and supports trimming and Native AOT.</Description>
+    <PackageId>Blattkern.TrustedLists</PackageId>
+    <Authors>Dariusz Parys</Authors>
+    <Copyright>Copyright (c) 2026 Dariusz Parys</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/dariuszparys/blattkern</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/dariuszparys/blattkern</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <PackageTags>pdf;signature;eidas;trusted-list;lotl;qualified-signature;etsi;native-aot</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>blattkern-icon.png</PackageIcon>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Blattkern/Blattkern.csproj" />
+    <EmbeddedResource Include="official-journal-c-2026-1944.pem" LogicalName="Blattkern.TrustedLists.official-journal.pem" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../../assets/blattkern-icon.png" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE;../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+</Project>

@@ -49,7 +49,9 @@ building the pages. Write to a new path each time. Blattkern copies the original
 unchanged and appends one revision. The writer refuses signed or encrypted inputs. To read an
 encrypted PDF, use [`OpenReadOnly`](src/Blattkern/README.md#read-an-encrypted-pdf). To check
 whether signed content was changed and who signed it, use
-[`ReadSignatures`](src/Blattkern/README.md#read-signatures).
+[`ReadSignatures`](src/Blattkern/README.md#read-signatures). The optional package
+[Blattkern.TrustedLists](src/Blattkern.TrustedLists/README.md) recognizes qualified signatures
+with the EU trusted lists.
 
 For an archival report, run the [PDF/A-3b example](examples/FlowReport/README.md) from
 this checkout. It calculates the flow rate from the CSV, attaches the measurements and

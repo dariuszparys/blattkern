@@ -188,22 +188,22 @@ internal sealed class TrustedListDocument
             {
                 case "Description":
                     break;
-                case "KeyUsage":
+                case "KeyUsage" when Holds(member, "KeyUsageBit", Qualifications):
                     members.Add(new KeyUsageCriterion([.. Children(member, "KeyUsageBit", Qualifications)
                         .Select(bit => (bit.GetAttribute("name"), bit.InnerText.Trim() is "true" or "1"))]));
                     break;
-                case "PolicySet":
+                case "PolicySet" when Holds(member, "PolicyIdentifier", Qualifications):
                     members.Add(new PolicyCriterion([.. Children(member, "PolicyIdentifier", Qualifications).Select(ReadIdentifier)]));
                     break;
                 case "CriteriaList":
                     members.Add(ReadCriteria(member));
                     break;
-                case "otherCriteriaList":
+                case "otherCriteriaList" when member.ChildNodes.OfType<XmlElement>().Any():
                     foreach (var other in member.ChildNodes.OfType<XmlElement>())
                         members.Add(other.LocalName switch
                         {
-                            "ExtendedKeyUsage" => new ExtendedUsageCriterion([.. Children(other, "KeyPurposeId", Additional).Select(ReadIdentifier)]),
-                            "CertSubjectDNAttribute" => new SubjectCriterion([.. Children(other, "AttributeOID", Additional).Select(ReadIdentifier)]),
+                            "ExtendedKeyUsage" when Holds(other, "KeyPurposeId", Additional) => new ExtendedUsageCriterion([.. Children(other, "KeyPurposeId", Additional).Select(ReadIdentifier)]),
+                            "CertSubjectDNAttribute" when Holds(other, "AttributeOID", Additional) => new SubjectCriterion([.. Children(other, "AttributeOID", Additional).Select(ReadIdentifier)]),
                             _ => new UnknownCriterion()
                         });
                     break;
@@ -211,6 +211,8 @@ internal sealed class TrustedListDocument
                     members.Add(new UnknownCriterion());
                     break;
             }
+        // A rule without a condition would apply to every certificate, so do not guess.
+        if (members.Count == 0) members.Add(new UnknownCriterion());
         return new CriteriaGroup(element.GetAttribute("assert"), members);
     }
 
@@ -235,6 +237,10 @@ internal sealed class TrustedListDocument
         try { return XmlConvert.ToDateTimeOffset(hasOffset ? value : value + "Z"); }
         catch (ArgumentOutOfRangeException error) { throw new FormatException("A time is out of range.", error); }
     }
+
+    /// <summary>Whether the element has children, and all of them have this name.</summary>
+    private static bool Holds(XmlElement parent, string name, string space) =>
+        parent.ChildNodes.OfType<XmlElement>().Any() && parent.ChildNodes.OfType<XmlElement>().All(element => Is(element, name, space));
 
     private static bool Is(XmlElement element, string name, string space) => element.LocalName == name && element.NamespaceURI == space;
 

@@ -62,6 +62,10 @@ internal static class XmlSignatureVerifier
         {
             return (EuTrustedListStatus.InvalidSignature, "The signature is damaged.");
         }
+        catch (PlatformNotSupportedException)
+        {
+            return (EuTrustedListStatus.UnsupportedSignature, "This platform does not support the key of the signature.");
+        }
     }
 
     private static (EuTrustedListStatus, string)? CheckReference(XmlDocument document, XmlElement signature, XmlElement reference)

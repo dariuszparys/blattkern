@@ -188,7 +188,7 @@ def trusted_list(territory, sequence, issued=datetime.datetime(2026, 11, 1), due
 
 
 def criteria(parent, content):
-    """Write ("all", ...), ("policy", oid, ...), ("usage", {bit: value}), ("purpose", oid) or ("subject", oid)."""
+    """Write ("all", ...), ("policy", oid, ...), ("usage", {bit: value}), ("purpose", oid), ("subject", oid) or a damaged condition."""
     kind, *values = content
     if kind in ("all", "atLeastOne", "none"):
         group = element(parent, "CriteriaList", space=RULES, **{"assert": kind})
@@ -208,6 +208,16 @@ def criteria(parent, content):
     elif kind == "subject":
         group = element(element(parent, "otherCriteriaList", space=RULES), "CertSubjectDNAttribute", space=MORE)
         element(element(group, "AttributeOID", space=MORE), "Identifier", values[0], space=IDENTIFIER)
+    elif kind == "empty policies":
+        element(parent, "PolicySet", space=RULES)
+    elif kind == "foreign policies":
+        element(element(element(parent, "PolicySet", space=RULES), "PolicyIdentifier", space=MORE), "Identifier", POLICY + "1", space=IDENTIFIER)
+    elif kind == "empty purposes":
+        element(element(parent, "otherCriteriaList", space=RULES), "ExtendedKeyUsage", space=MORE)
+    elif kind == "no other criteria":
+        element(parent, "otherCriteriaList", space=RULES)
+    elif kind == "empty usages":
+        element(parent, "KeyUsage", space=RULES)
     else:
         element(element(parent, "otherCriteriaList", space=RULES), kind, "?", space="https://example.invalid/unknown")
 
@@ -347,6 +357,8 @@ def main():
     # Another certificate for the same name and key, as after a renewal.
     reissued = Party("Invented CA", root, authority=True, key=full.key, start=datetime.datetime(2024, 1, 1), end=datetime.datetime(2060, 1, 1))
     below = Party("Invented Lower CA", full, authority=True)
+    # The same authority also has a certificate from an unlisted one.
+    crossed = Party("Invented Lower CA", unlisted, authority=True, key=below.key)
     # It has a critical extension that no platform knows.
     limited = Party("Invented Limited CA", full, authority=True, critical=True, extensions=[x509.UnrecognizedExtension(x509.ObjectIdentifier(POLICY + "99"), b"\5\0")])
     # The same name with another key.
@@ -394,6 +406,10 @@ def main():
     case("two services", twice, stated)
     case("line break in the name", broken_name, stated)
     case("moved service", moved, stated)
+    damaged = {"nothing": ("all",)} | {kind: ("all", (kind,)) for kind in ("empty policies", "foreign policies", "empty purposes", "no other criteria", "empty usages")}
+    careless = {kind: Party(f"Invented {kind} CA", root, authority=True) for kind in damaged}
+    for kind, issuer in careless.items():
+        case(f"rule with {kind}", issuer)
     case("critical statements", full, stated, critical=True)
     case("below an authority with an unknown limit", limited, stated)
     case("unknown status", odd, stated)
@@ -420,6 +436,7 @@ def main():
              ("CA/QC", "Invented Broken CA", broken_name, [("granted", NEW, ALL, [])]),
              ("CA/QC", "Invented New Service", moved, [("granted", datetime.datetime(2026, 7, 1), ALL, [])]),
              ("CA/QC", "Invented Earlier Service", moved, [("granted", NEW, ALL, [])]),
+             *(("CA/QC", f"Invented {kind} CA", issuer, [("granted", NEW, ALL, [(["QCStatement", "QCForESig"], damaged[kind])])]) for kind, issuer in careless.items()),
              ("CA/PKC", "Not a qualified service", unlisted, [("recognisedatnationallevel", NEW, [], [])]),
              ("TSA/QTST", "Invented Timestamps", stamps, [("granted", NEW, [], [])]),
              ("TSA/QTST", "Invented Withdrawn Timestamps", old_stamps, [("withdrawn", datetime.datetime(2025, 6, 1), [], []), ("granted", NEW, [], [])]))
@@ -439,6 +456,8 @@ def main():
             next(listed.iter(f"{{{TSL}}}StatusStartingTime")).text = "yesterday"
         if territory != "XG":
             files[territory + ".xml"] = sign_list(listed, Party("Stranger", country=territory) if territory == "XC" else signers_[territory], territory != "XD")
+
+    case("list XE without the service", Party("Invented Later CA", country="XE", authority=True), stated, country="XE")
 
     # The second issue is signed with a certificate that only the first one announces.
     first = Party("Invented Commission 1", key=rsa.generate_private_key(65537, 2048), country="XZ")
@@ -485,7 +504,8 @@ def main():
         files[name] = sign(lost, withdrawn, service=closed_stamps, stamped=moment_)
     files["renewed-authority.pdf"] = sign(person, reissued)
     files["not-listed.pdf"] = sign(Party("Test Stranger", unlisted, start=ISSUED, extensions=stated, organization="Test"), unlisted)
-    files["certificates.txt"] = "".join(f"{name}\t{base64.b64encode(party.der()).decode()}\n" for name, party in cases + [("lower authority", below), ("renewed lower authority", renewed), ("limited authority", limited)]).encode()
+    files["certificates.txt"] = "".join(f"{name}\t{base64.b64encode(party.der()).decode()}\n" for name, party in cases + [("lower authority", below), ("renewed lower authority", renewed), ("limited authority", limited),
+                                                                                                                 ("crossed lower authority", crossed)]).encode()
     for name, content in files.items():
         (output / name).write_bytes(content)
 

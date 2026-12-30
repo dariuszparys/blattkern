@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using Blattkern;
@@ -129,6 +130,8 @@ internal static class TrustedListChecks
                 // DSS did not get the certificate in between.
                 ["below a listed service"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, true)
             };
+            // DSS applies a rule without a usable condition to every certificate of the service. Here, the answer is unclear.
+            foreach (string name in certificates.Keys.Where(name => name.StartsWith("rule with "))) exceptions[name] = (EuQualificationStatus.NotQualified, null, null);
             int compared = 0;
             foreach (string line in File.ReadLines(Path.Combine(fixtures, "trusted-lists", "dss.txt")))
             {
@@ -149,7 +152,7 @@ internal static class TrustedListChecks
                         (answer.Message is null) == (answer.Problem is null), $"{line}: {answer}");
                 compared++;
             }
-            Require(compared == certificates.Count - 7, $"compared {compared}");
+            Require(compared == certificates.Count - 8, $"compared {compared}");
             Require(exceptions.Keys.All(certificates.ContainsKey), "exceptions");
             // Nothing may hide that the answer could be in a list that is missing.
             Require(Check(lists, "not listed").Message!.EndsWith("XB, XC, XD, XF, XG, XH."), "missing lists");
@@ -158,6 +161,8 @@ internal static class TrustedListChecks
                      {
                          ("NotQualified stated 1", CertificateNotQualified), ("none stated 3", CertificateNotQualified), ("none stated 12", Unclear),
                          ("NotQualified+QCStatement stated 1", Unclear), ("unknown status", Unclear), ("two services", Unclear),
+                         ("rule with nothing", Unclear), ("rule with empty policies", Unclear), ("rule with foreign policies", Unclear), ("rule with empty purposes", Unclear),
+                         ("rule with no other criteria", Unclear), ("rule with empty usages", Unclear),
                          ("withdrawn later", ServiceNotQualified), ("not listed", ServiceNotListed), ("early supervision ended", NotQualifiedWhenIssued)
                      })
                 Require(Check(lists, name).Problem == problem, $"{name}: {Check(lists, name)}");
@@ -180,7 +185,25 @@ internal static class TrustedListChecks
             // The closed list was issued on 1 November 2026.
             Require(Check(lists, "list XE", Withdrawal).Status == EuQualificationStatus.Qualified && Check(lists, "list XE") is
                 { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable }, "closed list");
+            Require(Check(lists, "list XE without the service") is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XE" } &&
+                    Check(lists, "list XE without the service", Withdrawal).Problem == ServiceNotListed, "not in the closed list");
             Require(lists.CheckCertificate(certificates["below a listed service"], [], Now).Problem == ServiceNotListed, "missing certificate in between");
+            // The authority in between has certificates from two issuers, and only one of them is listed.
+            foreach (string[] order in new string[][] { ["lower authority", "crossed lower authority"], ["crossed lower authority", "lower authority"] })
+                Require(lists.CheckCertificate(certificates["below a listed service"], order.Select(name => certificates[name]), Now).Status == EuQualificationStatus.Qualified,
+                    "crossed authority");
+            Require(lists.CheckCertificate(certificates["below a listed service"], [certificates["crossed lower authority"]], Now).Problem == ServiceNotListed, "unlisted path");
+
+            // Without a fixed time, lists expire while the application uses them. Time and only time makes the difference.
+            var used = Open(all);
+            Clock(used) = new FixedClock(new DateTimeOffset(2027, 4, 1, 0, 0, 0, TimeSpan.Zero));
+            Require(used.Lists[1].Status == EuTrustedListStatus.Verified && Check(used, "none stated 1").Status == EuQualificationStatus.Qualified, "before the expiry");
+            Clock(used) = new FixedClock(new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero));
+            Require(used.Lists[1] is { Status: EuTrustedListStatus.Expired, Message: not null } && Check(used, "none stated 1") is
+                { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable }, "expired in the meantime");
+            var tolerant = EuTrustedLists.Open(all, options with { AcceptExpiredLists = true });
+            Clock(tolerant) = Clock(used);
+            Require(Check(tolerant, "none stated 1") is { Status: EuQualificationStatus.Qualified, List.Status: EuTrustedListStatus.Expired }, "accepted after the expiry");
             // Two authorities share a name, and the certificate does not say which of them issued it.
             foreach (string[] order in new string[][] { ["lower authority", "renewed lower authority"], ["renewed lower authority", "lower authority"] })
                 Require(lists.CheckCertificate(certificates["renewed authority"], order.Select(name => certificates[name]), Now).Status == EuQualificationStatus.Qualified,
@@ -330,6 +353,9 @@ internal static class TrustedListChecks
             var wrong = await EuTrustedListDownload.RunAsync(client, null, options, "file:///etc/hostname");
             Require(wrong.Files.Count == 0 && wrong.Failures.Count == 1, "not a web address");
 
+            using var maintenance = new HttpClient(new ListServer(_ => "<html>Back soon</html>"u8.ToArray()));
+            Require((await EuTrustedListDownload.RunAsync(maintenance, null, options, start)).Failures.Single().Message.StartsWith("The file cannot be read"), "web page");
+
             using var stuck = new HttpClient(new ListServer(_ => throw new HttpRequestException("No connection.")));
             Require((await EuTrustedListDownload.RunAsync(stuck, null, options, start)).Failures.Single().Message == "No connection.", "no connection");
             using var canceled = new CancellationTokenSource();
@@ -342,6 +368,14 @@ internal static class TrustedListChecks
 
         EuQualification Check(EuTrustedLists source, string name, DateTimeOffset? time = null) =>
             source.CheckCertificate(certificates[name], [certificates["lower authority"]], time ?? Now);
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "clock")]
+    private static extern ref TimeProvider? Clock(EuTrustedLists lists);
+
+    private sealed class FixedClock(DateTimeOffset time) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => time;
     }
 
     private sealed class ListServer(Func<string, byte[]?> load) : HttpMessageHandler

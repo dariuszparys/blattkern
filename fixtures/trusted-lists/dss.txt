@@ -365,6 +365,12 @@ issued after withdrawal	CERT_FOR_ESIG	CERT_FOR_ESIG
 two services	NA	QCERT_FOR_ESIG_QSCD
 line break in the name	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 moved service	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+rule with nothing	QCERT_FOR_ESIG	QCERT_FOR_ESIG
+rule with empty policies	QCERT_FOR_ESIG	QCERT_FOR_ESIG
+rule with foreign policies	QCERT_FOR_ESIG	QCERT_FOR_ESIG
+rule with empty purposes	QCERT_FOR_ESIG	QCERT_FOR_ESIG
+rule with no other criteria	QCERT_FOR_ESIG	QCERT_FOR_ESIG
+rule with empty usages	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 critical statements	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 below an authority with an unknown limit	NA	NA
 unknown status	CERT_FOR_ESIG	CERT_FOR_ESIG
@@ -381,6 +387,8 @@ list XE	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 list XF	NA	NA
 list XG	NA	NA
 list XH	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+list XE without the service	NA	NA
 lower authority	CERT_FOR_UNKNOWN	CERT_FOR_UNKNOWN
 renewed lower authority	CERT_FOR_UNKNOWN	CERT_FOR_UNKNOWN
 limited authority	CERT_FOR_UNKNOWN	CERT_FOR_UNKNOWN
+crossed lower authority	CERT_FOR_UNKNOWN	CERT_FOR_UNKNOWN

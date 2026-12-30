@@ -4,7 +4,7 @@ description: Audit Blattkern release evidence, API compatibility and packed cons
 ---
 
 Read docs/DEVELOPMENT.md and both CI and release workflows. Record HEAD, dirty state, proposed tag,
-Version, PackageReleaseNotes and PackageValidationBaselineVersion in src/Blattkern/Blattkern.csproj. The Version in src/Blattkern.TrustedLists/Blattkern.TrustedLists.csproj must be the same.
+Version, PackageReleaseNotes and PackageValidationBaselineVersion in src/Blattkern/Blattkern.csproj. The Version in src/Blattkern.TrustedLists/Blattkern.TrustedLists.csproj must be the same, and that file has its own PackageReleaseNotes.
 Check the baseline against the previous stable release and tests/compatibility.py. In a clean checkout
 run the source checks from .agents/skills/verify/SKILL.md once. Use that same tested Release build
 for the package steps below with fresh output paths. Skip any step already evidenced for this build.

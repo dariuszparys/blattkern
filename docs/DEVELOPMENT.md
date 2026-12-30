@@ -98,7 +98,9 @@ compare the digests with the ones in the publication, update them in the
 
 A tag publishes Blattkern and Blattkern.TrustedLists with the same version.
 
-1. Update `Version` in both project files, and `PackageReleaseNotes` in [Blattkern.csproj](../src/Blattkern/Blattkern.csproj).
+1. Update `Version` in both project files, and `PackageReleaseNotes` in
+   [Blattkern.csproj](../src/Blattkern/Blattkern.csproj) and
+   [Blattkern.TrustedLists.csproj](../src/Blattkern.TrustedLists/Blattkern.TrustedLists.csproj).
    Describe changed results, errors or limits, the affected inputs and what callers should do.
    Keep version summaries in [GitHub Releases](https://github.com/dariuszparys/blattkern/releases).
    Update the [project README](../README.md) when the introduction or examples change.

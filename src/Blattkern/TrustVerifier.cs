@@ -148,7 +148,7 @@ internal sealed class TrustVerifier : IDisposable
                     wrongIssuer = chain.ChainElements[i + 1].Certificate.RawData;
             if (anchor < 0)
             {
-                // The document can hold another certificate of a trusted authority, with the same name and key. Try again without it.
+                // The document can hold another certificate of a trusted authority, with the same key. Try again without it.
                 if (wrongIssuer is null && mode == X509ChainTrustMode.CustomRootTrust)
                     wrongIssuer = chain.ChainElements.Skip(1).Select(element => element.Certificate).FirstOrDefault(certificate =>
                         Trusted(isTimestamp).Any(known => IsSameAuthority(known, certificate)))?.RawData;
@@ -241,8 +241,8 @@ internal sealed class TrustVerifier : IDisposable
         }
     }
 
+    /// <summary>The names can differ in their text encoding, and the key is what matters.</summary>
     private static bool IsSameAuthority(X509Certificate2 one, X509Certificate2 other) =>
-        one.SubjectName.RawData.AsSpan().SequenceEqual(other.SubjectName.RawData) &&
         one.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(other.PublicKey.ExportSubjectPublicKeyInfo());
 
     /// <summary>The platform accepts only a root as the end of a chain. An application can also trust a certificate below it.</summary>

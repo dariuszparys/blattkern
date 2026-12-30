@@ -87,16 +87,51 @@ def old_attribute(data, key):
     return content.dump(force=True)
 
 
-def damaged_certificate(data):
-    """Put an unreadable certificate in front of the signer's."""
-    start = data.index(asn1_cms.ContentInfo.load(data)["content"]["certificates"][0].chosen.dump())
-    result = bytearray(data[:start] + b"\x30\x00" + data[start:])
-    # The outer sequence, its content, the signed data and the certificates each get two bytes longer.
-    for header in (0, 15, 19, start - 4):
-        assert result[header + 1] == 0x82
-        length = int.from_bytes(result[header + 2:header + 4], "big") + 2
-        result[header + 2:header + 4] = length.to_bytes(2, "big")
-    return bytes(result)
+def rewrite(data, old, new):
+    """Replace one ASN.1 element and correct the lengths around it."""
+    if data == old:
+        return new
+    if old not in data or not data[0] & 0x20:
+        return data
+    count = data[1] & 0x7F if data[1] & 0x80 else 0
+    content, at = b"", 2 + count
+    while at < len(data):
+        extra = data[at + 1] & 0x7F if data[at + 1] & 0x80 else 0
+        length = int.from_bytes(data[at + 2:at + 2 + extra], "big") if extra else data[at + 1]
+        end = at + 2 + extra + length
+        content += rewrite(data[at:end], old, new)
+        at = end
+    size = len(content)
+    if size < 0x80:
+        return data[:1] + bytes([size]) + content
+    digits = size.to_bytes((size.bit_length() + 7) // 8, "big")
+    return data[:1] + bytes([0x80 | len(digits)]) + digits + content
+
+
+def signer_certificate(data):
+    return asn1_cms.ContentInfo.load(data)["content"]["certificates"][0].chosen.dump()
+
+
+def put_first(data, other):
+    """Put another certificate in front of the signer's."""
+    certificate = signer_certificate(data)
+    return rewrite(data, certificate, other + certificate)
+
+
+def restrict_key(data):
+    """Say in the certificate that its RSA key is only for RSA-PSS."""
+    certificate = signer_certificate(data)
+    key = asn1_x509.Certificate.load(certificate).public_key.dump()
+    restricted = rewrite(key, bytes.fromhex("300d06092a864886f70d0101010500"), bytes.fromhex("300b06092a864886f70d01010a"))
+    assert restricted != key
+    return rewrite(data, certificate, rewrite(certificate, key, restricted))
+
+
+def long_length(data):
+    """Encode the length of a signed attribute's value with one byte more than DER allows."""
+    value = bytes.fromhex("310b06092a864886f70d010701")
+    assert data.count(value) == 1
+    return rewrite(data, value, value[:1] + b"\x81" + value[1:])
 
 
 def openssl_signed(source, key, work, *options, certificate=None, change=None, entries=b"/Reason (Released)", after=b"",
@@ -107,7 +142,7 @@ def openssl_signed(source, key, work, *options, certificate=None, change=None, e
     marker = b"0" * (RESERVED * 2)
     if line:
         marker = b"\n".join(marker[i:i + line] for i in range(0, len(marker), line))
-    body, offsets = source, []
+    body, offsets = source, {}
     objects = [
         (1, re.search(rb"1 0 obj\n(<<.*?>>)\nendobj", source, re.S)[1][:-2] +
             b"/AcroForm << /Fields [%d 0 R] /SigFlags 3 >> >>" % size),
@@ -117,12 +152,13 @@ def openssl_signed(source, key, work, *options, certificate=None, change=None, e
         *extra,
     ]
     for number, value in objects:
-        offsets.append((number, len(body)))
+        offsets[number] = len(body)
         body += b"%d 0 obj\n%s\nendobj\n" % (number, value)
     start = len(body)
-    rows = b"".join(b"%d 1\n%010d 00000 n \n" % entry for entry in offsets)
-    body += (b"xref\n%strailer\n<< /Size %d /Root 1 0 R /Prev %d >>\nstartxref\n%d\n%%%%EOF\n"
-             % (rows, size + 2 + len(extra), previous, start))
+    rows = b"".join(b"%d 1\n%010d 00000 n \n" % entry for entry in sorted(offsets.items()))
+    companion = b"".join(b" /XRefStm %d" % offsets[number] for number, value in extra if b"/XRef " in value)
+    body += (b"xref\n%strailer\n<< /Size %d /Root 1 0 R /Prev %d%s >>\nstartxref\n%d\n%%%%EOF\n"
+             % (rows, max(offsets) + 1, previous, companion, start))
     first = body.index(marker) - 1
     second = first + len(marker) + 2
     end = len(body) if covers_rest else second
@@ -169,12 +205,22 @@ def main():
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa-pss", "-pkeyopt", "rsa_keygen_bits:2048", "-nodes", "-sha256",
                         "-sigopt", "rsa_pss_saltlen:32", "-subj", "/CN=Test OpenSSL", "-days", "3650", "-set_serial", "7",
                         "-keyout", work / "pss-key.pem", "-out", work / "pss-cert.pem"], check=True, capture_output=True)
+        compressed = b"13 0 14 11 (Released) << /Type /SigRef /TransformMethod /DocMDP /TransformParams << /P 2 >> >>"
         files = {
-            "openssl-extra-certificate": openssl_signed(plain, rsa_key, work, "-keyid", change=damaged_certificate),
-            # Objects 12 and 13 follow the field and the signature. The signature value is broken into lines.
+            "openssl-extra-certificate": openssl_signed(plain, rsa_key, work, "-keyid", change=lambda data: put_first(data, b"\x30\x00")),
+            # Objects 12 and later follow the field and the signature. The signature value is broken into lines.
             "openssl-indirect-values": openssl_signed(
                 plain, rsa_key, work, line=64, entries=b"/Reason 12 0 R /Reference [13 0 R]",
-                extra=[(12, b"(Released)"), (13, b"<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /P 1 >> >>")]),
+                extra=[(12, b"(Draft)"), (12, b"(Released)"), (13, b"<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /P 1 >> >>")]),
+            "openssl-compressed-values": openssl_signed(
+                plain, rsa_key, work, entries=b"/Reason 13 0 R /Reference [14 0 R]",
+                extra=[(12, b"<< /Type /ObjStm /N 2 /First 11 /Length %d >>\nstream\n%s\nendstream" % (len(compressed), compressed)),
+                       (15, b"<< /Type /XRef /Size 16 /Index [13 2] /W [1 1 1] /Length 6 >>\nstream\n\x02\x0c\x00\x02\x0c\x01\nendstream")]),
+            "openssl-restricted-key": openssl_signed(plain, rsa_key, work, change=restrict_key),
+            "openssl-long-length": openssl_signed(plain, rsa_key, work, change=long_length),
+            # Both certificates have the same key, issuer and serial number. The signature names the second one.
+            "openssl-cades-two-certificates": openssl_signed(plain, rsa_key, work, "-cades", certificate=original, change=lambda data: put_first(
+                data, x509.load_pem_x509_certificate(impostor).public_bytes(serialization.Encoding.DER))),
             "openssl-short-range": openssl_signed(plain, rsa_key, work, entries=b"", after=b" /Reason (Released)", covers_rest=False),
             "openssl-pss-key": openssl_signed(plain, (work / "pss-key.pem").read_bytes(), work, "-keyopt", "rsa_pss_saltlen:32",
                                               certificate=(work / "pss-cert.pem").read_bytes()),

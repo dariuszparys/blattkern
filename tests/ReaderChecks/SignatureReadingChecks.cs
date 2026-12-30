@@ -19,9 +19,12 @@ internal static class SignatureReadingChecks
         ("openssl", Pkcs7, Intact, "CN=Test OpenSSL"), ("openssl-no-attributes", Pkcs7, Intact, "CN=Test OpenSSL"),
         ("openssl-key-id", Pkcs7, Intact, "CN=Test OpenSSL"), ("openssl-pss", Pkcs7, Intact, "CN=Test OpenSSL"),
         ("openssl-pss-key", Pkcs7, Intact, "CN=Test OpenSSL"), ("openssl-extra-certificate", Pkcs7, Intact, "CN=Test OpenSSL"),
-        ("openssl-indirect-values", Pkcs7, Intact, "CN=Test OpenSSL"),
+        ("openssl-indirect-values", Pkcs7, Intact, "CN=Test OpenSSL"), ("openssl-compressed-values", Pkcs7, Intact, "CN=Test OpenSSL"),
+        // A key for RSA-PSS alone, and an attribute that is not in DER.
+        ("openssl-restricted-key", Pkcs7, Invalid, "CN=Test OpenSSL"), ("openssl-long-length", Pkcs7, Invalid, "CN=Test OpenSSL"),
         // The signature names its certificate, so another one with the same key cannot take its place.
         ("openssl-cades", Pkcs7, Intact, "CN=Test Original"), ("openssl-cades-swapped", Pkcs7, Invalid, "CN=Test Impostor"),
+        ("openssl-cades-two-certificates", Pkcs7, Intact, "CN=Test Original"),
         ("openssl-old-cades", Pkcs7, Intact, "CN=Test Original"), ("openssl-old-cades-swapped", Pkcs7, Invalid, "CN=Test Impostor"),
         ("openssl-pss-long-salt", Pkcs7, NotChecked, "CN=Test OpenSSL"), ("openssl-sha-1", Pkcs7, NotChecked, "CN=Test OpenSSL"),
         ("openssl-own-content", Pkcs7, NotChecked, "CN=Test OpenSSL"), ("openssl-no-certificate", Pkcs7, NotChecked, null),
@@ -41,10 +44,10 @@ internal static class SignatureReadingChecks
             Require(signature.Format == format && signature.Integrity == integrity && subject == signer &&
                     (signature.IntegrityMessage is null) == (integrity == Intact) &&
                     signature.CoversWholeDocument && signature.CoveredLength == bytes.Length, $"{name}: {signature}");
-            Require(signature.Certificates.Count == (signer is null ? 0 : name == "openssl-extra-certificate" ? 2 : 1), $"{name}: certificates");
+            Require(signature.Certificates.Count == (signer is null ? 0 : name is "openssl-extra-certificate" or "openssl-cades-two-certificates" ? 2 : 1), $"{name}: certificates");
             Require((signature.Kind == PdfSignatureKind.DocumentTimestamp) == (name == "document-timestamp"), $"{name}: kind");
             Require(signature.Certification == name switch
-                { "certified" => PdfCertificationLevel.FormFilling, "openssl-indirect-values" => PdfCertificationLevel.NoChanges, _ => null }, $"{name}: certification");
+                { "certified" or "openssl-compressed-values" => PdfCertificationLevel.FormFilling, "openssl-indirect-values" => PdfCertificationLevel.NoChanges, _ => null }, $"{name}: certification");
             if (signature.Kind == PdfSignatureKind.Signature)
                 Require(signature is { FieldName: "Approval", Reason: "Released" }, $"{name}: field");
 
@@ -76,12 +79,29 @@ internal static class SignatureReadingChecks
         Require(Read(Load("openssl-short-range")).Single() is { Integrity: Invalid, CoveredLength: 0 }, "short range");
         // A later revision can neither replace what an intact signature states nor hide the certification.
         byte[] indirect = Load("openssl-indirect-values");
-        Require(Read(TestPdfFile.Revise(indirect, 12, "(Rejected)")).Single() is
-            { Integrity: Intact, Reason: null, Certification: PdfCertificationLevel.NoChanges }, "replaced reason");
-        Require(Read(TestPdfFile.Revise(indirect, 13, "<< /TransformMethod /FieldMDP >>")).Single() is
-            { Integrity: Intact, Reason: "Released", Certification: PdfCertificationLevel.NoChanges }, "replaced certification");
+        void Unchanged(byte[] revised, string what) => Require(Read(revised).Single() is
+            { Integrity: Intact, Reason: "Released", Certification: PdfCertificationLevel.NoChanges, CoversWholeDocument: false }, what);
+        Unchanged(TestPdfFile.Revise(indirect, 12, "(Rejected)"), "replaced reason");
+        Unchanged(TestPdfFile.Revise(indirect, 13, "<< /TransformMethod /FieldMDP >>"), "replaced certification");
+        string file = Encoding.Latin1.GetString(indirect);
+        int Offset(int number) => file.LastIndexOf($"\n{number} 0 obj", StringComparison.Ordinal) + 1;
+        int draft = file.IndexOf("12 0 obj\n(Draft)", StringComparison.Ordinal);
+        long signedXref = long.Parse(file[(file.LastIndexOf("startxref\n", StringComparison.Ordinal) + 10)..].Split('\n')[0], CultureInfo.InvariantCulture);
+        Unchanged(AppendTable(indirect, 14, signedXref, (12, draft)), "earlier definition in the signed content");
+        // Skip the cross-reference section of the signed revision. Then the indirect values are unknown.
+        int plainXref = file.IndexOf("startxref\n", StringComparison.Ordinal) + 10;
+        Require(Read(AppendTable(indirect, 14, long.Parse(file[plainXref..].Split('\n')[0], CultureInfo.InvariantCulture),
+                (1, Offset(1)), (10, Offset(10)), (11, Offset(11)), (12, draft), (13, Offset(13)))).Single() is
+            { Integrity: Intact, Reason: null, Certification: PdfCertificationLevel.NoChanges }, "skipped revision");
+        Require(Read(Encoding.Latin1.GetBytes(file.Replace("/ByteRange [0 ", "/ByteRange [1 "))).Single() is
+            { Integrity: Invalid, Certification: PdfCertificationLevel.NoChanges }, "certification with an unusable range");
         Require(Read(TestPdfFile.Revise(Load("certified"), 1, CatalogWithoutPermissions(Load("certified")))).Single() is
             { Integrity: Intact, Certification: PdfCertificationLevel.FormFilling }, "certification without the catalog entry");
+
+        // Without the type, the decryptor cannot tell whether the signature value is encrypted.
+        string encrypted = Encoding.Latin1.GetString(Load("object-streams-encrypted"));
+        Require(encrypted.Contains("/Type /Sig\n") && Read(Encoding.Latin1.GetBytes(encrypted.Replace("/Type /Sig\n", "/Typo /Sig\n"))).Single() is
+            { FieldName: "Approval", Integrity: NotChecked }, "encrypted signature without a type");
 
         CheckChanges(Load("openssl"), Load("openssl-no-attributes"), Load("ecdsa-timestamp"));
         CheckFields(File.ReadAllBytes(Path.Combine(fixtures, "encrypted", "plain.pdf")));
@@ -99,6 +119,8 @@ internal static class SignatureReadingChecks
         Changes("stated reason", "(Released)", "(Rejected)", Invalid);
         Changes("format", "/adbe.pkcs7.detached", "/adbe.pkcs7.detachex", NotChecked);
         Changes("range that does not start at zero", "/ByteRange [0 ", "/ByteRange [1 ", Invalid);
+        // The gap starts at the second character of the dictionary, which is no hexadecimal string.
+        int opening = text.LastIndexOf("<< /Type /Sig ", StringComparison.Ordinal) + 1;
         string range = text[text.IndexOf("/ByteRange", StringComparison.Ordinal)..];
         range = range[..(range.IndexOf(']') + 1)];
         string[] numbers = range.Split(' ', ']');
@@ -108,6 +130,7 @@ internal static class SignatureReadingChecks
         Changes("gap after the value", range, Wider(0, 1, -1), Invalid);
         Changes("range beyond the file", range, Wider(0, 0, 1), Invalid);
         Changes("range that ends early", range, Wider(0, 0, -1), Invalid);
+        Changes("gap inside the dictionary", range, $"/ByteRange [0 {opening:D7}{range[(range.IndexOf(' ', 14))..]}", Invalid);
         Changes("empty value", text[(text.IndexOf("/Contents <", StringComparison.Ordinal) + 11)..][..400], new string('0', 400), Invalid);
 
         // The last signature byte, before the padding.
@@ -166,6 +189,10 @@ internal static class SignatureReadingChecks
         foreach (string damaged in new[] { "(text)", "99 0 R" })
             Require(Read(Pdf("/AcroForm << /Fields [3 0 R 4 0 R] >>", $"<< /FT /Sig /T (A) /V {damaged} >>", $"<< /FT /Sig /T (B) /V {signature} >>")) is
                 [{ FieldName: "A", Integrity: Invalid }, { FieldName: "B" }], $"damaged signature {damaged}");
+        // Neither does a reference to a missing field, or a long text in another field.
+        string longText = $"({new string('x', 1 << 20)}x)";
+        Require(Read(Pdf("/AcroForm << /Fields [99 0 R 3 0 R 4 0 R] >> /Perms 99 0 R", "<< /FT /Tx /V 5 0 R /Kids 99 0 R >>",
+                $"<< /FT /Sig /T (B) /V {signature} >>", longText)) is [{ FieldName: "B" }], "missing field and long text");
         // A certification with an unusable level is not reported as permissive.
         Require(Read(Pdf("/Perms << /DocMDP 3 0 R >>",
                 signature.Replace("/M", "/Reference [<< /TransformMethod /DocMDP /TransformParams << /P 9 >> >>] /M"))) is
@@ -178,6 +205,11 @@ internal static class SignatureReadingChecks
         catch (OperationCanceledException) { return; }
         throw new InvalidDataException("ReadSignatures ignored the cancellation.");
     }
+
+    // Appends a revision with a cross-reference table alone, which points at objects that the file already contains.
+    private static byte[] AppendTable(byte[] bytes, int size, long previous, params (int Number, int Offset)[] rows) =>
+        [.. bytes, .. Encoding.Latin1.GetBytes("xref\n" + string.Concat(rows.Select(row => $"{row.Number} 1\n{row.Offset:D10} 00000 n \n")) +
+            $"trailer\n<< /Size {size} /Root 1 0 R /Prev {previous} >>\nstartxref\n{bytes.Length}\n%%EOF\n")];
 
     private static string CatalogWithoutPermissions(byte[] bytes)
     {

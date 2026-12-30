@@ -71,7 +71,7 @@ public sealed record PdfSignature
     public string? Format { get; internal init; }
 
     /// <summary>The changes that the author permits, or null if this signature does not certify the document.
-    /// A level that is unusable, or that a later revision replaced, counts as <see cref="PdfCertificationLevel.NoChanges"/>.</summary>
+    /// A level that is unusable or cannot be read counts as <see cref="PdfCertificationLevel.NoChanges"/>.</summary>
     public PdfCertificationLevel? Certification { get; internal init; }
 
     /// <summary>The signer's name as the signing software wrote it. It is not taken from the certificate.</summary>

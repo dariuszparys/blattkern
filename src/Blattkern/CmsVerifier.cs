@@ -93,7 +93,8 @@ internal sealed class CmsVerifier
         var signer = signers.ReadSequence();
         if (signers.HasData) throw new UnsupportedException("The signature has more than one signer.");
         signer.ReadInteger();
-        Signer = FindSigner(signer);
+        var candidates = FindSigners(signer);
+        if (candidates.Count > 0) Signer = candidates[0];
         string digestAlgorithm = ReadAlgorithm(signer, out _);
         ReadOnlyMemory<byte>? signedAttributes = signer.PeekTag().HasSameClassAndValue(Tag0) ? signer.ReadEncodedValue() : (ReadOnlyMemory<byte>?)null;
         string signatureAlgorithm = ReadAlgorithm(signer, out var parameters);
@@ -133,8 +134,11 @@ internal sealed class CmsVerifier
             throw new InvalidException(timestamp ? "The content of the timestamp was changed." : "The signed content was changed.");
         // A different hash is conclusive even if the signature itself cannot be checked.
         var certificateBytes = RequireSigner();
-        if (attributes.GetValueOrDefault(CertificateAttribute) is { } named) CheckCertificate(named, certificateBytes.Span, HashAlgorithmName.SHA256);
-        if (attributes.GetValueOrDefault(OldCertificateAttribute) is { } old) CheckCertificate(old, certificateBytes.Span, HashAlgorithmName.SHA1);
+        // Certificates that share a key can have the same identifier. The signed attribute says which one is meant.
+        int chosen = candidates.FindIndex(IsNamed);
+        if (chosen < 0) throw new InvalidException("The signature names a different certificate.");
+        certificateBytes = candidates[chosen];
+        Signer = certificateBytes;
 
         // The signature covers the attributes as an ordinary set in DER order. Some signers keep their own order.
         byte[] stored = signedAttributes!.Value.ToArray();
@@ -142,6 +146,10 @@ internal sealed class CmsVerifier
         if (!VerifyHash(certificateBytes, signatureAlgorithm, parameters, digestHash, stored, null, signature) &&
             !VerifyHash(certificateBytes, signatureAlgorithm, parameters, digestHash, Sort(stored), null, signature))
             throw Mismatch();
+
+        bool IsNamed(ReadOnlyMemory<byte> certificate) =>
+            (attributes.GetValueOrDefault(CertificateAttribute) is not { } named || NamesCertificate(named, certificate.Span, HashAlgorithmName.SHA256)) &&
+            (attributes.GetValueOrDefault(OldCertificateAttribute) is not { } old || NamesCertificate(old, certificate.Span, HashAlgorithmName.SHA1));
     }
 
     /// <summary>The timestamp is outside the signature, so damage around it says nothing about the signature.</summary>
@@ -220,11 +228,14 @@ internal sealed class CmsVerifier
         var set = new AsnReader(attributes, AsnEncodingRules.BER).ReadSetOf(skipSortOrderValidation: true);
         var writer = new AsnWriter(AsnEncodingRules.DER);
         using (writer.PushSetOf())
-            while (set.HasData) writer.WriteEncodedValue(set.ReadEncodedValue().Span);
+            while (set.HasData)
+                try { writer.WriteEncodedValue(set.ReadEncodedValue().Span); }
+                // RFC 5652, 5.3 requires DER, and the attributes as stored did not match either.
+                catch (ArgumentException) { throw Mismatch(); }
         return writer.Encode();
     }
 
-    private ReadOnlyMemory<byte>? FindSigner(AsnReader signer)
+    private List<ReadOnlyMemory<byte>> FindSigners(AsnReader signer)
     {
         if (signer.PeekTag().HasSameClassAndValue(Tag0))
         {
@@ -249,23 +260,23 @@ internal sealed class CmsVerifier
         });
 
         // An unreadable certificate of someone else must not prevent the check.
-        ReadOnlyMemory<byte>? Find(Func<ReadOnlyMemory<byte>, bool> matches)
+        List<ReadOnlyMemory<byte>> Find(Func<ReadOnlyMemory<byte>, bool> matches)
         {
+            var found = new List<ReadOnlyMemory<byte>>();
             foreach (var certificate in Certificates)
-                try { if (matches(certificate)) return certificate; }
+                try { if (matches(certificate)) found.Add(certificate); }
                 catch (Exception error) when (error is AsnContentException or CryptographicException) { }
-            return null;
+            return found;
         }
     }
 
-    private static void CheckCertificate(ReadOnlyMemory<byte> attribute, ReadOnlySpan<byte> certificate, HashAlgorithmName hash)
+    private static bool NamesCertificate(ReadOnlyMemory<byte> attribute, ReadOnlySpan<byte> certificate, HashAlgorithmName hash)
     {
         // ESSCertID and ESSCertIDv2, RFC 5035. The first entry names the signer's certificate. The old form fixes SHA-1,
         // which is still enough here: another certificate would need the same hash as an existing one.
         var id = new AsnReader(attribute, AsnEncodingRules.BER).ReadSequence().ReadSequence().ReadSequence();
         if (id.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence)) hash = Hash(ReadAlgorithm(id, out _));
-        if (!id.ReadOctetString().AsSpan().SequenceEqual(CryptographicOperations.HashData(hash, certificate)))
-            throw new InvalidException("The signature names a different certificate.");
+        return id.ReadOctetString().AsSpan().SequenceEqual(CryptographicOperations.HashData(hash, certificate));
     }
 
     private static AsnReader OpenTimestamp(byte[] content, out AsnReader imprint)
@@ -316,7 +327,7 @@ internal sealed class CmsVerifier
             return ec.VerifyHash(signedHash, signature, DSASignatureFormat.Rfc3279DerSequence);
         }
         // A certificate can restrict its RSA key to PSS. .NET returns no key object for that identifier.
-        if (loaded.PublicKey.Oid.Value is not (RsaKey or RsaPss)) throw Mismatch();
+        if (loaded.PublicKey.Oid.Value != RsaKey && (loaded.PublicKey.Oid.Value != RsaPss || algorithm != RsaPss)) throw Mismatch();
         using var rsa = RSA.Create();
         rsa.ImportRSAPublicKey(loaded.PublicKey.EncodedKeyValue.RawData, out _);
         if (rsa.KeySize is < 1024 or > 16384) throw new UnsupportedException($"An RSA key of {rsa.KeySize} bits is not supported.");

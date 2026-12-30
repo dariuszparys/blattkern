@@ -26,13 +26,13 @@ internal sealed class PdfIndex
     private readonly record struct Entry(EntryKind Kind, long First, int Second);
     // The main section of a linearized file completes its first-page section. Together they form one revision.
     private sealed record Section(PdfDictionary Trailer, Dictionary<int, Entry> Entries, PdfRef? Stream = null,
-        bool CompletedByNewer = false);
+        bool CompletedByNewer = false, long Offset = 0);
     private readonly record struct ObjectRange(int First, int Count);
 
     internal PdfIndex(PdfSyntax syntax, CancellationToken cancellationToken, string? password = null)
     {
         (HeaderVersion, SecondLineOffset) = ValidateHeader(syntax);
-        var (latestOffset, footerOffset) = ReadFooter(syntax);
+        var (latestOffset, footerOffset) = ReadFooter(syntax, syntax.Length);
         LatestOffset = latestOffset;
         var effectiveTrailer = new Dictionary<string, PdfValue>(StringComparer.Ordinal);
         var visited = new HashSet<long>();
@@ -133,7 +133,7 @@ internal sealed class PdfIndex
             }
             bool singleSection = next == null && offset == latestOffset;
             if (singleSection) entries = section.Entries;
-            else history.Add(linearizedMain ? section with { CompletedByNewer = true } : section);
+            else history.Add(section with { CompletedByNewer = linearizedMain, Offset = offset });
 
             foreach (var (number, entry) in section.Entries)
             {
@@ -275,6 +275,43 @@ internal sealed class PdfIndex
         finally
         {
             syntax.CachedContainer = null;
+        }
+    }
+
+    /// <summary>Resolves references as in the file that ended at <paramref name="end"/>, or returns null if no revision ended
+    /// there. A later revision can redefine an object, or point its number at an older definition.</summary>
+    internal Func<PdfRef, PdfIndirect>? OpenRevision(long end, PdfSyntax syntax)
+    {
+        long offset;
+        try { offset = ReadFooter(syntax, end).XrefOffset; }
+        catch (PdfException error) when (syntax.IsLocal(error)) { return null; }
+        var snapshot = new Dictionary<int, Entry>();
+        if (history.Count == 0)
+        {
+            if (LatestOffset != offset) return null;
+            AddEntries(entries);
+        }
+        else
+        {
+            // The first section inside the range has to be the one that the revision itself starts with.
+            int newest = history.FindIndex(section => section.Offset < end);
+            if (newest < 0 || history[newest].Offset != offset) return null;
+            foreach (var section in history.Skip(newest)) AddEntries(section.Entries);
+        }
+        return reference =>
+        {
+            // An unchanged container can refer to an indirect length that another revision redefines.
+            syntax.CachedContainer = null;
+            try { return Resolve(reference, syntax, snapshot); }
+            finally { syntax.CachedContainer = null; }
+        };
+
+        void AddEntries(Dictionary<int, Entry> section)
+        {
+            syntax.Cancellation.ThrowIfCancellationRequested();
+            // The revision cannot contain an object that starts after its end.
+            foreach (var (number, entry) in section)
+                snapshot.TryAdd(number, entry.Kind == EntryKind.Direct && entry.First >= end ? new Entry(EntryKind.Unavailable, 0, 0) : entry);
         }
     }
 
@@ -578,11 +615,11 @@ internal sealed class PdfIndex
         return start + i;
     }
 
-    private static (long XrefOffset, long FooterOffset) ReadFooter(PdfSyntax syntax)
+    private static (long XrefOffset, long FooterOffset) ReadFooter(PdfSyntax syntax, long length)
     {
         // The supported slice requires a complete footer within the final 4 KiB.
-        int count = (int)Math.Min(4096, syntax.Length);
-        long start = syntax.Length - count;
+        int count = (int)Math.Min(4096, length);
+        long start = length - count;
         var tail = syntax.ReadSpan(start, count);
         int end = tail.Length;
         while (end > 0 && IsWhite(tail[end - 1])) end--;

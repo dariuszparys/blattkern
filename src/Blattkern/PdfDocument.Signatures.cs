@@ -44,13 +44,18 @@ public sealed partial class PdfDocument
         return result.AsReadOnly();
 
         PdfValue? Optional(PdfDictionary dictionary, string key) =>
-            dictionary.Entries.GetValueOrDefault(key) is { } value && Value(value, syntax) is var resolved and not PdfNull ? resolved : null;
+            dictionary.Entries.GetValueOrDefault(key) is { } value && !IsMissing(value) && Value(value, syntax) is var resolved and not PdfNull
+                ? resolved : null;
+
+        // PDF defines a reference to a free or absent object as null.
+        bool IsMissing(PdfValue value) => value is PdfRef reference && !index.IsDefined(reference);
 
         void ReadField(PdfValue field, PdfRef? container, string? parentName, bool isSignature, int depth)
         {
             syntax.ChargeWorkItem();
             cancellationToken.ThrowIfCancellationRequested();
             if (depth > PdfSyntax.MaxDepth) throw new PdfException(PdfErrorCode.LimitExceeded, "Form field depth exceeds the limit.");
+            if (IsMissing(field)) return;
             if (field is PdfRef reference)
             {
                 if (!fields.Add(reference)) throw Malformed("A form field occurs more than once.");
@@ -60,7 +65,7 @@ public sealed partial class PdfDocument
             string? name = ReadableText(node, "T", syntax) is { } part ? parentName is null ? part : $"{parentName}.{part}" : parentName;
             if (Optional(node, "FT") is { } type) isSignature = type is PdfName { Value: "Sig" };
             if (node.Entries.GetValueOrDefault("V") is { } value && value is not PdfNull &&
-                (isSignature || TryValue(value) is PdfDictionary dictionary && dictionary.Entries.ContainsKey("ByteRange")))
+                (isSignature || TryValue(value, out _) is PdfDictionary dictionary && dictionary.Entries.ContainsKey("ByteRange")))
                 Add(value, container, name);
             if (Optional(node, "Kids") is { } kids)
                 foreach (var kid in (kids as PdfArray ?? throw Malformed("Invalid form field children.")).Items)
@@ -74,18 +79,21 @@ public sealed partial class PdfDocument
                 if (!signatures.Add(reference)) return;
                 container = reference;
             }
-            var resolved = TryValue(value);
+            var resolved = TryValue(value, out var error);
             if (resolved is PdfNull) return;
             if (result.Count == MaxSignatures) throw new PdfException(PdfErrorCode.LimitExceeded, "The document has too many signatures.");
             result.Add(resolved is PdfDictionary dictionary ? ReadSignature(dictionary, container, name, syntax, ref hashed) :
-                new PdfSignature { FieldName = name, Integrity = PdfSignatureIntegrity.Invalid, IntegrityMessage = "The signature cannot be read." });
+                error == PdfErrorCode.UnsupportedFeature
+                    ? new PdfSignature { FieldName = name, Integrity = PdfSignatureIntegrity.NotChecked, IntegrityMessage = "The signature is stored in an unsupported way." }
+                    : new PdfSignature { FieldName = name, Integrity = PdfSignatureIntegrity.Invalid, IntegrityMessage = "The signature cannot be read." });
         }
 
         // One damaged signature must not hide the others.
-        PdfValue? TryValue(PdfValue value)
+        PdfValue? TryValue(PdfValue value, out PdfErrorCode? code)
         {
+            code = null;
             try { return Value(value, syntax); }
-            catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature) { return null; }
+            catch (PdfException error) when (syntax.IsLocal(error)) { code = error.Code; return null; }
         }
     }
 
@@ -93,6 +101,8 @@ public sealed partial class PdfDocument
         PdfSyntax syntax, ref long hashed)
     {
         string? problem = FindRange(dictionary, container, syntax, out long gapStart, out long gapEnd, out long end);
+        Func<PdfRef, PdfIndirect>? revision = null;
+        bool opened = false;
         string? format = (Signed(dictionary, "SubFilter") as PdfName)?.Value;
         bool timestamp = Signed(dictionary, "Type") is PdfName { Value: "DocTimeStamp" } || format == "ETSI.RFC3161";
         CmsVerifier? check = null;
@@ -127,47 +137,42 @@ public sealed partial class PdfDocument
 
         string? Text(string key) => Signed(dictionary, key) is PdfString text ? DecodeTextString(text.Bytes) : null;
 
-        // A later revision can replace an indirect value, so use it only if the signature covers it.
-        PdfValue? Signed(PdfDictionary owner, string key)
+        PdfValue? Signed(PdfDictionary owner, string key) => TrySigned(owner.Entries.GetValueOrDefault(key), out var value) ? value : null;
+
+        // A later revision can replace an indirect value, so read the one that was signed. False means that it is unknown.
+        bool TrySigned(PdfValue? stored, out PdfValue? value)
         {
-            var value = owner.Entries.GetValueOrDefault(key);
-            if (value is PdfRef reference)
-                try
-                {
-                    value = index.LocateDirect(reference, syntax) is { } place && place.End <= end && (place.End <= gapStart || place.Start >= gapEnd)
-                        ? Value(reference, syntax) : null;
-                }
-                catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature) { return null; }
-            return value is PdfNull or PdfRef ? null : value;
+            value = stored is PdfNull ? null : stored;
+            if (stored is not PdfRef reference) return true;
+            value = null;
+            if (!opened) (revision, opened) = (end > 0 ? index.OpenRevision(end, syntax) : null, true);
+            try
+            {
+                if (revision?.Invoke(reference) is not { StreamOffset: null } target) return false;
+                value = target.Value is PdfNull ? null : target.Value;
+                return true;
+            }
+            catch (PdfException error) when (syntax.IsLocal(error)) { return false; }
         }
 
-        // The signed value of a replaced object might be a certification, so it must not disappear.
-        PdfCertificationLevel? Replaced(PdfDictionary owner, string key) =>
-            end > 0 && owner.Entries.GetValueOrDefault(key) is PdfRef && Signed(owner, key) is null ? PdfCertificationLevel.NoChanges : null;
-
         // The signature itself states the level. A later revision can drop the catalog entry that points to it.
+        // Whatever is unusable or unknown could be a certification, so report the strictest level for it.
         PdfCertificationLevel? ReadCertification()
         {
-            if (Signed(dictionary, "Reference") is not PdfArray references) return Replaced(dictionary, "Reference");
-            foreach (var item in references.Items)
+            const PdfCertificationLevel strictest = PdfCertificationLevel.NoChanges;
+            if (!TrySigned(dictionary.Entries.GetValueOrDefault("Reference"), out var list)) return strictest;
+            foreach (var item in (list as PdfArray)?.Items ?? [])
             {
-                var entry = new PdfDictionary(new Dictionary<string, PdfValue> { ["Item"] = item });
-                if (Signed(entry, "Item") is not PdfDictionary reference)
-                {
-                    if (Replaced(entry, "Item") is { } strictest) return strictest;
-                    continue;
-                }
-                if (Signed(reference, "TransformMethod") is not PdfName { Value: "DocMDP" })
-                {
-                    if (Replaced(reference, "TransformMethod") is { } strictest) return strictest;
-                    continue;
-                }
-                // ISO 32000-1, Table 254 sets level 2 for a missing value. For an unusable one, report the strictest level.
-                if (reference.Entries.GetValueOrDefault("TransformParams") is null or PdfNull) return PdfCertificationLevel.FormFilling;
-                if (Signed(reference, "TransformParams") is not PdfDictionary parameters) return PdfCertificationLevel.NoChanges;
-                if (parameters.Entries.GetValueOrDefault("P") is null or PdfNull) return PdfCertificationLevel.FormFilling;
-                return Signed(parameters, "P") is PdfInteger { Value: >= 1 and <= 3 } permitted
-                    ? (PdfCertificationLevel)permitted.Value : PdfCertificationLevel.NoChanges;
+                if (!TrySigned(item, out var entry)) return strictest;
+                if (entry is not PdfDictionary reference) continue;
+                if (!TrySigned(reference.Entries.GetValueOrDefault("TransformMethod"), out var method)) return strictest;
+                if (method is not PdfName { Value: "DocMDP" }) continue;
+                // ISO 32000-1, Table 254 sets level 2 for a missing value.
+                if (!TrySigned(reference.Entries.GetValueOrDefault("TransformParams"), out var stated)) return strictest;
+                if (stated is null) return PdfCertificationLevel.FormFilling;
+                if (stated is not PdfDictionary parameters || !TrySigned(parameters.Entries.GetValueOrDefault("P"), out var level)) return strictest;
+                return level is null ? PdfCertificationLevel.FormFilling :
+                    level is PdfInteger { Value: >= 1 and <= 3 } permitted ? (PdfCertificationLevel)permitted.Value : strictest;
             }
             return null;
         }
@@ -204,8 +209,12 @@ public sealed partial class PdfDocument
         // The gap has to be this one hexadecimal string, which can contain white space.
         if (syntax.ReadSpan(first.Value, 1)[0] != '<') return misplaced;
         syntax.Position = first.Value;
-        if (syntax.ReadValue() is not PdfString value || syntax.Position != second.Value ||
-            !value.Bytes.AsSpan().SequenceEqual(contents.Bytes)) return misplaced;
+        try
+        {
+            if (syntax.ReadValue() is not PdfString value || syntax.Position != second.Value ||
+                !value.Bytes.AsSpan().SequenceEqual(contents.Bytes)) return misplaced;
+        }
+        catch (PdfException error) when (syntax.IsLocal(error)) { return misplaced; }
         (gapStart, gapEnd, end) = (first.Value, second.Value, second.Value + rest.Value);
         return null;
     }

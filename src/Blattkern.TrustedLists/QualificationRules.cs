@@ -69,7 +69,8 @@ internal static class QualificationRules
         return (!certificate.Types.Contains(type) ? Answer.No : certificate.Types.Count == 1 ? Answer.Yes : Answer.Unclear, qualifiers);
     }
 
-    /// <summary>Certificates from before July 2016 (step PRO-4.4.4-33 and table 5).</summary>
+    /// <summary>Certificates from before July 2016 (step PRO-4.4.4-33 and table 5). Its points d and g look at every entry of the service,
+    /// also at those for seals and websites.</summary>
     private static Result DecideUnderDirective(CertificateFacts certificate, List<ServiceState> states, DateTimeOffset time)
     {
         if (states.Select(state => state.Status).Distinct(StringComparer.Ordinal).Count() > 1)

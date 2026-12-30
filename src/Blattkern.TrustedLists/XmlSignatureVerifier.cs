@@ -10,6 +10,9 @@ internal static class XmlSignatureVerifier
     private const string Dsig = "http://www.w3.org/2000/09/xmldsig#";
     private const string ExclusiveCanonicalization = "http://www.w3.org/2001/10/xml-exc-c14n#";
 
+    // The list and the properties of the signature. Real lists have exactly these two.
+    private const int MaximumReferences = 4;
+
     /// <summary>Returns null if the document is signed by one of the certificates, otherwise the problem.</summary>
     /// <param name="document">The list.</param>
     /// <param name="signers">The certificates that may sign it.</param>
@@ -40,19 +43,19 @@ internal static class XmlSignatureVerifier
             // The first covers the list. The other protects the properties of the signature itself.
             if (references.Count(reference => reference.GetAttribute("URI").Length == 0 && reference.HasAttribute("URI")) != 1)
                 return (EuTrustedListStatus.InvalidSignature, "The signature does not cover the whole list.");
-            foreach (var reference in references)
-                if (CheckReference(document, signature, reference) is { } problem) return problem;
+            if (references.Count > MaximumReferences) return (EuTrustedListStatus.InvalidSignature, "The signature has too many references.");
 
+            // Check first that the signer wrote the references, because following them takes the most time.
             using var canonical = new MemoryStream();
             XmlCanonicalizer.Write(signedInfo, null, canonical);
             using var certificate = X509CertificateLoader.LoadCertificate(signer.Span);
             string? method = Algorithm(Child(signedInfo, "SignatureMethod"));
-            return CheckValue(certificate, method, canonical.ToArray(), Convert.FromBase64String(signatureValue.InnerText)) switch
-            {
-                true => null,
-                false => (EuTrustedListStatus.InvalidSignature, "The signature is wrong."),
-                null => Unsupported(method ?? "signature")
-            };
+            bool? isRight = CheckValue(certificate, method, canonical.ToArray(), Convert.FromBase64String(signatureValue.InnerText));
+            if (isRight is null) return Unsupported(method ?? "signature");
+            if (isRight == false) return (EuTrustedListStatus.InvalidSignature, "The signature is wrong.");
+            foreach (var reference in references)
+                if (CheckReference(document, signature, reference) is { } problem) return problem;
+            return null;
         }
         catch (FormatException)
         {

@@ -102,7 +102,8 @@ internal sealed class TrustedListDocument
         return result;
     }
 
-    /// <summary>Reads the services that issue qualified certificates or qualified timestamps.</summary>
+    /// <summary>Reads the services that issue qualified certificates or qualified timestamps. One without identities has no certificate that this
+    /// platform can read.</summary>
     internal List<TrustedService> ReadServices()
     {
         var result = new List<TrustedService>();
@@ -119,7 +120,6 @@ internal sealed class TrustedListDocument
                 var identities = Child(information, "ServiceDigitalIdentity") is { } identity
                     ? identity.GetElementsByTagName("X509Certificate", Tsl).OfType<XmlElement>().Select(ReadIdentity).OfType<ServiceIdentity>().ToList()
                     : [];
-                if (identities.Count == 0) continue;
                 var states = new List<ServiceState> { ReadState(information) };
                 if (Child(service, "ServiceHistory") is { } history)
                     states.AddRange(Children(history, "ServiceHistoryInstance").Select(ReadState));

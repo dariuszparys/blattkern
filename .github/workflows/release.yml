@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       package: ${{ steps.package.outputs.metadata }}
+      trusted-lists: ${{ steps.package.outputs.lists }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -42,12 +43,14 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match the version $version in src/Blattkern/Blattkern.csproj"
             exit 1
           fi
-          other=$(dotnet msbuild src/Blattkern.TrustedLists/Blattkern.TrustedLists.csproj -getProperty:Version)
+          lists=$(dotnet msbuild src/Blattkern.TrustedLists/Blattkern.TrustedLists.csproj -getProperty:Version,PackageReleaseNotes | jq -c '.Properties')
+          other=$(jq -er '.Version' <<< "$lists")
           if [ "$other" != "$version" ]; then
             echo "::error::Blattkern.TrustedLists has the version $other instead of $version"
             exit 1
           fi
           echo "metadata=$metadata" >> "$GITHUB_OUTPUT"
+          echo "lists=$lists" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: version
@@ -100,6 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE_NOTES: ${{ fromJSON(needs.version.outputs.package).PackageReleaseNotes }}
+          TRUSTED_LISTS_NOTES: ${{ fromJSON(needs.version.outputs.trusted-lists).PackageReleaseNotes }}
         run: |
           # A failed lookup must stop the job. Preserve published notes and any unpublished draft.
           draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
@@ -120,6 +124,8 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Blattkern $version" "${flags[@]}" --generate-notes --notes-file - <<EOF
           $PACKAGE_NOTES
+
+          **Blattkern.TrustedLists:** $TRUSTED_LISTS_NOTES
 
           \`\`\`sh
           dotnet add package Blattkern --version $version

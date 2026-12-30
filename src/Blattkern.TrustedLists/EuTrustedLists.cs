@@ -26,6 +26,9 @@ public sealed class EuTrustedLists
     // Services by the name of their certificate.
     private readonly Dictionary<string, List<ListedService>> services = new(StringComparer.Ordinal);
 
+    // Countries with a service that this platform cannot recognize.
+    private readonly HashSet<string> incomplete = new(StringComparer.Ordinal);
+
     private sealed record ListedService(EuTrustedListInfo List, TrustedService Service, ServiceIdentity Identity);
 
     private readonly bool acceptsExpired;
@@ -89,12 +92,15 @@ public sealed class EuTrustedLists
                 try
                 {
                     foreach (var service in list.ReadServices())
+                    {
+                        if (service.Identities.Count == 0 && !service.IsTimestampService) result.incomplete.Add(info.Territory);
                         foreach (var identity in service.Identities)
                         {
                             string name = identity.Key[..identity.Key.LastIndexOf('\n')];
                             if (!result.services.TryGetValue(name, out var entries)) result.services[name] = entries = [];
                             entries.Add(new ListedService(info, service, identity));
                         }
+                    }
                 }
                 catch (FormatException error)
                 {
@@ -128,7 +134,8 @@ public sealed class EuTrustedLists
                 !IsClosed(listed.List, stamped) && IsActiveAt(listed.Service, stamped))
             .Select(listed => listed.Identity.Certificate).ToList();
         // An unrelated authority leads to the right answer, which is that the signer's is unknown.
-        if (trusted.Count == 0 && services.Values.SelectMany(entries => entries).FirstOrDefault(listed => !listed.Service.IsTimestampService) is { } any)
+        if (trusted.Count == 0 && CanUse(Refresh(listOfLists)) && services.Values.SelectMany(entries => entries)
+                .FirstOrDefault(listed => !listed.Service.IsTimestampService && CanUse(Refresh(listed.List))) is { } any)
             trusted.Add(any.Identity.Certificate);
         PdfSignatureTrust? trust = null;
         if (trusted.Count + timestamping.Count + options.TrustedCertificates.Count + (options.TimestampCertificates?.Count ?? 0) > 0 || options.UseSystemStore)
@@ -144,7 +151,7 @@ public sealed class EuTrustedLists
         {
             Trust = trust,
             Qualification = signature.Integrity == PdfSignatureIntegrity.Intact && signature.SignerCertificate is { } signer
-                ? CheckCertificate(signer, [.. signature.Certificates, .. options.IntermediateCertificates], time)
+                ? CheckCertificate(signer, [.. signature.Certificates, .. options.IntermediateCertificates], time, cancellationToken)
                 : new EuQualification
                 {
                     Time = time,
@@ -158,8 +165,10 @@ public sealed class EuTrustedLists
     /// <param name="certificate">The DER-encoded certificate of a signer.</param>
     /// <param name="intermediateCertificates">DER-encoded certificates that can lead from this one to a listed service.</param>
     /// <param name="time">The time that matters, usually when the document was signed.</param>
+    /// <param name="cancellationToken">Cancels the check.</param>
     /// <exception cref="ArgumentException">The certificate cannot be read.</exception>
-    public EuQualification CheckCertificate(ReadOnlyMemory<byte> certificate, IEnumerable<ReadOnlyMemory<byte>> intermediateCertificates, DateTimeOffset time)
+    public EuQualification CheckCertificate(ReadOnlyMemory<byte> certificate, IEnumerable<ReadOnlyMemory<byte>> intermediateCertificates, DateTimeOffset time,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(intermediateCertificates);
         var result = new EuQualification { Time = time };
@@ -174,25 +183,31 @@ public sealed class EuTrustedLists
         }
         // The platform reads most of a certificate only when it is needed.
         using (leaf)
-            try { return CheckCertificate(leaf, [.. intermediateCertificates], result); }
+            try { return CheckCertificate(leaf, [.. intermediateCertificates], result, cancellationToken); }
             catch (Exception error) when (error is CryptographicException or AsnContentException)
             {
                 return result with { Problem = EuQualificationProblem.Unclear, Message = "A part of the certificate is damaged." };
             }
     }
 
-    private EuQualification CheckCertificate(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, EuQualification result)
+    private EuQualification CheckCertificate(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, EuQualification result,
+        CancellationToken cancellationToken)
     {
         var time = result.Time;
         string? country = ReadCountry(leaf.IssuerName);
-        var matches = FindServices(leaf, intermediates, out bool isUnclear);
+        var matches = FindServices(leaf, intermediates, cancellationToken, out bool isUnclear);
         // An authority can be in the lists of two countries. Its own country decides.
         if (matches.Any(match => match.List.Territory == country)) matches.RemoveAll(match => match.List.Territory != country);
+        // So another country's list does not replace it.
+        else if (country is not null && countries.TryGetValue(country, out var own) && !CanUse(Refresh(own))) return ExplainNoMatch(result, country);
         if (matches.Count == 0)
             return isUnclear
                 ? result with { Problem = EuQualificationProblem.Unclear, Message = "It is not clear whether a listed service issued the certificate, because this platform cannot check every possible issuer." }
                 : ExplainNoMatch(result, country);
 
+        // A closed list says nothing, but another country can have taken over the service.
+        if (matches.All(match => IsClosed(match.List, time))) return Closed(result, matches[0].List);
+        matches.RemoveAll(match => IsClosed(match.List, time));
         // Name a service that was in the list at this time.
         var listed = matches.FirstOrDefault(match => QualificationRules.StateAt(match.Service, time) is not null) ?? matches[0];
         var state = QualificationRules.StateAt(listed.Service, time);
@@ -203,7 +218,6 @@ public sealed class EuTrustedLists
             ServiceName = listed.Service.Name,
             ServiceStatus = state?.Status
         };
-        if (matches.Any(match => IsClosed(match.List, time))) return Closed(result, listed.List);
         var decision = QualificationRules.Decide(new CertificateFacts(leaf), [.. matches.Select(match => match.Service).Distinct()], time);
         return result with
         {
@@ -226,6 +240,13 @@ public sealed class EuTrustedLists
         {
             var list = Refresh(known);
             if (IsClosed(list, result.Time)) return Closed(result, list);
+            if (CanUse(list) && incomplete.Contains(list.Territory))
+                return result with
+                {
+                    List = list,
+                    Problem = EuQualificationProblem.Unclear,
+                    Message = $"The list for {country} names a service whose certificate this platform cannot read."
+                };
             return CanUse(list)
                 ? result with
                 {
@@ -233,6 +254,7 @@ public sealed class EuTrustedLists
                     Status = EuQualificationStatus.NotQualified,
                     Problem = EuQualificationProblem.ServiceNotListed,
                     Message = $"The list for {country} does not name the service that issued the certificate." +
+                              " If there are authorities in between, their certificates are needed too." +
                               (gaps.Length > 0 ? $" These lists cannot be used: {gaps}." : "")
                 }
                 : result with { List = list, Problem = EuQualificationProblem.ListUnavailable, Message = $"The list for {country} cannot be used. {list.Message}" };
@@ -269,7 +291,8 @@ public sealed class EuTrustedLists
     private bool CanUse(EuTrustedListInfo info) => info.Status == EuTrustedListStatus.Verified || (info.Status == EuTrustedListStatus.Expired && acceptsExpired);
 
     /// <summary>Finds the listed services whose key leads to the certificate.</summary>
-    private List<ListedService> FindServices(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, out bool isUnclear)
+    private List<ListedService> FindServices(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, CancellationToken cancellationToken,
+        out bool isUnclear)
     {
         isUnclear = false;
         var result = new List<ListedService>();
@@ -279,7 +302,7 @@ public sealed class EuTrustedLists
         if (groups.Count > MaximumIssuers) isUnclear = true;
         foreach (var group in groups.Take(MaximumIssuers))
         {
-            bool? isIssuer = group.Key == ownKey ? true : LeadsTo(leaf, intermediates, group.First().Identity);
+            bool? isIssuer = group.Key == ownKey ? true : LeadsTo(leaf, intermediates, group.First().Identity, cancellationToken);
             if (isIssuer == true) result.AddRange(group);
             else if (isIssuer is null) isUnclear = true;
         }
@@ -313,7 +336,8 @@ public sealed class EuTrustedLists
 
     /// <summary>Whether a chain of correct signatures leads from the certificate to the service. Expiry is a matter of trust, not of the lists.
     /// Null means that this could not be found out.</summary>
-    private static bool? LeadsTo(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, ServiceIdentity service)
+    private static bool? LeadsTo(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, ServiceIdentity service,
+        CancellationToken cancellationToken)
     {
         var offered = new List<(X509Certificate2 Certificate, string Name, string Issuer, string Key)>();
         try
@@ -336,6 +360,7 @@ public sealed class EuTrustedLists
             {
                 foreach (var next in offered)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (next.Name != issuer || visited.Contains(next.Key)) continue;
                     if (++steps > MaximumPathSteps || chains == MaximumChains)
                     {

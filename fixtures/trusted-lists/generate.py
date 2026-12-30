@@ -69,6 +69,12 @@ class Party:
         return asn1_x509.Certificate.load(self.der()), keys.PrivateKeyInfo.load(private)
 
 
+class Unreadable:
+    """Has bytes in place of a certificate."""
+    def der(self):
+        return b"not a certificate"
+
+
 class Statement(core.Sequence):
     _fields = [("id", core.ObjectIdentifier), ("info", core.SequenceOf, {"spec": core.SequenceOf, "optional": True})]
 
@@ -410,6 +416,10 @@ def main():
     careless = {kind: Party(f"Invented {kind} CA", root, authority=True) for kind in damaged}
     for kind, issuer in careless.items():
         case(f"rule with {kind}", issuer)
+    # Several lists name this authority: XA, the closed XE and XC, which has the wrong signer.
+    shared, absent = Party("Invented Shared CA", country="ZZ", authority=True), Party("Invented Guest CA", country="XC", authority=True)
+    case("service in several lists", shared, stated)
+    case("list XC with a service in XA", absent, stated)
     case("critical statements", full, stated, critical=True)
     case("below an authority with an unknown limit", limited, stated)
     case("unknown status", odd, stated)
@@ -437,6 +447,8 @@ def main():
              ("CA/QC", "Invented New Service", moved, [("granted", datetime.datetime(2026, 7, 1), ALL, [])]),
              ("CA/QC", "Invented Earlier Service", moved, [("granted", NEW, ALL, [])]),
              *(("CA/QC", f"Invented {kind} CA", issuer, [("granted", NEW, ALL, [(["QCStatement", "QCForESig"], damaged[kind])])]) for kind, issuer in careless.items()),
+             ("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])]),
+             ("CA/QC", "Invented Guest CA", absent, [("granted", NEW, ALL, [])]),
              ("CA/PKC", "Not a qualified service", unlisted, [("recognisedatnationallevel", NEW, [], [])]),
              ("TSA/QTST", "Invented Timestamps", stamps, [("granted", NEW, [], [])]),
              ("TSA/QTST", "Invented Withdrawn Timestamps", old_stamps, [("withdrawn", datetime.datetime(2025, 6, 1), [], []), ("granted", NEW, [], [])]))
@@ -451,7 +463,10 @@ def main():
         others[territory] = case(f"list {territory}", authority, stated, country=territory)
         listed = trusted_list(territory, 1, **options)
         services(listed, ("CA/QC", "Invented CA", authority, states[:1] if territory != "XF" else [("granted", NEW, ALL, [])]),
-                 *([("TSA/QTST", "Invented Closed Timestamps", closed_stamps, [("granted", NEW, [], [])])] if territory == "XE" else []))
+                 *([("TSA/QTST", "Invented Closed Timestamps", closed_stamps, [("granted", NEW, [], [])]),
+                    ("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])]),
+                    ("CA/QC", "Invented Unreadable CA", Unreadable(), [("granted", NEW, ALL, [])])] if territory == "XE" else []),
+                 *([("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])])] if territory == "XC" else []))
         if territory == "XF":
             next(listed.iter(f"{{{TSL}}}StatusStartingTime")).text = "yesterday"
         if territory != "XG":

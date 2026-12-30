@@ -81,6 +81,11 @@ internal static class TrustedListChecks
                 var wrong = Open([.. Without("XA.xml"), new("time", Encoding.UTF8.GetBytes(text.Replace(issued, time + "</ListIssueDateTime>")))]);
                 Require(wrong.Lists[1].Status == EuTrustedListStatus.Missing && wrong.UnusedFiles.ContainsKey("time"), $"time {time}");
             }
+            // Following a reference takes time, so a forged list must not have many.
+            var references = new StringBuilder();
+            for (int i = 0; i < 50_000; i++) references.Append("<ds:Reference URI=\"#properties\"/>");
+            Require(Open([.. Without("XA.xml"), new("many", Encoding.UTF8.GetBytes(text.Replace("</ds:SignedInfo>", references + "</ds:SignedInfo>")))]).Lists[1] is
+                { Status: EuTrustedListStatus.InvalidSignature, Message: "The signature has too many references." }, "many references");
             // A second signature, or a list without one, does not count.
             int start = text.IndexOf("<ds:Signature ", StringComparison.Ordinal), end = text.IndexOf("</ds:Signature>", StringComparison.Ordinal) + "</ds:Signature>".Length;
             foreach (string wrong in new[] { text.Remove(start, end - start), text.Insert(end, text[start..end]) })
@@ -152,7 +157,7 @@ internal static class TrustedListChecks
                         (answer.Message is null) == (answer.Problem is null), $"{line}: {answer}");
                 compared++;
             }
-            Require(compared == certificates.Count - 8, $"compared {compared}");
+            Require(compared == certificates.Count - 9, $"compared {compared}");
             Require(exceptions.Keys.All(certificates.ContainsKey), "exceptions");
             // Nothing may hide that the answer could be in a list that is missing.
             Require(Check(lists, "not listed").Message!.EndsWith("XB, XC, XD, XF, XG, XH."), "missing lists");
@@ -186,7 +191,11 @@ internal static class TrustedListChecks
             Require(Check(lists, "list XE", Withdrawal).Status == EuQualificationStatus.Qualified && Check(lists, "list XE") is
                 { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable }, "closed list");
             Require(Check(lists, "list XE without the service") is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XE" } &&
-                    Check(lists, "list XE without the service", Withdrawal).Problem == ServiceNotListed, "not in the closed list");
+                    // The platform cannot read the certificate of another service in this list.
+                    Check(lists, "list XE without the service", Withdrawal) is { Status: EuQualificationStatus.NotChecked, Problem: Unclear }, "not in the closed list");
+            Require(Check(lists, "service in several lists") is { Status: EuQualificationStatus.Qualified, List.Territory: "XA" }, "a closed list and a current one");
+            Require(Check(lists, "list XC with a service in XA") is
+                { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XC" }, "the list of the own country is missing");
             Require(lists.CheckCertificate(certificates["below a listed service"], [], Now).Problem == ServiceNotListed, "missing certificate in between");
             // The authority in between has certificates from two issuers, and only one of them is listed.
             foreach (string[] order in new string[][] { ["lower authority", "crossed lower authority"], ["crossed lower authority", "lower authority"] })
@@ -215,6 +224,10 @@ internal static class TrustedListChecks
             // What the platform cannot check is not the same as a missing service.
             var limit = lists.CheckCertificate(certificates["below an authority with an unknown limit"], [certificates["limited authority"]], Now);
             Require(limit is { Status: EuQualificationStatus.NotChecked, Problem: Unclear }, $"unknown limit: {limit}");
+            bool isStopped = false;
+            try { lists.CheckCertificate(certificates["none stated 1"], [], Now, new CancellationToken(true)); }
+            catch (OperationCanceledException) { isStopped = true; }
+            Require(isStopped, "canceled check");
             bool isRefused = false;
             try { lists.CheckCertificate(new byte[] { 1, 2, 3 }, [], Now); }
             catch (ArgumentException) { isRefused = true; }
@@ -239,6 +252,9 @@ internal static class TrustedListChecks
                 Trust: { Status: PdfTrustStatus.Trusted, Chain.Count: 2 },
                 Qualification: { Status: EuQualificationStatus.Qualified, Purpose: EuCertificatePurpose.Signature, HasQualifiedDevice: true, ServiceName: "Invented CA" }
             } good && good.Qualification.Time == Now, "qualified");
+            var outdated = Open(all);
+            Clock(outdated) = new FixedClock(new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero));
+            Require(Sign(outdated, "qualified", at) is { Trust: null, Qualification.Problem: ListUnavailable }, "expired lists");
             // The timestamp is from before the withdrawal. It counts only if the timestamping service was qualified itself.
             Require(Sign(lists, "withdrawn-with-timestamp") is
             {

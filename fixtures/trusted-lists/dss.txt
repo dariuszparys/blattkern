@@ -371,6 +371,8 @@ rule with foreign policies	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 rule with empty purposes	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 rule with no other criteria	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 rule with empty usages	QCERT_FOR_ESIG	QCERT_FOR_ESIG
+service in several lists	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+list XC with a service in XA	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 critical statements	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 below an authority with an unknown limit	NA	NA
 unknown status	CERT_FOR_ESIG	CERT_FOR_ESIG

@@ -60,8 +60,8 @@ public sealed record PdfSignature
 {
     internal PdfSignature() { }
 
-    /// <summary>The full name of the form field, with the names of its parents separated by periods. Null for a
-    /// certification without a field.</summary>
+    /// <summary>The full name of the form field, with the names of its parents separated by periods. A later
+    /// revision can change it. Null for a certification without a field.</summary>
     public string? FieldName { get; internal init; }
 
     /// <summary>Whether this is a signature or a document timestamp.</summary>
@@ -70,7 +70,8 @@ public sealed record PdfSignature
     /// <summary>The signature format from /SubFilter, such as <c>ETSI.CAdES.detached</c>.</summary>
     public string? Format { get; internal init; }
 
-    /// <summary>The changes that the author permits, or null if this signature does not certify the document.</summary>
+    /// <summary>The changes that the author permits, or null if this signature does not certify the document.
+    /// A level that is unusable, or that a later revision replaced, counts as <see cref="PdfCertificationLevel.NoChanges"/>.</summary>
     public PdfCertificationLevel? Certification { get; internal init; }
 
     /// <summary>The signer's name as the signing software wrote it. It is not taken from the certificate.</summary>
@@ -99,7 +100,7 @@ public sealed record PdfSignature
     public long CoveredLength { get; internal init; }
 
     /// <summary>False if the file has content after the signed revision. That content can change what the document shows and
-    /// contains, even though the signature is intact.</summary>
+    /// contains, even though the signature is intact. Also false if <see cref="CoveredLength"/> is zero.</summary>
     public bool CoversWholeDocument { get; internal init; }
 
     /// <summary>The DER-encoded certificate of the signer, or null if the signature does not contain it. Its trust is not

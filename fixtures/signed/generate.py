@@ -11,10 +11,10 @@ import sys
 import tempfile
 from io import BytesIO
 
-from asn1crypto import keys, x509 as asn1_x509
+from asn1crypto import cms as asn1_cms, keys, x509 as asn1_x509
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
 from pyhanko.sign import fields, signers
@@ -61,18 +61,60 @@ def sign(source, who, timestamper=None, password=None, **metadata):
         writer, bytes_reserved=RESERVED * 2).getvalue()
 
 
-def openssl_signed(source, key, work, *options):
+def certify(name, key):
+    """Certificates for different names have the same length, issuer and serial number."""
+    start = datetime.datetime(2026, 1, 1)
+    return (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]))
+            .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test Issuer")])).public_key(key.public_key())
+            .serial_number(7).not_valid_before(start).not_valid_after(start + datetime.timedelta(days=3650))
+            .sign(key, hashes.SHA256())).public_bytes(serialization.Encoding.PEM)
+
+
+def old_attribute(data, key):
+    """Replace the reference to the signer's certificate by its first version, which uses SHA-1, and sign again."""
+    content = asn1_cms.ContentInfo.load(data)
+    signer_info = content["content"]["signer_infos"][0]
+    certificate = content["content"]["certificates"][0].chosen.dump()
+    digest = hashes.Hash(hashes.SHA1())
+    digest.update(certificate)
+    kept = [a for a in signer_info["signed_attrs"] if a["type"].native != "signing_certificate_v2"]
+    # SEQUENCE { SEQUENCE { SEQUENCE { OCTET STRING hash } } }
+    value = bytes.fromhex("301a30183016") + b"\x04\x14" + digest.finalize()
+    old = (bytes.fromhex("060b2a864886f70d010910020c") + b"\x31" + bytes([len(value)]) + value)
+    attributes = asn1_cms.CMSAttributes([*kept, asn1_cms.CMSAttribute.load(b"\x30" + bytes([len(old)]) + old)])
+    signer_info["signed_attrs"] = attributes
+    signer_info["signature"] = key.sign(attributes.untag().dump(), padding.PKCS1v15(), hashes.SHA256())
+    return content.dump(force=True)
+
+
+def damaged_certificate(data):
+    """Put an unreadable certificate in front of the signer's."""
+    start = data.index(asn1_cms.ContentInfo.load(data)["content"]["certificates"][0].chosen.dump())
+    result = bytearray(data[:start] + b"\x30\x00" + data[start:])
+    # The outer sequence, its content, the signed data and the certificates each get two bytes longer.
+    for header in (0, 15, 19, start - 4):
+        assert result[header + 1] == 0x82
+        length = int.from_bytes(result[header + 2:header + 4], "big") + 2
+        result[header + 2:header + 4] = length.to_bytes(2, "big")
+    return bytes(result)
+
+
+def openssl_signed(source, key, work, *options, certificate=None, change=None, entries=b"/Reason (Released)", after=b"",
+                   covers_rest=True, line=0, extra=()):
     """Append a revision by hand and let OpenSSL make the CMS data."""
     size = int(re.findall(rb"/Size (\d+)", source)[-1])
     previous = int(source[source.rindex(b"startxref") + 9:].split()[0])
     marker = b"0" * (RESERVED * 2)
+    if line:
+        marker = b"\n".join(marker[i:i + line] for i in range(0, len(marker), line))
     body, offsets = source, []
     objects = [
         (1, re.search(rb"1 0 obj\n(<<.*?>>)\nendobj", source, re.S)[1][:-2] +
             b"/AcroForm << /Fields [%d 0 R] /SigFlags 3 >> >>" % size),
         (size, b"<< /FT /Sig /T (Approval) /V %d 0 R >>" % (size + 1)),
-        (size + 1, b"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /Reason (Released) "
-                   b"/ByteRange [0 0000000 0000000 0000000] /Contents <" + marker + b"> >>"),
+        (size + 1, b"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached " + entries + b" "
+                   b"/ByteRange [0 0000000 0000000 0000000] /Contents <" + marker + b">" + after + b" >>"),
+        *extra,
     ]
     for number, value in objects:
         offsets.append((number, len(body)))
@@ -80,16 +122,22 @@ def openssl_signed(source, key, work, *options):
     start = len(body)
     rows = b"".join(b"%d 1\n%010d 00000 n \n" % entry for entry in offsets)
     body += (b"xref\n%strailer\n<< /Size %d /Root 1 0 R /Prev %d >>\nstartxref\n%d\n%%%%EOF\n"
-             % (rows, size + 2, previous, start))
+             % (rows, size + 2 + len(extra), previous, start))
     first = body.index(marker) - 1
     second = first + len(marker) + 2
-    body = body.replace(b"[0 0000000 0000000 0000000]", b"[0 %07d %07d %07d]" % (first, second, len(body) - second))
-    (work / "content").write_bytes(body[:first] + body[second:])
-    (work / "key.pem").write_bytes(private_bytes(key, serialization.Encoding.PEM))
-    (work / "cert.pem").write_bytes(identity("Test OpenSSL", key).public_bytes(serialization.Encoding.PEM))
+    end = len(body) if covers_rest else second
+    body = body.replace(b"[0 0000000 0000000 0000000]", b"[0 %07d %07d %07d]" % (first, second, end - second))
+    (work / "content").write_bytes(body[:first] + body[second:end])
+    (work / "key.pem").write_bytes(key if isinstance(key, bytes) else private_bytes(key, serialization.Encoding.PEM))
+    (work / "cert.pem").write_bytes(certificate or identity("Test OpenSSL", key).public_bytes(serialization.Encoding.PEM))
     cms = subprocess.run(["openssl", "cms", "-sign", "-binary", "-md", "sha256", "-outform", "DER", "-in", work / "content",
                           "-signer", work / "cert.pem", "-inkey", work / "key.pem", *options], check=True, capture_output=True).stdout
-    return body[:first + 1] + cms.hex().encode().ljust(len(marker), b"0") + body[second - 1:]
+    if change:
+        cms = change(cms)
+    digits = cms.hex().encode().ljust(RESERVED * 2, b"0")
+    if line:
+        digits = b"\n".join(digits[i:i + line] for i in range(0, len(digits), line))
+    return body[:first + 1] + digits + body[second - 1:]
 
 
 def main():
@@ -110,7 +158,32 @@ def main():
         (work / "plain.pdf").write_bytes(plain)
         encrypted = subprocess.run(["qpdf", "--object-streams=generate", work / "plain.pdf", "--encrypt", "", "owner", "256", "--",
                                     "-"], check=True, capture_output=True).stdout
+        original, impostor = (certify(name, rsa_key) for name in ("Test Original", "Test Impostor"))
+
+        def swap(data):
+            der = [x509.load_pem_x509_certificate(pem).public_bytes(serialization.Encoding.DER) for pem in (original, impostor)]
+            assert data.count(der[0]) == 1 and len(der[0]) == len(der[1])
+            return data.replace(*der)
+
+        # Only OpenSSL makes a certificate whose key is restricted to RSA-PSS.
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa-pss", "-pkeyopt", "rsa_keygen_bits:2048", "-nodes", "-sha256",
+                        "-sigopt", "rsa_pss_saltlen:32", "-subj", "/CN=Test OpenSSL", "-days", "3650", "-set_serial", "7",
+                        "-keyout", work / "pss-key.pem", "-out", work / "pss-cert.pem"], check=True, capture_output=True)
         files = {
+            "openssl-extra-certificate": openssl_signed(plain, rsa_key, work, "-keyid", change=damaged_certificate),
+            # Objects 12 and 13 follow the field and the signature. The signature value is broken into lines.
+            "openssl-indirect-values": openssl_signed(
+                plain, rsa_key, work, line=64, entries=b"/Reason 12 0 R /Reference [13 0 R]",
+                extra=[(12, b"(Released)"), (13, b"<< /Type /SigRef /TransformMethod /DocMDP /TransformParams << /P 1 >> >>")]),
+            "openssl-short-range": openssl_signed(plain, rsa_key, work, entries=b"", after=b" /Reason (Released)", covers_rest=False),
+            "openssl-pss-key": openssl_signed(plain, (work / "pss-key.pem").read_bytes(), work, "-keyopt", "rsa_pss_saltlen:32",
+                                              certificate=(work / "pss-cert.pem").read_bytes()),
+            "openssl-cades": openssl_signed(plain, rsa_key, work, "-cades", certificate=original),
+            "openssl-cades-swapped": openssl_signed(plain, rsa_key, work, "-cades", certificate=original, change=swap),
+            "openssl-old-cades": openssl_signed(plain, rsa_key, work, "-cades", certificate=original,
+                                                change=lambda data: old_attribute(data, rsa_key)),
+            "openssl-old-cades-swapped": openssl_signed(plain, rsa_key, work, "-cades", certificate=original,
+                                                        change=lambda data: swap(old_attribute(data, rsa_key))),
             "rsa": approved,
             "ecdsa-timestamp": sign(plain, second, stamper, **pades),
             "sha-512": sign(plain, person, **{**pades, "md_algorithm": "sha512"}),

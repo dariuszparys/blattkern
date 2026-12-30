@@ -89,8 +89,6 @@ internal static class FuzzTarget
                     Stage(3, tally, () => pdf.ReadAttachment(file.Handle));
                 }
 
-            Stage(13, tally, () => pdf.ReadSignatures());
-
             IReadOnlyList<PdfFigureAttachments>? figures = null;
             if (Stage(12, tally, () => figures = pdf.ListFigureAttachments()) == 0)
                 foreach (var file in figures!.SelectMany(figure => figure.Attachments).DistinctBy(file => file.Handle).Take(FilesPerCase))
@@ -100,6 +98,8 @@ internal static class FuzzTarget
                         throw new FuzzDefect(Stages[12], "different handles", $"sources and handles disagree for {file.DisplayName}");
                     Stage(3, tally, () => pdf.ReadAttachment(file.Handle));
                 }
+
+            Stage(13, tally, () => pdf.ReadSignatures());
         }
     }
 

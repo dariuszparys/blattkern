@@ -14,6 +14,7 @@ internal sealed class CmsVerifier
     private const string DigestAttribute = "1.2.840.113549.1.9.4";
     private const string SigningTimeAttribute = "1.2.840.113549.1.9.5";
     private const string TimestampAttribute = "1.2.840.113549.1.9.16.2.14";
+    private const string OldCertificateAttribute = "1.2.840.113549.1.9.16.2.12";
     private const string CertificateAttribute = "1.2.840.113549.1.9.16.2.47";
     private const string RsaKey = "1.2.840.113549.1.1.1";
     private const string RsaPss = "1.2.840.113549.1.1.10";
@@ -100,9 +101,7 @@ internal sealed class CmsVerifier
         var attributes = signedAttributes is { } raw ? ReadAttributes(raw, Tag0) : null;
         if (attributes?.GetValueOrDefault(SigningTimeAttribute) is { } claimed) SigningTime = ReadTime(claimed);
         if (timestamp && contentType == TimestampType && embedded is not null) ReadTimestampTime(embedded);
-        if (!timestamp && signer.HasData && signer.PeekTag().HasSameClassAndValue(Tag1) &&
-            ReadAttributes(signer.ReadEncodedValue(), Tag1).GetValueOrDefault(TimestampAttribute) is { } token)
-            SignatureTimestamp = Verify(token, hash => CryptographicOperations.HashData(hash, signature), timestamp: true).ToTimestamp();
+        if (!timestamp && signer.HasData) ReadSignatureTimestamp(signer, signature);
 
         var digestHash = Hash(digestAlgorithm);
         byte[] digest;
@@ -134,7 +133,8 @@ internal sealed class CmsVerifier
             throw new InvalidException(timestamp ? "The content of the timestamp was changed." : "The signed content was changed.");
         // A different hash is conclusive even if the signature itself cannot be checked.
         var certificateBytes = RequireSigner();
-        if (attributes.GetValueOrDefault(CertificateAttribute) is { } named) CheckCertificate(named, certificateBytes.Span);
+        if (attributes.GetValueOrDefault(CertificateAttribute) is { } named) CheckCertificate(named, certificateBytes.Span, HashAlgorithmName.SHA256);
+        if (attributes.GetValueOrDefault(OldCertificateAttribute) is { } old) CheckCertificate(old, certificateBytes.Span, HashAlgorithmName.SHA1);
 
         // The signature covers the attributes as an ordinary set in DER order. Some signers keep their own order.
         byte[] stored = signedAttributes!.Value.ToArray();
@@ -142,6 +142,24 @@ internal sealed class CmsVerifier
         if (!VerifyHash(certificateBytes, signatureAlgorithm, parameters, digestHash, stored, null, signature) &&
             !VerifyHash(certificateBytes, signatureAlgorithm, parameters, digestHash, Sort(stored), null, signature))
             throw Mismatch();
+    }
+
+    /// <summary>The timestamp is outside the signature, so damage around it says nothing about the signature.</summary>
+    private void ReadSignatureTimestamp(AsnReader signer, byte[] signature)
+    {
+        try
+        {
+            if (signer.PeekTag().HasSameClassAndValue(Tag1) &&
+                ReadAttributes(signer.ReadEncodedValue(), Tag1).GetValueOrDefault(TimestampAttribute) is { } token)
+                SignatureTimestamp = Verify(token, hash => CryptographicOperations.HashData(hash, signature), timestamp: true).ToTimestamp();
+        }
+        catch (Exception error) when (error is AsnContentException or InvalidException)
+        {
+            SignatureTimestamp = new PdfSignatureTimestamp
+            {
+                Integrity = PdfSignatureIntegrity.Invalid, IntegrityMessage = "The unsigned part of the signature, where a timestamp is stored, is damaged."
+            };
+        }
     }
 
     private ReadOnlyMemory<byte> RequireSigner() =>
@@ -191,7 +209,7 @@ internal sealed class CmsVerifier
             if (!values.HasData) continue;
             var value = values.ReadEncodedValue();
             bool repeated = !result.TryAdd(name, value) || values.HasData;
-            if (repeated && (name is ContentTypeAttribute or DigestAttribute or CertificateAttribute))
+            if (repeated && (name is ContentTypeAttribute or DigestAttribute or CertificateAttribute or OldCertificateAttribute))
                 throw new InvalidException("The signature repeats an attribute that must be unique.");
         }
         return result;
@@ -211,33 +229,41 @@ internal sealed class CmsVerifier
         if (signer.PeekTag().HasSameClassAndValue(Tag0))
         {
             byte[] keyId = signer.ReadOctetString(Tag0);
-            foreach (var certificate in Certificates)
+            return Find(certificate =>
             {
                 using var loaded = X509CertificateLoader.LoadCertificate(certificate.Span);
-                if (loaded.Extensions.OfType<X509SubjectKeyIdentifierExtension>().FirstOrDefault() is { } id &&
-                    id.SubjectKeyIdentifierBytes.Span.SequenceEqual(keyId)) return certificate;
-            }
-            return null;
+                return loaded.Extensions.OfType<X509SubjectKeyIdentifierExtension>().FirstOrDefault() is { } id &&
+                       id.SubjectKeyIdentifierBytes.Span.SequenceEqual(keyId);
+            });
         }
         var identifier = signer.ReadSequence();
         var issuer = identifier.ReadEncodedValue();
         var serial = identifier.ReadIntegerBytes();
-        foreach (var certificate in Certificates)
+        return Find(certificate =>
         {
             var fields = new AsnReader(certificate, AsnEncodingRules.BER).ReadSequence().ReadSequence();
             if (fields.PeekTag().HasSameClassAndValue(Tag0)) fields.ReadEncodedValue();
-            if (!fields.ReadIntegerBytes().Span.SequenceEqual(serial.Span)) continue;
+            if (!fields.ReadIntegerBytes().Span.SequenceEqual(serial.Span)) return false;
             fields.ReadEncodedValue();
-            if (fields.ReadEncodedValue().Span.SequenceEqual(issuer.Span)) return certificate;
+            return fields.ReadEncodedValue().Span.SequenceEqual(issuer.Span);
+        });
+
+        // An unreadable certificate of someone else must not prevent the check.
+        ReadOnlyMemory<byte>? Find(Func<ReadOnlyMemory<byte>, bool> matches)
+        {
+            foreach (var certificate in Certificates)
+                try { if (matches(certificate)) return certificate; }
+                catch (Exception error) when (error is AsnContentException or CryptographicException) { }
+            return null;
         }
-        return null;
     }
 
-    private static void CheckCertificate(ReadOnlyMemory<byte> attribute, ReadOnlySpan<byte> certificate)
+    private static void CheckCertificate(ReadOnlyMemory<byte> attribute, ReadOnlySpan<byte> certificate, HashAlgorithmName hash)
     {
-        // ESSCertIDv2, RFC 5035. The first entry names the signer's certificate.
+        // ESSCertID and ESSCertIDv2, RFC 5035. The first entry names the signer's certificate. The old form fixes SHA-1,
+        // which is still enough here: another certificate would need the same hash as an existing one.
         var id = new AsnReader(attribute, AsnEncodingRules.BER).ReadSequence().ReadSequence().ReadSequence();
-        var hash = id.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence) ? Hash(ReadAlgorithm(id, out _)) : HashAlgorithmName.SHA256;
+        if (id.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence)) hash = Hash(ReadAlgorithm(id, out _));
         if (!id.ReadOctetString().AsSpan().SequenceEqual(CryptographicOperations.HashData(hash, certificate)))
             throw new InvalidException("The signature names a different certificate.");
     }
@@ -285,10 +311,14 @@ internal sealed class CmsVerifier
 
         if (algorithm.StartsWith("1.2.840.10045.", StringComparison.Ordinal))
         {
-            using var ec = loaded.GetECDsaPublicKey() ?? throw Mismatch();
+            if (loaded.PublicKey.Oid.Value != EcKey) throw Mismatch();
+            using var ec = loaded.GetECDsaPublicKey() ?? throw new CryptographicException();
             return ec.VerifyHash(signedHash, signature, DSASignatureFormat.Rfc3279DerSequence);
         }
-        using var rsa = loaded.GetRSAPublicKey() ?? throw Mismatch();
+        // A certificate can restrict its RSA key to PSS. .NET returns no key object for that identifier.
+        if (loaded.PublicKey.Oid.Value is not (RsaKey or RsaPss)) throw Mismatch();
+        using var rsa = RSA.Create();
+        rsa.ImportRSAPublicKey(loaded.PublicKey.EncodedKeyValue.RawData, out _);
         if (rsa.KeySize is < 1024 or > 16384) throw new UnsupportedException($"An RSA key of {rsa.KeySize} bits is not supported.");
         return rsa.VerifyHash(signedHash, signature, hash, algorithm == RsaPss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1);
     }

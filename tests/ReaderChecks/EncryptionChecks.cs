@@ -101,6 +101,22 @@ internal static class EncryptionChecks
         using (var document = PdfDocument.OpenReadOnly(Encoding.Latin1.GetBytes(emptyId)))
             if (document.ListAttachments().Count != 1) throw new InvalidDataException("An empty file ID was not accepted.");
 
+        // This key was derived without an ID by an independent implementation of algorithms 2 and 5.
+        const string withoutId = """
+            << /Filter /Standard /V 2 /R 3 /Length 128 /P -4
+            /O <000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f>
+            /U <1fb6dd5f031c4b074e60e2349727007f00000000000000000000000000000000> >>
+            """;
+        string[] objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 0 /Kids [] >>", withoutId];
+        foreach (string trailer in new[] { "", " /ID []" })
+        {
+            byte[] bytes = TestPdfFile.Build(objects, "/Encrypt 3 0 R" + trailer, "1.7");
+            using (var document = PdfDocument.OpenReadOnly(bytes))
+                if (!document.IsEncrypted) throw new InvalidDataException("A file keyed without an ID was not accepted.");
+            Refuses(trailer.Length == 0 ? PdfProtectionReason.IncorrectPassword : PdfProtectionReason.UnsupportedEncryption,
+                () => PdfDocument.OpenReadOnly(bytes, "wrong").Dispose());
+        }
+
         // The permission flags are 32 bits. Some producers write them unsigned.
         string signed = Encoding.Latin1.GetString(load("rc4-40"));
         int start = signed.IndexOf("/Encrypt ", StringComparison.Ordinal) + 9;

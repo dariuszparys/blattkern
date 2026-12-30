@@ -43,7 +43,7 @@ A *qualified electronic signature* or *seal* also needs a key in a qualified dev
 | `NotQualified` | No list names the service, it had lost its status, or the certificate is not a qualified one. `Problem` tells which. |
 | `NotChecked` | The lists cannot answer. `Problem` is `ListUnavailable` if the list of the country is missing, expired or not verified, and `Unclear` if the list and the certificate contradict each other. |
 
-The time is that of a timestamp from a qualified service, otherwise the current time, or `PdfTrustOptions.Time`.
+The time is that of a timestamp from a qualified service or from one that your `PdfTrustOptions` trust, otherwise the current time, or `PdfTrustOptions.Time`.
 
 ## Work offline and repeat a check
 

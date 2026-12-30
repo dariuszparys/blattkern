@@ -364,6 +364,9 @@ withdrawn later	CERT_FOR_ESIG	QCERT_FOR_ESIG_QSCD
 issued after withdrawal	CERT_FOR_ESIG	CERT_FOR_ESIG
 two services	NA	QCERT_FOR_ESIG_QSCD
 line break in the name	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+moved service	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+critical statements	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+below an authority with an unknown limit	NA	NA
 unknown status	CERT_FOR_ESIG	CERT_FOR_ESIG
 early supervision ended	QCERT_FOR_ESIG	CERT_FOR_ESIG
 not listed	CERT_FOR_ESIG	CERT_FOR_ESIG
@@ -380,3 +383,4 @@ list XG	NA	NA
 list XH	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 lower authority	CERT_FOR_UNKNOWN	CERT_FOR_UNKNOWN
 renewed lower authority	CERT_FOR_UNKNOWN	CERT_FOR_UNKNOWN
+limited authority	CERT_FOR_UNKNOWN	CERT_FOR_UNKNOWN

@@ -123,7 +123,8 @@ jobs:
 
           \`\`\`sh
           dotnet add package Blattkern --version $version
+          dotnet add package Blattkern.TrustedLists --version $version # only for the EU trusted lists
           \`\`\`
 
-          [API examples and supported inputs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/src/Blattkern/README.md) · [NuGet package](https://www.nuget.org/packages/Blattkern/$version)
+          [API examples and supported inputs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/src/Blattkern/README.md) · [NuGet package](https://www.nuget.org/packages/Blattkern/$version) · [NuGet package for the EU trusted lists](https://www.nuget.org/packages/Blattkern.TrustedLists/$version)
           EOF

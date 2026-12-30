@@ -187,6 +187,11 @@ internal static class TrustedListChecks
                     "renewed authority");
             // Certificates that do not belong here change nothing.
             Require(lists.CheckCertificate(certificates["none stated 1"], [certificates["lower authority"], new byte[] { 1 }], Now).Status == EuQualificationStatus.Qualified, "noise");
+            Require(Check(lists, "moved service") is { Status: EuQualificationStatus.Qualified, ServiceName: "Invented New Service" } &&
+                    Check(lists, "moved service", Withdrawal) is { Status: EuQualificationStatus.Qualified, ServiceName: "Invented Earlier Service", ServiceStatus: "granted" }, "moved service");
+            // What the platform cannot check is not the same as a missing service.
+            var limit = lists.CheckCertificate(certificates["below an authority with an unknown limit"], [certificates["limited authority"]], Now);
+            Require(limit is { Status: EuQualificationStatus.NotChecked, Problem: Unclear }, $"unknown limit: {limit}");
             bool isRefused = false;
             try { lists.CheckCertificate(new byte[] { 1, 2, 3 }, [], Now); }
             catch (ArgumentException) { isRefused = true; }
@@ -226,6 +231,17 @@ internal static class TrustedListChecks
             {
                 Trust: { TimeSource: PdfTrustTimeSource.CurrentTime, Timestamp.Status: PdfTrustStatus.NotTrusted }, Qualification.Problem: ServiceNotQualified
             }, "timestamp from an unlisted service");
+            // The closed list has no news about its services after 1 November 2026.
+            Require(Sign(lists, "timestamp-before-closing").Trust is { TimeSource: PdfTrustTimeSource.Timestamp } &&
+                    Sign(lists, "timestamp-from-closed-list").Trust is { TimeSource: PdfTrustTimeSource.CurrentTime, Timestamp.Status: PdfTrustStatus.NotTrusted }, "closed list");
+            // The document holds another certificate of the authority than the list, with the same name and key.
+            Require(Sign(lists, "renewed-authority", at) is
+            {
+                Trust: { Status: PdfTrustStatus.Trusted, Chain.Count: 2 }, Qualification.Status: EuQualificationStatus.Qualified
+            }, "renewed certificate of an authority");
+            // At this time, the platform prefers the certificate in the document, because the listed one has expired. The answer names the right reason.
+            Require(Sign(lists, "renewed-authority", new PdfTrustOptions { Time = new DateTimeOffset(2056, 6, 1, 0, 0, 0, TimeSpan.Zero) }).Trust is
+                { Status: PdfTrustStatus.NotTrusted, Problem: PdfTrustProblem.NotValidAtTime }, "expired certificate of an authority");
             Require(Sign(lists, "not-listed", at) is
             {
                 Trust: { Status: PdfTrustStatus.NotTrusted },
@@ -302,6 +318,8 @@ internal static class TrustedListChecks
             server.Requests.Clear();
             var some = await EuTrustedListDownload.RunAsync(client, ["xa", "ZZ"], options, start);
             Require(server.Requests.Order().SequenceEqual(["EU-next.xml", "EU.xml", "XA.xml"]) && some.Failures.Single().Territory == "ZZ", "chosen countries");
+            // The lists call Greece EL.
+            Require((await EuTrustedListDownload.RunAsync(client, ["GR"], options, start)).Failures.Single().Territory == "EL", "Greece");
             // Without the right certificate, no address in the list counts except issues on the same server.
             server.Requests.Clear();
             var foreign = await EuTrustedListDownload.RunAsync(client, null, new EuTrustedListOptions { Time = Now }, start);

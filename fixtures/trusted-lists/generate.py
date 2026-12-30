@@ -44,7 +44,7 @@ POLICY = "2.25.4000."
 
 class Party:
     def __init__(self, name, issuer=None, country="XA", start=START, end=END, authority=False, extensions=(), key=None, organization="Invented Trust Company",
-                 key_usage=None, issuer_key_id=True):
+                 key_usage=None, issuer_key_id=True, critical=False):
         self.key = key or ec.generate_private_key(ec.SECP256R1())
         self.name = x509.Name([x509.NameAttribute(NameOID.COUNTRY_NAME, country), x509.NameAttribute(NameOID.ORGANIZATION_NAME, organization),
                                x509.NameAttribute(NameOID.COMMON_NAME, name)])
@@ -58,7 +58,7 @@ class Party:
         if issuer_key_id:
             builder = builder.add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(by.key.public_key()), False)
         for extension in extensions:
-            builder = builder.add_extension(extension, isinstance(extension, x509.ExtendedKeyUsage))
+            builder = builder.add_extension(extension, critical or isinstance(extension, x509.ExtendedKeyUsage))
         self.certificate = builder.sign(by.key, hashes.SHA256())
 
     def der(self):
@@ -343,16 +343,23 @@ def main():
     stopped = Party("Invented Stopped CA", root, authority=True)
     revoked = Party("Invented Revoked CA", root, authority=True)
     unlisted = Party("Invented Unlisted CA", root, authority=True)
+    moved = Party("Invented Moved CA", root, authority=True)
+    # Another certificate for the same name and key, as after a renewal.
+    reissued = Party("Invented CA", root, authority=True, key=full.key, start=datetime.datetime(2024, 1, 1), end=datetime.datetime(2060, 1, 1))
     below = Party("Invented Lower CA", full, authority=True)
+    # It has a critical extension that no platform knows.
+    limited = Party("Invented Limited CA", full, authority=True, critical=True, extensions=[x509.UnrecognizedExtension(x509.ObjectIdentifier(POLICY + "99"), b"\5\0")])
     # The same name with another key.
     renewed = Party("Invented Lower CA", full, authority=True)
-    # A listed service for certificates that also issued a certificate for timestamps.
     broken_name = Party("Invented\nBroken CA", root, authority=True)
+    # A listed service for certificates also issued this certificate for timestamps.
     foreign_stamps = Party("Unlisted Timestamps", only_signatures, key=rsa.generate_private_key(65537, 2048),
                            extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
     stamps = Party("Invented Timestamps", root, key=rsa.generate_private_key(65537, 2048), extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
     old_stamps = Party("Invented Withdrawn Timestamps", root, key=rsa.generate_private_key(65537, 2048),
                        extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
+    closed_stamps = Party("Invented Closed Timestamps", root, key=rsa.generate_private_key(65537, 2048),
+                          extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
 
     combinations = [(qualified, types) for qualified in (True, False) for types in ((), (1,), (2,), (3,), (1, 2), (1, 3), (2, 3), (1, 2, 3))]
     for number, qualifiers in enumerate(sets):
@@ -386,6 +393,9 @@ def main():
     case("issued after withdrawal", withdrawn, stated, start=datetime.datetime(2026, 7, 1))
     case("two services", twice, stated)
     case("line break in the name", broken_name, stated)
+    case("moved service", moved, stated)
+    case("critical statements", full, stated, critical=True)
+    case("below an authority with an unknown limit", limited, stated)
     case("unknown status", odd, stated)
     case("early supervision ended", stopped, statements(True), start=early)
     case("not listed", unlisted, stated)
@@ -408,6 +418,8 @@ def main():
              ("CA/QC", "Invented Stopped CA", stopped, [("granted", NEW, ALL, []), ("supervisionceased", OLD, [], [])]),
              ("CA/QC", "Invented Revoked CA", revoked, [("supervisionrevoked", NEW, ALL, []), ("undersupervision", OLD, [], [])]),
              ("CA/QC", "Invented Broken CA", broken_name, [("granted", NEW, ALL, [])]),
+             ("CA/QC", "Invented New Service", moved, [("granted", datetime.datetime(2026, 7, 1), ALL, [])]),
+             ("CA/QC", "Invented Earlier Service", moved, [("granted", NEW, ALL, [])]),
              ("CA/PKC", "Not a qualified service", unlisted, [("recognisedatnationallevel", NEW, [], [])]),
              ("TSA/QTST", "Invented Timestamps", stamps, [("granted", NEW, [], [])]),
              ("TSA/QTST", "Invented Withdrawn Timestamps", old_stamps, [("withdrawn", datetime.datetime(2025, 6, 1), [], []), ("granted", NEW, [], [])]))
@@ -421,7 +433,8 @@ def main():
         authority = Party("Invented CA", country=territory, authority=True)
         others[territory] = case(f"list {territory}", authority, stated, country=territory)
         listed = trusted_list(territory, 1, **options)
-        services(listed, ("CA/QC", "Invented CA", authority, states[:1] if territory != "XF" else [("granted", NEW, ALL, [])]))
+        services(listed, ("CA/QC", "Invented CA", authority, states[:1] if territory != "XF" else [("granted", NEW, ALL, [])]),
+                 *([("TSA/QTST", "Invented Closed Timestamps", closed_stamps, [("granted", NEW, [], [])])] if territory == "XE" else []))
         if territory == "XF":
             next(listed.iter(f"{{{TSL}}}StatusStartingTime")).text = "yesterday"
         if territory != "XG":
@@ -446,7 +459,7 @@ def main():
 
     plain = (ROOT / "encrypted/plain.pdf").read_bytes().replace(b"/Metadata 8 0 R", b" " * 15)
 
-    def sign(party, *included, service=None, chain=()):
+    def sign(party, *included, service=None, chain=(), stamped=SIGNED):
         certificate, key = party.pair()
         store = SimpleCertificateStore()
         for other in included:
@@ -456,7 +469,7 @@ def main():
             stamp_store = SimpleCertificateStore()
             for other in (service, *chain):
                 stamp_store.register(other.pair()[0])
-            stamper = DummyTimeStamper(*service.pair(), certs_to_embed=stamp_store, fixed_dt=SIGNED)
+            stamper = DummyTimeStamper(*service.pair(), certs_to_embed=stamp_store, fixed_dt=stamped)
         return signers.PdfSigner(signers.PdfSignatureMetadata(field_name="Approval", md_algorithm="sha256", subfilter=fields.SigSeedSubFilter.PADES),
                                  signer=signers.SimpleSigner(signing_cert=certificate, signing_key=key, cert_registry=store), timestamper=stamper).sign_pdf(
             IncrementalPdfFileWriter(BytesIO(plain)), bytes_reserved=12000).getvalue()
@@ -467,8 +480,12 @@ def main():
     files["withdrawn-with-timestamp.pdf"] = sign(lost, withdrawn, service=stamps)
     files["withdrawn-with-old-timestamp.pdf"] = sign(lost, withdrawn, service=old_stamps)
     files["withdrawn-with-unlisted-timestamp.pdf"] = sign(lost, withdrawn, service=foreign_stamps, chain=[only_signatures])
+    after_closing = datetime.datetime(2026, 11, 15, 12, tzinfo=UTC)
+    for name, moment_ in (("timestamp-from-closed-list.pdf", after_closing), ("timestamp-before-closing.pdf", SIGNED)):
+        files[name] = sign(lost, withdrawn, service=closed_stamps, stamped=moment_)
+    files["renewed-authority.pdf"] = sign(person, reissued)
     files["not-listed.pdf"] = sign(Party("Test Stranger", unlisted, start=ISSUED, extensions=stated, organization="Test"), unlisted)
-    files["certificates.txt"] = "".join(f"{name}\t{base64.b64encode(party.der()).decode()}\n" for name, party in cases + [("lower authority", below), ("renewed lower authority", renewed)]).encode()
+    files["certificates.txt"] = "".join(f"{name}\t{base64.b64encode(party.der()).decode()}\n" for name, party in cases + [("lower authority", below), ("renewed lower authority", renewed), ("limited authority", limited)]).encode()
     for name, content in files.items():
         (output / name).write_bytes(content)
 

@@ -107,7 +107,8 @@ public sealed class EuTrustedLists
     /// <see cref="PdfSignature.CoversWholeDocument"/> too.</param>
     /// <param name="options">How to check trust. The services in the lists are trusted in addition to the certificates that this names.</param>
     /// <param name="cancellationToken">Cancels the check.</param>
-    /// <remarks>This uses the network only if <see cref="PdfTrustOptions.CheckRevocation"/> is set.</remarks>
+    /// <remarks>If <see cref="PdfTrustOptions.Time"/> is not set, a trusted timestamp gives the time for both answers, also if only
+    /// <paramref name="options"/> make its service trusted. This uses the network only if <see cref="PdfTrustOptions.CheckRevocation"/> is set.</remarks>
     public EuSignatureCheck CheckSignature(PdfSignature signature, PdfTrustOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(signature);
@@ -116,8 +117,9 @@ public sealed class EuTrustedLists
         // The platform needs long to handle thousands of certificates, so offer only those that can matter.
         var issuers = FindIssuers(all.Concat(signature.SignerCertificate is { } own ? [own] : []));
         var trusted = issuers.Where(listed => !listed.Service.IsTimestampService).Select(listed => listed.Identity.Certificate).ToList();
-        // A service for certificates must not vouch for a time, and neither must a timestamping service that had lost its status.
-        var timestamping = issuers.Where(listed => listed.Service.IsTimestampService && IsActiveAt(listed.Service, signature.Timestamp?.Time))
+        // A service for certificates must not vouch for a time, and neither must a timestamping service without the status at that time.
+        var timestamping = issuers.Where(listed => listed.Service.IsTimestampService && signature.Timestamp?.Time is { } stamped &&
+                !IsClosed(listed.List, stamped) && IsActiveAt(listed.Service, stamped))
             .Select(listed => listed.Identity.Certificate).ToList();
         // An unrelated authority leads to the right answer, which is that the signer's is unknown.
         if (trusted.Count == 0 && services.Values.SelectMany(entries => entries).FirstOrDefault(listed => !listed.Service.IsTimestampService) is { } any)
@@ -177,13 +179,17 @@ public sealed class EuTrustedLists
     {
         var time = result.Time;
         string? country = ReadCountry(leaf.IssuerName);
-        var matches = FindServices(leaf, intermediates);
+        var matches = FindServices(leaf, intermediates, out bool isUnclear);
         // An authority can be in the lists of two countries. Its own country decides.
         if (matches.Any(match => match.List.Territory == country)) matches.RemoveAll(match => match.List.Territory != country);
-        if (matches.Count == 0) return ExplainNoMatch(result, country);
+        if (matches.Count == 0)
+            return isUnclear
+                ? result with { Problem = EuQualificationProblem.Unclear, Message = "This platform cannot check whether a listed service issued the certificate." }
+                : ExplainNoMatch(result, country);
 
-        var listed = matches[0];
-        var state = matches.Select(match => QualificationRules.StateAt(match.Service, time)).FirstOrDefault(found => found is not null);
+        // Name a service that was in the list at this time.
+        var listed = matches.FirstOrDefault(match => QualificationRules.StateAt(match.Service, time) is not null) ?? matches[0];
+        var state = QualificationRules.StateAt(listed.Service, time);
         result = result with
         {
             List = listed.List,
@@ -191,8 +197,7 @@ public sealed class EuTrustedLists
             ServiceName = listed.Service.Name,
             ServiceStatus = state?.Status
         };
-        // The United Kingdom's list was closed at the end of 2020 and still shows its services as granted.
-        if (matches.Any(match => match.List.NextUpdate is null && match.List.IssueDate < time))
+        if (matches.Any(match => IsClosed(match.List, time)))
             return result with
             {
                 Problem = EuQualificationProblem.ListUnavailable,
@@ -244,13 +249,18 @@ public sealed class EuTrustedLists
     private bool CanUse(EuTrustedListInfo info) => info.Status == EuTrustedListStatus.Verified || (info.Status == EuTrustedListStatus.Expired && acceptsExpired);
 
     /// <summary>Finds the listed services whose key leads to the certificate.</summary>
-    private List<ListedService> FindServices(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates)
+    private List<ListedService> FindServices(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, out bool isUnclear)
     {
+        isUnclear = false;
         var result = new List<ListedService>();
         string ownKey = TrustedListDocument.IdentityKey(leaf);
         foreach (var group in FindIssuers([leaf.RawDataMemory, .. intermediates], leaf).Where(listed => !listed.Service.IsTimestampService)
                      .GroupBy(listed => listed.Identity.Key).Take(MaximumIssuers))
-            if (group.Key == ownKey || LeadsTo(leaf, intermediates, group.First().Identity)) result.AddRange(group);
+        {
+            bool? isIssuer = group.Key == ownKey ? true : LeadsTo(leaf, intermediates, group.First().Identity);
+            if (isIssuer == true) result.AddRange(group);
+            else if (isIssuer is null) isUnclear = true;
+        }
         return result;
     }
 
@@ -277,11 +287,14 @@ public sealed class EuTrustedLists
         return [.. names.SelectMany(name => services.TryGetValue(name, out var listed) ? listed : [])];
     }
 
-    /// <summary>Whether a chain of correct signatures leads from the certificate to the service. Expiry is a matter of trust, not of the lists.</summary>
-    private static bool LeadsTo(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, ServiceIdentity service)
+    /// <summary>Whether a chain of correct signatures leads from the certificate to the service. Expiry is a matter of trust, not of the lists.
+    /// Null means that the platform cannot tell.</summary>
+    private static bool? LeadsTo(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, ServiceIdentity service)
     {
         const X509ChainStatusFlags tolerated = X509ChainStatusFlags.NotTimeValid | X509ChainStatusFlags.PartialChain | X509ChainStatusFlags.UntrustedRoot |
             X509ChainStatusFlags.HasWeakSignature;
+        // An unknown critical extension of the signer's certificate does not change who issued it. One above can limit what the issuer may do.
+        const X509ChainStatusFlags unsupported = X509ChainStatusFlags.HasNotSupportedCriticalExtension | X509ChainStatusFlags.HasNotSupportedNameConstraint;
         var offered = new X509Certificate2Collection { X509CertificateLoader.LoadCertificate(service.Certificate.Span) };
         var trusted = offered[0];
         try
@@ -310,7 +323,9 @@ public sealed class EuTrustedLists
                     {
                         if (i > 0 && TrustedListDocument.IdentityKey(chain.ChainElements[i].Certificate) == service.Key) return true;
                         var flags = chain.ChainElements[i].ChainElementStatus.Aggregate(X509ChainStatusFlags.NoError, (all, status) => all | status.Status) & ~tolerated;
+                        if (i == 0) flags &= ~X509ChainStatusFlags.HasNotSupportedCriticalExtension;
                         if (flags == X509ChainStatusFlags.NoError) continue;
+                        if ((flags & ~unsupported) == X509ChainStatusFlags.NoError) return null;
                         if ((flags & X509ChainStatusFlags.NotSignatureValid) != 0 && i + 1 < chain.ChainElements.Count) wrongIssuer = chain.ChainElements[i + 1].Certificate.RawData;
                         break;
                     }
@@ -322,24 +337,30 @@ public sealed class EuTrustedLists
                 if (wrongIssuer is null || wrong.Any(known => known.AsSpan().SequenceEqual(wrongIssuer))) return false;
                 wrong.Add(wrongIssuer);
             }
-            return false;
+            return null;
         }
-        catch (PlatformNotSupportedException) { return false; }
+        catch (PlatformNotSupportedException) { return null; }
         finally
         {
             foreach (var certificate in offered) certificate.Dispose();
         }
     }
 
-    private static bool IsActiveAt(TrustedService service, DateTimeOffset? time) => time is { } moment &&
-        QualificationRules.StateAt(service, moment)?.Status is "granted" or "undersupervision" or "supervisionincessation" or "accredited";
+    /// <summary>A closed list, such as that of the United Kingdom, still shows its services as granted, but gets no updates.</summary>
+    private static bool IsClosed(EuTrustedListInfo list, DateTimeOffset time) => list.NextUpdate is null && list.IssueDate < time;
+
+    private static bool IsActiveAt(TrustedService service, DateTimeOffset time) =>
+        QualificationRules.StateAt(service, time)?.Status is "granted" or "undersupervision" or "supervisionincessation" or "accredited";
 
     private static string? ReadCountry(X500DistinguishedName name)
     {
         string? country = name.EnumerateRelativeDistinguishedNames().Where(part => !part.HasMultipleElements && part.GetSingleElementType().Value == "2.5.4.6")
             .Select(part => part.GetSingleElementValue()).FirstOrDefault()?.Trim().ToUpperInvariant();
-        return country switch { "GR" => "EL", "GB" => "UK", _ => country };
+        return country is null ? null : ToTerritory(country);
     }
+
+    /// <summary>The lists use their own codes for two countries.</summary>
+    internal static string ToTerritory(string country) => country.ToUpperInvariant() switch { "GR" => "EL", "GB" => "UK", var other => other };
 
     /// <summary>Follows the changes of the Commission's certificates from the trusted ones to the newest list of trusted lists.</summary>
     private static (TrustedListDocument?, EuTrustedListInfo) FindListOfLists(List<TrustedListDocument> documents, EuTrustedListOptions options, DateTimeOffset time,

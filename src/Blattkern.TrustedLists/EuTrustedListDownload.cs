@@ -62,7 +62,8 @@ public sealed class EuTrustedListDownload
         }
 
         if (lists.Lists is [{ Message: { } reason }]) failures.Add(new EuTrustedListFailure("EU", location, reason));
-        var wanted = lists.Lists.Skip(1).Where(list => territories is null || territories.Contains(list.Territory, StringComparer.OrdinalIgnoreCase)).ToList();
+        var chosen = territories?.Select(EuTrustedLists.ToTerritory).ToHashSet();
+        var wanted = lists.Lists.Skip(1).Where(list => chosen is null || chosen.Contains(list.Territory)).ToList();
         using var gate = new SemaphoreSlim(ParallelDownloads);
         var results = await Task.WhenAll(wanted.Select(async list =>
         {
@@ -73,8 +74,8 @@ public sealed class EuTrustedListDownload
         for (int i = 0; i < results.Length; i++)
             if (results[i].File is { } file) files.Add(file);
             else failures.Add(new EuTrustedListFailure(wanted[i].Territory, wanted[i].Location!, results[i].Problem!));
-        foreach (string territory in territories ?? [])
-            if (lists.Lists.Count > 1 && !lists.Lists.Any(list => list.Territory.Equals(territory, StringComparison.OrdinalIgnoreCase)))
+        foreach (string territory in chosen ?? [])
+            if (lists.Lists.Count > 1 && !lists.Lists.Any(list => list.Territory == territory))
                 failures.Add(new EuTrustedListFailure(territory, "", "The list of trusted lists does not name this country."));
         return new EuTrustedListDownload(files, failures);
     }

@@ -148,6 +148,10 @@ internal sealed class TrustVerifier : IDisposable
                     wrongIssuer = chain.ChainElements[i + 1].Certificate.RawData;
             if (anchor < 0)
             {
+                // The document can hold another certificate of a trusted authority, with the same name and key. Try again without it.
+                if (wrongIssuer is null && mode == X509ChainTrustMode.CustomRootTrust)
+                    wrongIssuer = chain.ChainElements.Skip(1).Select(element => element.Certificate).FirstOrDefault(certificate =>
+                        Trusted(isTimestamp).Any(known => IsSameAuthority(known, certificate)))?.RawData;
                 var last = chain.ChainElements[^1].Certificate;
                 return last.SubjectName.RawData.AsSpan().SequenceEqual(last.IssuerName.RawData)
                     ? Refuse(PdfTrustProblem.UnknownAuthority, "The certificate does not lead to a trusted authority.")
@@ -236,6 +240,10 @@ internal sealed class TrustVerifier : IDisposable
                 if (isOffered(certificate)) store.Add(certificate);
         }
     }
+
+    private static bool IsSameAuthority(X509Certificate2 one, X509Certificate2 other) =>
+        one.SubjectName.RawData.AsSpan().SequenceEqual(other.SubjectName.RawData) &&
+        one.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(other.PublicKey.ExportSubjectPublicKeyInfo());
 
     /// <summary>The platform accepts only a root as the end of a chain. An application can also trust a certificate below it.</summary>
     private int FindAnchor(X509Chain chain, bool isTimestamp, X509ChainTrustMode mode)

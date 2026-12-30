@@ -25,7 +25,7 @@ internal static class SignatureReadingChecks
         // The signature names its certificate, so another one with the same key cannot take its place.
         ("openssl-cades", Pkcs7, Intact, "CN=Test Original"), ("openssl-cades-swapped", Pkcs7, Invalid, "CN=Test Impostor"),
         ("openssl-cades-two-certificates", Pkcs7, Intact, "CN=Test Original"),
-        ("openssl-renewed-key", Pkcs7, Intact, "CN=Test Original"),
+        ("openssl-cades-sha-1-reference", Pkcs7, Intact, "CN=Test Original"), ("openssl-renewed-key", Pkcs7, Intact, "CN=Test Original"),
         ("openssl-old-cades", Pkcs7, Intact, "CN=Test Original"), ("openssl-old-cades-swapped", Pkcs7, Invalid, "CN=Test Impostor"),
         ("openssl-pss-long-salt", Pkcs7, NotChecked, "CN=Test OpenSSL"), ("openssl-sha-1", Pkcs7, NotChecked, "CN=Test OpenSSL"),
         ("openssl-own-content", Pkcs7, NotChecked, "CN=Test OpenSSL"), ("openssl-no-certificate", Pkcs7, NotChecked, null),
@@ -58,7 +58,12 @@ internal static class SignatureReadingChecks
             // One changed bit in the comment after the header is enough. The hash shows it even if the signature itself cannot be checked.
             byte[] changed = [.. bytes];
             changed[11] ^= 1;
-            Require(Read(changed).Single().Integrity == (name is "openssl-sha-1" or "openssl-own-content" ? NotChecked : Invalid), $"{name}: changed content");
+            var broken = Read(changed).Single();
+            Require(broken.Integrity == (name is "openssl-sha-1" or "openssl-own-content" ? NotChecked : Invalid), $"{name}: changed content");
+            // Without a signed reference, a changed document does not show which of two certificates belongs to the signer.
+            Require(name == "openssl-renewed-key" ? broken.SignerCertificate is null :
+                broken.SignerCertificate.HasValue == signature.SignerCertificate.HasValue &&
+                (signature.SignerCertificate is not { } same || broken.SignerCertificate!.Value.Span.SequenceEqual(same.Span)), $"{name}: signer of changed content");
 
             // Content after the signature leaves it intact, and the signed revision can still be opened by itself.
             if (name == "object-streams-encrypted") continue;
@@ -186,10 +191,18 @@ internal static class SignatureReadingChecks
 
         Fails(PdfErrorCode.MalformedPdf, Pdf("/AcroForm << /Fields [3 0 R] >>", "<< /T (Loop) /Kids [3 0 R] >>"));
         Fails(PdfErrorCode.MalformedPdf, Pdf("/AcroForm << /Fields 7 >>"));
-        // One damaged signature does not hide the next one.
-        foreach (string damaged in new[] { "(text)", "99 0 R" })
-            Require(Read(Pdf("/AcroForm << /Fields [3 0 R 4 0 R] >>", $"<< /FT /Sig /T (A) /V {damaged} >>", $"<< /FT /Sig /T (B) /V {signature} >>")) is
-                [{ FieldName: "A", Integrity: Invalid }, { FieldName: "B" }], $"damaged signature {damaged}");
+        // One damaged signature does not hide the next one. A reference to a missing object is an empty field.
+        string Two(string first) => $"<< /FT /Sig /T (A) /V {first} >>";
+        Require(Read(Pdf("/AcroForm << /Fields [3 0 R 4 0 R] >>", Two("(text)"), $"<< /FT /Sig /T (B) /V {signature} >>")) is
+            [{ FieldName: "A", Integrity: Invalid }, { FieldName: "B" }], "damaged signature");
+        Require(Read(Pdf("/AcroForm << /Fields [3 0 R 4 0 R] >>", Two("99 0 R"), $"<< /FT /Sig /T (B) /V {signature} >>")) is
+            [{ FieldName: "B" }], "missing signature");
+        // A long name is not copied for every child, and too long a name is left out.
+        string children = string.Concat(Enumerable.Repeat("<< /T (a) >> ", 5000));
+        byte[] longName = Pdf("/AcroForm << /Fields [3 0 R] >>",
+            $"<< /T ({new string('n', 1_000_000)}) /Kids [{children} << /FT /Sig /T (B) /V {signature} >>] >>");
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Require(Read(longName) is [{ FieldName: null }] && GC.GetAllocatedBytesForCurrentThread() - before < 100_000_000, "long field name");
         // Neither does a reference to a missing field, or a long text in another field.
         string longText = $"({new string('x', 1 << 20)}x)";
         Require(Read(Pdf("/AcroForm << /Fields [99 0 R 3 0 R 4 0 R] >> /Perms 99 0 R", "<< /FT /Tx /V 5 0 R /Kids 99 0 R >>",

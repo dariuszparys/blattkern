@@ -20,6 +20,7 @@ internal sealed class CmsVerifier
     private const string RsaKey = "1.2.840.113549.1.1.1";
     private const string RsaPss = "1.2.840.113549.1.1.10";
     private const string EcKey = "1.2.840.10045.2.1";
+    private const string Sha1 = "1.3.14.3.2.26";
     private const int MaxCandidates = 16;
     private static readonly Asn1Tag Tag0 = new(TagClass.ContextSpecific, 0);
     private static readonly Asn1Tag Tag1 = new(TagClass.ContextSpecific, 1);
@@ -96,13 +97,14 @@ internal sealed class CmsVerifier
         if (signers.HasData) throw new UnsupportedException("The signature has more than one signer.");
         signer.ReadInteger();
         var candidates = FindSigners(signer);
-        if (candidates.Count > 0) Signer = candidates[0];
+        if (candidates.Count == 1) Signer = candidates[0];
         string digestAlgorithm = ReadAlgorithm(signer, out _);
         ReadOnlyMemory<byte>? signedAttributes = signer.PeekTag().HasSameClassAndValue(Tag0) ? signer.ReadEncodedValue() : (ReadOnlyMemory<byte>?)null;
         string signatureAlgorithm = ReadAlgorithm(signer, out var parameters);
         byte[] signature = signer.ReadOctetString();
         var attributes = signedAttributes is { } raw ? ReadAttributes(raw, Tag0) : null;
         if (attributes?.GetValueOrDefault(SigningTimeAttribute) is { } claimed) SigningTime = ReadTime(claimed);
+        if (candidates.Count > 1) Signer = FindNamed();
         if (timestamp && contentType == TimestampType && embedded is not null) ReadTimestampTime(embedded);
         if (!timestamp && signer.HasData) ReadSignatureTimestamp(signer, signature);
 
@@ -146,9 +148,16 @@ internal sealed class CmsVerifier
             VerifyHash(certificate, signatureAlgorithm, parameters, digestHash, stored, null, signature) ||
             VerifyHash(certificate, signatureAlgorithm, parameters, digestHash, Sort(stored), null, signature));
 
+        // A check that fails early should not show someone else's certificate.
+        ReadOnlyMemory<byte>? FindNamed()
+        {
+            try { return candidates.FindAll(IsNamed) is [var only] ? only : (ReadOnlyMemory<byte>?)null; }
+            catch (Exception error) when (error is AsnContentException or UnsupportedException) { return null; }
+        }
+
         bool IsNamed(ReadOnlyMemory<byte> certificate) =>
-            (attributes.GetValueOrDefault(CertificateAttribute) is not { } current || NamesCertificate(current, certificate.Span, HashAlgorithmName.SHA256)) &&
-            (attributes.GetValueOrDefault(OldCertificateAttribute) is not { } old || NamesCertificate(old, certificate.Span, HashAlgorithmName.SHA1));
+            (attributes?.GetValueOrDefault(CertificateAttribute) is not { } current || NamesCertificate(current, certificate.Span, HashAlgorithmName.SHA256)) &&
+            (attributes?.GetValueOrDefault(OldCertificateAttribute) is not { } old || NamesCertificate(old, certificate.Span, HashAlgorithmName.SHA1));
     }
 
     /// <summary>The timestamp is outside the signature, so damage around it says nothing about the signature.</summary>
@@ -183,7 +192,8 @@ internal sealed class CmsVerifier
             catch (InvalidException error) { invalid ??= error; }
             catch (Exception error) when (error is UnsupportedException or CryptographicException or PlatformNotSupportedException) { undecided ??= error; }
         }
-        Signer = candidates[0];
+        // With several candidates it is unknown which one signed.
+        Signer = candidates.Count == 1 ? candidates[0] : (ReadOnlyMemory<byte>?)null;
         ExceptionDispatchInfo.Throw(undecided ?? invalid ?? Mismatch());
     }
 
@@ -203,7 +213,7 @@ internal sealed class CmsVerifier
         "2.16.840.1.101.3.4.2.2" => HashAlgorithmName.SHA384,
         "2.16.840.1.101.3.4.2.3" => HashAlgorithmName.SHA512,
         // An attacker can prepare two documents with the same SHA-1 or MD5 hash.
-        "1.3.14.3.2.26" or "1.2.840.113549.2.5" => throw new UnsupportedException("The signature uses SHA-1 or MD5, which no longer protect against changes."),
+        Sha1 or "1.2.840.113549.2.5" => throw new UnsupportedException("The signature uses SHA-1 or MD5, which no longer protect against changes."),
         _ => throw new UnsupportedException($"Hash algorithm {algorithm} is not supported.")
     };
 
@@ -286,10 +296,10 @@ internal sealed class CmsVerifier
 
     private static bool NamesCertificate(ReadOnlyMemory<byte> attribute, ReadOnlySpan<byte> certificate, HashAlgorithmName hash)
     {
-        // ESSCertID and ESSCertIDv2, RFC 5035. The first entry names the signer's certificate. The old form fixes SHA-1,
-        // which is still enough here: another certificate would need the same hash as an existing one.
+        // ESSCertID and ESSCertIDv2, RFC 5035. The first entry names the signer's certificate. The old form fixes SHA-1.
+        // That is still enough here: another certificate would need the same hash as an existing one.
         var id = new AsnReader(attribute, AsnEncodingRules.BER).ReadSequence().ReadSequence().ReadSequence();
-        if (id.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence)) hash = Hash(ReadAlgorithm(id, out _));
+        if (id.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence)) hash = ReadAlgorithm(id, out _) is var algorithm && algorithm == Sha1 ? HashAlgorithmName.SHA1 : Hash(algorithm);
         return id.ReadOctetString().AsSpan().SequenceEqual(CryptographicOperations.HashData(hash, certificate));
     }
 
@@ -352,9 +362,8 @@ internal sealed class CmsVerifier
     {
         // RFC 4055, 3.1. An omitted entry means SHA-1 or a salt of 20 bytes.
         var values = new AsnReader(parameters ?? throw new AsnContentException(), AsnEncodingRules.BER).ReadSequence();
-        const string sha1 = "1.3.14.3.2.26";
-        string hash = Next(Tag0) is { } first ? ReadAlgorithm(first, out _) : sha1;
-        string mask = sha1;
+        string hash = Next(Tag0) is { } first ? ReadAlgorithm(first, out _) : Sha1;
+        string mask = Sha1;
         if (Next(Tag1) is { } second)
         {
             if (ReadAlgorithm(second, out var inner) != "1.2.840.113549.1.1.8" || inner is not { } maskHash)

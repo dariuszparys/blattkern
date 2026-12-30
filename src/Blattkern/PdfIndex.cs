@@ -298,13 +298,10 @@ internal sealed class PdfIndex
             if (newest < 0 || history[newest].Offset != offset) return null;
             foreach (var section in history.Skip(newest)) AddEntries(section.Entries);
         }
-        return reference =>
-        {
-            // An unchanged container can refer to an indirect length that another revision redefines.
-            syntax.CachedContainer = null;
-            try { return Resolve(reference, syntax, snapshot); }
-            finally { syntax.CachedContainer = null; }
-        };
+        // An unchanged container can refer to an indirect length that another revision redefines. The caller clears the
+        // container again before it goes back to the current revision.
+        syntax.CachedContainer = null;
+        return reference => Resolve(reference, syntax, snapshot);
 
         void AddEntries(Dictionary<int, Entry> section)
         {

@@ -61,7 +61,8 @@ public sealed record PdfSignature
     internal PdfSignature() { }
 
     /// <summary>The full name of the form field, with the names of its parents separated by periods. A later
-    /// revision can change it. Null for a certification without a field.</summary>
+    /// revision can change it. Null for a certification without a field and for a name of
+    /// more than 32,767 characters.</summary>
     public string? FieldName { get; internal init; }
 
     /// <summary>Whether this is a signature or a document timestamp.</summary>

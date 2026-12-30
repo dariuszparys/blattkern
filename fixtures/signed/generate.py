@@ -87,6 +87,22 @@ def old_attribute(data, key):
     return content.dump(force=True)
 
 
+def sha_1_reference(data, key):
+    """Name the signer's certificate with SHA-1 in the second version of the reference, and sign again."""
+    content = asn1_cms.ContentInfo.load(data)
+    signer_info = content["content"]["signer_infos"][0]
+    digest = hashes.Hash(hashes.SHA1())
+    digest.update(content["content"]["certificates"][0].chosen.dump())
+    # SEQUENCE { SEQUENCE { SEQUENCE { SEQUENCE { SHA-1 } OCTET STRING hash } } }
+    value = bytes.fromhex("3025302330213009" "06052b0e03021a0500" "0414") + digest.finalize()
+    named = bytes.fromhex("060b2a864886f70d010910022f") + b"\x31" + bytes([len(value)]) + value
+    kept = [a for a in signer_info["signed_attrs"] if a["type"].native != "signing_certificate_v2"]
+    attributes = asn1_cms.CMSAttributes([*kept, asn1_cms.CMSAttribute.load(b"\x30" + bytes([len(named)]) + named)])
+    signer_info["signed_attrs"] = attributes
+    signer_info["signature"] = key.sign(attributes.untag().dump(), padding.PKCS1v15(), hashes.SHA256())
+    return content.dump(force=True)
+
+
 def rewrite(data, old, new):
     """Replace one ASN.1 element and correct the lengths around it."""
     if data == old:
@@ -178,6 +194,7 @@ def openssl_signed(source, key, work, *options, certificate=None, change=None, e
 
 def main():
     output = pathlib.Path(sys.argv[1])
+    output.mkdir(parents=True, exist_ok=True)
     # pyHanko would rewrite the placeholder XMP packet, so leave it out.
     plain = (ROOT / "encrypted/plain.pdf").read_bytes().replace(b"/Metadata 8 0 R", b" " * 15)
     rsa_key = rsa.generate_private_key(65537, 2048)
@@ -226,6 +243,8 @@ def main():
             # The first certificate has the same issuer and serial number for an older key.
             "openssl-renewed-key": openssl_signed(plain, rsa_key, work, certificate=original, change=lambda data: put_first(
                 data, x509.load_pem_x509_certificate(older).public_bytes(serialization.Encoding.DER))),
+            "openssl-cades-sha-1-reference": openssl_signed(plain, rsa_key, work, "-cades", certificate=original,
+                                                            change=lambda data: sha_1_reference(data, rsa_key)),
             "openssl-short-range": openssl_signed(plain, rsa_key, work, entries=b"", after=b" /Reason (Released)", covers_rest=False),
             "openssl-pss-key": openssl_signed(plain, (work / "pss-key.pem").read_bytes(), work, "-keyopt", "rsa_pss_saltlen:32",
                                               certificate=(work / "pss-cert.pem").read_bytes()),

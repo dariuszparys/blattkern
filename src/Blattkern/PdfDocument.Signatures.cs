@@ -6,6 +6,9 @@ public sealed partial class PdfDocument
 {
     private const int MaxSignatures = 256;
     private const long MaxHashedBytes = 4L << 30;
+    private const int MaxFieldNameLength = 32_767;
+
+    private sealed record FieldName(FieldName? Parent, string Part);
 
     /// <summary>Lists the signatures and document timestamps of the current revision, and checks whether the content that
     /// each one covers is unchanged.</summary>
@@ -50,19 +53,19 @@ public sealed partial class PdfDocument
         // PDF defines a reference to a free or absent object as null.
         bool IsMissing(PdfValue value) => value is PdfRef reference && !index.IsDefined(reference);
 
-        void ReadField(PdfValue field, PdfRef? container, string? parentName, bool isSignature, int depth)
+        void ReadField(PdfValue field, PdfRef? container, FieldName? parent, bool isSignature, int depth)
         {
             syntax.ChargeWorkItem();
             cancellationToken.ThrowIfCancellationRequested();
             if (depth > PdfSyntax.MaxDepth) throw new PdfException(PdfErrorCode.LimitExceeded, "Form field depth exceeds the limit.");
-            if (IsMissing(field) || Value(field, syntax) is PdfNull) return;
+            if (IsMissing(field) || Value(field, syntax) is var resolved && resolved is PdfNull) return;
             if (field is PdfRef reference)
             {
                 if (!fields.Add(reference)) throw Malformed("A form field occurs more than once.");
                 container = reference;
             }
-            var node = Dictionary(field, syntax);
-            string? name = ReadableText(node, "T", syntax) is { } part ? parentName is null ? part : $"{parentName}.{part}" : parentName;
+            var node = resolved as PdfDictionary ?? throw Malformed("Invalid form field.");
+            var name = ReadableText(node, "T", syntax) is { } part ? new FieldName(parent, part) : parent;
             if (Optional(node, "FT") is { } type) isSignature = type is PdfName { Value: "Sig" };
             if (node.Entries.GetValueOrDefault("V") is { } value && value is not PdfNull &&
                 (isSignature || TryValue(value, out _) is PdfDictionary dictionary && dictionary.Entries.ContainsKey("ByteRange")))
@@ -72,8 +75,9 @@ public sealed partial class PdfDocument
                     ReadField(kid, container, name, isSignature, depth + 1);
         }
 
-        void Add(PdfValue value, PdfRef? container, string? name)
+        void Add(PdfValue value, PdfRef? container, FieldName? field)
         {
+            if (IsMissing(value)) return;
             if (value is PdfRef reference)
             {
                 if (!signatures.Add(reference)) return;
@@ -82,10 +86,25 @@ public sealed partial class PdfDocument
             var resolved = TryValue(value, out var error);
             if (resolved is PdfNull) return;
             if (result.Count == MaxSignatures) throw new PdfException(PdfErrorCode.LimitExceeded, "The document has too many signatures.");
+            string? name = Join(field);
             result.Add(resolved is PdfDictionary dictionary ? ReadSignature(dictionary, container, name, syntax, ref hashed) :
                 error is PdfErrorCode.UnsupportedFeature or PdfErrorCode.LimitExceeded
                     ? new PdfSignature { FieldName = name, Integrity = PdfSignatureIntegrity.NotChecked, IntegrityMessage = "The signature is stored in an unsupported way or exceeds a limit." }
                     : new PdfSignature { FieldName = name, Integrity = PdfSignatureIntegrity.Invalid, IntegrityMessage = "The signature cannot be read." });
+        }
+
+        // Join the parts only for a signature. A long name with many children would otherwise be copied for each of them.
+        static string? Join(FieldName? name)
+        {
+            var parts = new List<string>();
+            int length = -1;
+            for (; name is not null; name = name.Parent)
+            {
+                if ((length += name.Part.Length + 1) > MaxFieldNameLength) return null;
+                parts.Add(name.Part);
+            }
+            parts.Reverse();
+            return parts.Count == 0 ? null : string.Join('.', parts);
         }
 
         // One damaged signature must not hide the others.
@@ -122,7 +141,7 @@ public sealed partial class PdfDocument
             }, timestamp);
             (integrity, problem) = (check.Integrity, check.Message);
         }
-        return new PdfSignature
+        var result = new PdfSignature
         {
             FieldName = name, Kind = timestamp ? PdfSignatureKind.DocumentTimestamp : PdfSignatureKind.Signature, Format = format,
             Certification = ReadCertification(),
@@ -134,6 +153,9 @@ public sealed partial class PdfDocument
             SignerCertificate = check?.Signer, Certificates = check?.Certificates.AsReadOnly() ?? (IReadOnlyList<ReadOnlyMemory<byte>>)[],
             Timestamp = timestamp ? check?.ToTimestamp() : check?.SignatureTimestamp
         };
+        // The next signature reads the current revision again.
+        if (revision is not null) syntax.CachedContainer = null;
+        return result;
 
         string? Text(string key) => Signed(dictionary, key) is PdfString text ? DecodeTextString(text.Bytes) : null;
 

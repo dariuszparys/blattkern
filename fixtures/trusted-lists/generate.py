@@ -70,6 +70,12 @@ class Party:
         return asn1_x509.Certificate.load(self.der()), keys.PrivateKeyInfo.load(private)
 
 
+class DamagedCountry(Party):
+    """Has bytes in place of the country in its name."""
+    def der(self):
+        return super().der().replace(b"\x13\x02XQ", b"\x13\x02\xff\xff")
+
+
 class Unreadable:
     """Has bytes in place of a certificate."""
     def der(self):
@@ -483,11 +489,13 @@ def main():
              ("TSA/QTST", "Invented Timestamps", stamps, [("granted", NEW, [], [])]),
              ("TSA/QTST", "Invented Withdrawn Timestamps", old_stamps, [("withdrawn", datetime.datetime(2025, 6, 1), [], []), ("granted", NEW, [], [])]))
     files["XA.xml"] = sign_list(listed, agency)
+    former_stamps = Party("Invented Renewed Timestamps", key=rsa.generate_private_key(65537, 2048), extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
     # Three later issues. The dates of the second one are damaged, and the last one expires before the others.
     for name, number in (("XA-next.xml", 8), ("XA-damaged.xml", 9), ("XA-short.xml", 10)):
         later = trusted_list("XA", number, **({"due": datetime.datetime(2026, 12, 15)} if number == 10 else {}))
         services(later, ("CA/QC", "Invented CA", full, [("withdrawn", datetime.datetime(2026, 7, 1), ALL, []), ("granted", NEW, ALL, [])]),
-                 ("TSA/QTST", "Invented Misspelled Timestamps", None, [("granted", NEW, [], [])]))
+                 ("TSA/QTST", "Invented Misspelled Timestamps", None, [("granted", NEW, [], [])]),
+                 ("TSA/QTST", "Invented Renewed Timestamps", former_stamps, [("granted", NEW, [], [])]))
         if number == 9:
             next(later.iter(f"{{{TSL}}}StatusStartingTime")).text = "yesterday"
         files[name] = sign_list(later, agency)
@@ -527,6 +535,13 @@ def main():
             ("EU.xml", 1, first, [first, second], ["https://example.invalid/journal"]),
             ("EU-next.xml", 2, second, [second], ["https://example.invalid/EU.xml", "https://example.invalid/journal"])):
         files[name] = sign_list(trusted_list("EU", sequence, pointers=[("EU", "https://example.invalid/EU-next.xml", announced, mime)] + pointers,
+                                             information=information), signer)
+    # Two more changes of the signer. Each issue announces the next one.
+    fourth = Party("Invented Commission 4", country="XZ")
+    for name, sequence, signer, announced, information in (
+            ("EU-changed.xml", 5, second, [second, fourth], ["https://example.invalid/EU.xml"]),
+            ("EU-changed-again.xml", 6, fourth, [fourth], ["https://example.invalid/EU-changed.xml", "https://example.invalid/EU.xml"])):
+        files[name] = sign_list(trusted_list("EU", sequence, pointers=[("EU", "https://example.invalid/EU-changed-again.xml", announced, mime)] + pointers,
                                              information=information), signer)
     # Later, the Official Journal names a certificate that no earlier issue announces.
     third = Party("Invented Commission 3", country="XZ")
@@ -571,9 +586,17 @@ def main():
                            extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
     files["withdrawn-with-unchecked-timestamp.pdf"] = sign(lost, withdrawn, service=distant_stamps)
     files["regranted-with-unchecked-timestamp.pdf"] = sign(again, regranted, service=distant_stamps)
-    files["misspelled-timestamps.pdf"] = sign(person, full, service=Party(
-        "Invented Misspelled Timestamps", country="XA", key=rsa.generate_private_key(65537, 2048),
-        extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])]))
+    # The list has a damaged certificate for the service. The second certificate is also a qualified one for seals, and the third has the name
+    # of another service in the list.
+    stamping = x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])
+    for name, title, issuer, more in (("misspelled-timestamps.pdf", "Invented Misspelled Timestamps", None, []),
+                                      ("misspelled-qualified-timestamps.pdf", "Invented Misspelled Timestamps", full, stated),
+                                      ("misspelled-renewed-timestamps.pdf", "Invented Renewed Timestamps", None, [])):
+        files[name] = sign(person, full, service=Party(title, issuer, key=rsa.generate_private_key(65537, 2048), extensions=[stamping, *more]))
+    # Certificates whose country is not text.
+    files["damaged-signer-country.pdf"] = sign(DamagedCountry("Test Damaged Person", country="XQ", extensions=stated))
+    files["damaged-timestamp-country.pdf"] = sign(person, full, service=DamagedCountry(
+        "Invented Damaged Timestamps", country="XQ", key=rsa.generate_private_key(65537, 2048), extensions=[stamping]))
     files["renewed-authority.pdf"] = sign(person, reissued)
     files["not-listed.pdf"] = sign(Party("Test Stranger", unlisted, start=ISSUED, extensions=stated, organization="Test"), unlisted)
     files["certificates.txt"] = "".join(f"{name}\t{base64.b64encode(party.der()).decode()}\n" for name, party in cases + [("lower authority", below), ("renewed lower authority", renewed), ("limited authority", limited),

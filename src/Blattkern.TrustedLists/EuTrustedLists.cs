@@ -216,21 +216,31 @@ public sealed class EuTrustedLists
     private EuQualification? FindMissingList(ReadOnlyMemory<byte> certificate, List<ReadOnlyMemory<byte>> intermediates, bool isTimestamp, DateTimeOffset time,
         CancellationToken cancellationToken)
     {
-        string? country;
+        List<string> damaged = [];
         using (var leaf = X509CertificateLoader.LoadCertificate(certificate.Span))
         {
-            if (FindIssuers([certificate, .. intermediates], leaf).Any(listed => listed.Service.IsTimestampService == isTimestamp)) return null;
-            country = ReadCountry(leaf.IssuerName);
+            if (isTimestamp && incompleteTimestamps.Count > 0)
+            {
+                string? country = null;
+                try { country = ReadCountry(leaf.IssuerName); }
+                // A damaged name can belong to any country.
+                catch (Exception error) when (error is CryptographicException or AsnContentException) { }
+                damaged = [.. incompleteTimestamps.Where(territory => country is null || !countries.ContainsKey(country) || territory == country).Order(StringComparer.Ordinal)];
+            }
+            var issuers = FindIssuers([certificate, .. intermediates], leaf).Where(listed => listed.Service.IsTimestampService == isTimestamp).ToList();
+            // If a service with a damaged certificate could be meant, the name alone does not tell.
+            if (issuers.Count > 0 && (damaged.Count == 0 || issuers.GroupBy(listed => listed.Identity.Key).Take(MaximumIssuers)
+                    .Any(group => IsIssuer(leaf, group, intermediates, cancellationToken) == true))) return null;
         }
         var answer = CheckCertificate(certificate, intermediates, time, cancellationToken);
-        if (isTimestamp && answer.Status == EuQualificationStatus.NotQualified &&
-            (country is not null && countries.ContainsKey(country) ? incompleteTimestamps.Contains(country) : incompleteTimestamps.Count > 0))
-            return answer with
-            {
-                Problem = EuQualificationProblem.Unclear,
-                Message = "A list names a timestamping service whose certificate this platform cannot read."
-            };
-        return answer.Problem is EuQualificationProblem.ListUnavailable or EuQualificationProblem.Unclear ? answer : null;
+        if (answer.Problem is EuQualificationProblem.ListUnavailable or EuQualificationProblem.Unclear) return answer;
+        return damaged.Count == 0 ? null : new EuQualification
+        {
+            Time = time,
+            Problem = EuQualificationProblem.Unclear,
+            List = damaged.Count == 1 ? countries[damaged[0]] : null,
+            Message = $"These lists name a timestamping service whose certificate this platform cannot read: {string.Join(", ", damaged)}."
+        };
     }
 
     /// <summary>Finds out whether the lists show a certificate as qualified. This does not check whether it had expired or was revoked.</summary>
@@ -378,20 +388,24 @@ public sealed class EuTrustedLists
     {
         isUnclear = false;
         var result = new List<ListedService>();
-        string ownKey = TrustedListDocument.IdentityKey(leaf);
         var groups = FindIssuers([leaf.RawDataMemory, .. intermediates], leaf).Where(listed => !listed.Service.IsTimestampService)
             .GroupBy(listed => listed.Identity.Key).ToList();
         if (groups.Count > MaximumIssuers) isUnclear = true;
         foreach (var group in groups.Take(MaximumIssuers))
         {
-            // The list can name the signer's certificate itself. Another certificate with its name and key could be a forgery.
-            bool? isIssuer = group.Key == ownKey ? group.Any(listed => listed.Identity.Certificate.Span.SequenceEqual(leaf.RawData))
-                : LeadsTo(leaf, intermediates, group.First().Identity, cancellationToken);
+            bool? isIssuer = IsIssuer(leaf, group, intermediates, cancellationToken);
             if (isIssuer == true) result.AddRange(group);
             else if (isIssuer is null) isUnclear = true;
         }
         return result;
     }
+
+    /// <summary>Whether the services with one key issued the certificate. Null means that this could not be found out.</summary>
+    private static bool? IsIssuer(X509Certificate2 leaf, IGrouping<string, ListedService> group, List<ReadOnlyMemory<byte>> intermediates,
+        CancellationToken cancellationToken) =>
+        // The list can name the certificate itself. Another certificate with its name and key could be a forgery.
+        group.Key == TrustedListDocument.IdentityKey(leaf) ? group.Any(listed => listed.Identity.Certificate.Span.SequenceEqual(leaf.RawData))
+            : LeadsTo(leaf, intermediates, group.First().Identity, cancellationToken);
 
     /// <summary>Follows issuer names from the certificates, or from only one of them, to listed services.</summary>
     private List<ListedService> FindIssuers(IEnumerable<ReadOnlyMemory<byte>> certificates, X509Certificate2? start = null)

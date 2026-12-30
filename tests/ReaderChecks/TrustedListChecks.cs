@@ -350,8 +350,13 @@ internal static class TrustedListChecks
             // The other way round: withdrawn at the time of the timestamp and granted again now.
             Require(Sign(lists, "regranted-with-unchecked-timestamp").Qualification is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, Purpose: null, ServiceName: null }, "granted again");
             // The list names the timestamping service, but its certificate is damaged. The signer was qualified until July.
-            Require(Sign(Open([.. Without("XA.xml"), Read("XA-next.xml")]), "misspelled-timestamps").Qualification is
-                { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear }, "unreadable timestamping service");
+            var renewed = Open([.. Without("XA.xml"), Read("XA-next.xml")]);
+            foreach (string name in new[] { "misspelled-timestamps", "misspelled-qualified-timestamps", "misspelled-renewed-timestamps", "damaged-timestamp-country" })
+                Require(Sign(renewed, name).Qualification is { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear or ListUnavailable }, name);
+            Require(Sign(renewed, "misspelled-timestamps").Qualification is { Problem: EuQualificationProblem.Unclear, List.Territory: "XA" } unreadableService &&
+                    unreadableService.Message!.EndsWith("cannot read: XA."), "unreadable timestamping service");
+            foreach (var source in new[] { lists, renewed })
+                Require(Sign(source, "damaged-signer-country").Qualification is { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear }, "damaged country");
             // Trust gives no answer either if the list of the signer's country is missing, unless the application trusts someone itself.
             var without = Open(Without("XA.xml"));
             Require(Sign(without, "qualified", at) is { Trust: null, Qualification.Problem: ListUnavailable } &&
@@ -483,6 +488,12 @@ internal static class TrustedListChecks
             var proven = await EuTrustedListDownload.RunAsync(partly, ["XA"], options, start, [Read("EU.xml")]);
             Require(string.Join(' ', proven.Files.Select(file => file.Name)) == "EU-1.xml EU.xml XA.xml" && proven.Failures.Single().Territory == "EU" &&
                     Open(proven.Files).Lists[0].Status == EuTrustedListStatus.Verified && Open(copied.Files).Lists[0].Status == EuTrustedListStatus.Verified, "saved proof");
+            // The first issue arrives and can be used alone, but the second one is needed too.
+            using var gap = new HttpClient(new ListServer(name => name is "EU-changed.xml" ? null : Load(name)));
+            var bridged = await EuTrustedListDownload.RunAsync(gap, ["XA"], options, "https://example.invalid/EU-changed-again.xml",
+                [Read("EU-changed.xml") with { Name = "EU.xml" }, Read("EU-changed-again.xml") with { Name = "EU-6.xml" }]);
+            Require(string.Join(' ', bridged.Files.Select(file => file.Name)) == "EU-5.xml EU-1.xml EU.xml XA.xml" &&
+                    Open(bridged.Files).Lists[0] is { Status: EuTrustedListStatus.Verified, SequenceNumber: 6 }, "two changes of the signer");
 
             // The current issue is unusable, but an older one is not.
             var older = await EuTrustedListDownload.RunAsync(client, ["XA"], options, "https://example.invalid/EU-unusable.xml");

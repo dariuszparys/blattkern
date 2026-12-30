@@ -68,14 +68,16 @@ public sealed record EuQualification
     /// <summary>The list that the answer comes from, or the one that would be needed. Null if there is none.</summary>
     public EuTrustedListInfo? List { get; internal init; }
 
-    /// <summary>The company that runs the service, as the list names it, preferably in English. Null if no service was found.</summary>
+    /// <summary>The company that runs the service, as the list names it, preferably in English. Null if no service was
+    /// found or the time of the signature is unknown.</summary>
     public string? ProviderName { get; internal init; }
 
-    /// <summary>The service that issued the certificate, as the list names it, preferably in English. Null if no service was found.</summary>
+    /// <summary>The service that issued the certificate, as the list names it, preferably in English. Null if no service was
+    /// found or the time of the signature is unknown.</summary>
     public string? ServiceName { get; internal init; }
 
     /// <summary>The status of the service at <see cref="Time"/> as the list gives it, such as <c>granted</c> or <c>withdrawn</c>. Null if
-    /// no service was found or it was not listed yet.</summary>
+    /// no service was found, it was not listed yet or the time of the signature is unknown.</summary>
     public string? ServiceStatus { get; internal init; }
 }
 

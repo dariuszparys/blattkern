@@ -113,9 +113,10 @@ public sealed class EuTrustedListDownload
         }
         // The main file can depend on a saved issue that announces its signer. Return that one too, because the caller may overwrite or drop it.
         var issues = files.Where(file => file.Name.StartsWith("EU", StringComparison.Ordinal)).ToList();
-        if (main is not null && files.Contains(main) && EuTrustedLists.Open(issues, options, cancellationToken).Lists[0].Status == EuTrustedListStatus.UnknownSigner)
+        if (main is not null && files.Contains(main) && EuTrustedLists.Open(issues, options, cancellationToken).Lists[0] is var alone &&
+            (alone.FileName != main.Name || alone.Status == EuTrustedListStatus.UnknownSigner))
             foreach (var file in known.Where(file => !result.UnusedFiles.ContainsKey(file.Name)))
-                if (EuTrustedLists.TryRead(file, out var issue, out _) && issue!.IsListOfLists && !files.Any(other => other.Name == $"EU-{issue.SequenceNumber}.xml"))
+                if (EuTrustedLists.TryRead(file, out var issue, out _) && issue!.IsListOfLists && issue.SequenceNumber < result.Lists[0].SequenceNumber && !files.Any(other => other.Name == $"EU-{issue.SequenceNumber}.xml"))
                     files.Insert(0, file with { Name = $"EU-{issue.SequenceNumber}.xml" });
         foreach (string territory in chosen ?? [])
             if (!lists.Lists.Any(list => list.Territory == territory))

@@ -6,6 +6,7 @@
 | --- | --- |
 | `EU.xml`, `EU-next.xml` | Two issues of the list of trusted lists. The first is signed with the key of `commission.cer` and announces the signer of the second. |
 | `EU-new-journal.xml` | A third issue, signed with the key of `commission-new.cer`, which no earlier issue announces. |
+| `EU-changed.xml`, `EU-changed-again.xml` | Two more issues. The first one is signed with a certificate from `EU.xml`, the second with one that only the first announces. |
 | `EU-retired-signer.xml` | A fourth issue, signed with the key of `commission.cer`, which the second issue no longer announces. |
 | `XA.xml` | Services with every set of qualifiers that matters, some of them withdrawn or contradictory. |
 | `XA-next.xml`, `XA-damaged.xml`, `XA-short.xml` | Later issues of the same list. `XA-damaged.xml` has a wrong date, and `XA-short.xml` expires before the others. |

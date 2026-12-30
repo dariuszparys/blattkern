@@ -11,7 +11,7 @@ All three input routes agree on every operation. There are **29 full passes, 12 
 | Open | 37 pass. Two encrypted inputs, which open for reading with their passwords, a file with a 656-byte prefix and the inconsistent `pdfunite` trailer are refused. |
 | Read attachments, file specifications, metadata and pages | All 39 readable files match the independent expectations. Two of them are encrypted. |
 | Inspect for PDF/A-3 | 35 complete. Four have incompatible stream delimiters. |
-| Append and reopen | 29 pass. Seven carriers are older than PDF 1.4, including the four with incompatible delimiters. The interactive form in `pypdf2-overlay` has uncertain signature status. |
+| Append and reopen | 29 pass. The two encrypted files open only for reading. Seven carriers are older than PDF 1.4, including the four with incompatible delimiters. The interactive form in `pypdf2-overlay` has uncertain signature status. |
 
 The five codes that WeasyPrint maps to empty strings occur six times in the Arabic fixture. All 13 glyphs keep their positions. The mapped text includes “habibi”. The horizontal extents of the two runs match Poppler 26.12.0 `pdftotext -bbox` to 0.001 point. [Glyph checks](../../tests/ReaderChecks/PageEvidenceChecks.cs)
 

@@ -55,6 +55,10 @@ internal static class EncryptionChecks
             Same(name, expected, owner);
         }
 
+        // One password for both roles gives the owner's rights.
+        foreach (string name in new[] { "aes-128-same-password", "aes-256-same-password" })
+            using (var both = PdfDocument.OpenReadOnly(Load(name), Owner)) Same(name, expected, both);
+
         Refuses(PdfProtectionReason.UnsupportedEncryption, () => PdfDocument.OpenReadOnly(Load("aes-256-revision-5")).Dispose());
         CheckSettings(Load);
         CheckRevisions(Load("rc4-40"));
@@ -102,7 +106,7 @@ internal static class EncryptionChecks
         Refuses(PdfProtectionReason.UnsupportedEncryption, () => PdfDocument.OpenReadOnly(conflicting).Dispose());
     }
 
-    /// <summary>A newer trailer without /Encrypt does not make the older encrypted objects readable as plain data.</summary>
+    /// <summary>A revision without /Encrypt in an encrypted file has plain objects that must not be decrypted.</summary>
     private static void CheckRevisions(byte[] source)
     {
         string text = Encoding.Latin1.GetString(source);
@@ -110,9 +114,19 @@ internal static class EncryptionChecks
         id = id[..(id.IndexOf(']') + 1)];
         byte[] revised = TestPdfFile.Revise(source, 9, "<< >>", id);
         Refuses(PdfProtectionReason.Encrypted, () => PdfDocument.Open(revised).Dispose());
-        using var document = PdfDocument.OpenReadOnly(revised);
-        if (!document.IsEncrypted || document.ListAttachments() is not [{ DisplayName: "flow.csv" }])
-            throw new InvalidDataException("The older revision's encryption was ignored.");
+        Refuses(PdfProtectionReason.UnsupportedEncryption, () => PdfDocument.OpenReadOnly(revised).Dispose());
+
+        // An encryption dictionary can also be direct, and each revision repeats it.
+        string dictionary = text[..text.IndexOf("/Filter /Standard", StringComparison.Ordinal)];
+        dictionary = text[dictionary.LastIndexOf("<<", StringComparison.Ordinal)..];
+        dictionary = dictionary[..(dictionary.IndexOf("\nendobj", StringComparison.Ordinal))];
+        string direct = System.Text.RegularExpressions.Regex.Replace(text, "/Encrypt [0-9]+ 0 R", $"/Encrypt {dictionary}");
+        byte[] twice = TestPdfFile.Revise(Encoding.Latin1.GetBytes(direct), 9, "<< >>", $"/Encrypt {dictionary} {id}");
+        using (var document = PdfDocument.OpenReadOnly(twice))
+            if (document.ReadAttachment(document.ListAttachments().Single().Handle).Length != 24)
+                throw new InvalidDataException("A repeated direct encryption dictionary was not accepted.");
+        byte[] changed = TestPdfFile.Revise(Encoding.Latin1.GetBytes(direct), 9, "<< >>", $"/Encrypt {dictionary.Replace("/P -4", "/P -8")} {id}");
+        Refuses(PdfProtectionReason.UnsupportedEncryption, () => PdfDocument.OpenReadOnly(changed).Dispose());
     }
 
     private static string DescribeFiles(PdfDocument pdf)

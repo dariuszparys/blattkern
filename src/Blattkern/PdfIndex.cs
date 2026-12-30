@@ -39,6 +39,7 @@ internal sealed class PdfIndex
         var unindexedStreams = new List<(PdfRef Object, long Offset)>();
         PdfRef? root = null;
         PdfValue? encryption = null;
+        bool unencryptedRevision = false;
         long newestSize = 0;
         long newerSize = long.MaxValue;
         long? next = latestOffset;
@@ -80,7 +81,7 @@ internal sealed class PdfIndex
             }
             if (size > newerSize) throw Malformed("Trailer size decreases in an incremental update.");
             newerSize = size;
-            NoteEncryption(section.Trailer);
+            NoteEncryption(section.Trailer, secondary: linearizedMain);
             if (root == null && section.Trailer.Entries.GetValueOrDefault("Root") is { } candidate && candidate is not PdfNull)
                 root = candidate as PdfRef ?? throw Malformed("Invalid catalog reference.");
 
@@ -107,7 +108,7 @@ internal sealed class PdfIndex
                 if (!table || !visited.Add(companion)) throw Malformed("Invalid cross-reference companion pointer.");
                 var supplemental = ReadXrefStream(syntax, companion, cancellationToken, ref entryBudget,
                     allowEncryption: password is not null);
-                NoteEncryption(supplemental.Trailer);
+                NoteEncryption(supplemental.Trailer, secondary: true);
                 if (ReadSize(supplemental.Trailer) != size)
                     throw Malformed("Hybrid table and companion disagree on trailer size.");
                 if (supplemental.Trailer.Entries.GetValueOrDefault("XRefStm") is not (null or PdfNull))
@@ -178,16 +179,33 @@ internal sealed class PdfIndex
         }
         appendBudget = syntax.Remaining with { SyntaxBytes = syntax.Remaining.SyntaxBytes + finalFooterWork };
 
-        // One key opens the whole file, so every section that is encrypted has to name the same dictionary.
-        void NoteEncryption(PdfDictionary trailer)
+        // One key opens the whole file, so every revision has to name the same encryption dictionary. Without that, plain
+        // objects of one revision could be decrypted into garbage. The second section of a linearized or hybrid revision
+        // may omit the entry.
+        void NoteEncryption(PdfDictionary trailer, bool secondary)
         {
-            if (trailer.Entries.GetValueOrDefault("Encrypt") is not { } encrypt || encrypt is PdfNull) return;
+            if (trailer.Entries.GetValueOrDefault("Encrypt") is not { } encrypt || encrypt is PdfNull)
+            {
+                if (secondary) return;
+                if (encryption is not null) throw PdfDecryptor.UnsupportedEncryption();
+                unencryptedRevision = true;
+                return;
+            }
             if (password is null) throw Encrypted();
-            if (encryption is not null && (encrypt is not PdfRef || encrypt != encryption))
+            if (unencryptedRevision || (encryption is not null && !SameValue(encryption, encrypt)))
                 throw PdfDecryptor.UnsupportedEncryption();
             encryption = encrypt;
         }
     }
+
+    private static bool SameValue(PdfValue left, PdfValue right) => (left, right) switch
+    {
+        (PdfString a, PdfString b) => a.Bytes.AsSpan().SequenceEqual(b.Bytes),
+        (PdfArray a, PdfArray b) => a.Items.Count == b.Items.Count && a.Items.Zip(b.Items).All(pair => SameValue(pair.First, pair.Second)),
+        (PdfDictionary a, PdfDictionary b) => a.Entries.Count == b.Entries.Count &&
+            a.Entries.All(entry => b.Entries.TryGetValue(entry.Key, out var other) && SameValue(entry.Value, other)),
+        _ => left == right
+    };
 
     // ISO 19005-3, 6.1.2. A space followed by LF and a CRLF give the same second-line offset.
     // Only the latter starts the line ending immediately after the version.
@@ -449,7 +467,7 @@ internal sealed class PdfIndex
         (entry.First == offset || (entry.First < offset && syntax.SkipWhitespace(entry.First) == offset));
 
     private static PdfException Encrypted() =>
-        new(PdfErrorCode.ProtectedDocument, "The PDF is encrypted. Open it for reading with OpenReadOnly.")
+        new(PdfErrorCode.ProtectedDocument, "The PDF is encrypted.")
         {
             ProtectionReason = PdfProtectionReason.Encrypted
         };

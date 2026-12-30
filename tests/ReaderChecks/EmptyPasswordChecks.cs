@@ -73,7 +73,11 @@ internal static class EmptyPasswordChecks
             throw new InvalidDataException($"A stream of unclear encryption was returned for {entries}.");
         }
         using var other = PdfDocument.OpenReadOnly(Make(Encryption, "/Filter [/Crypt] /DecodeParms [<< /Name /Other >>]"));
-        MustRefuse(() => other.ReadEmbeddedFile(other.ListFileSpecifications().Single().Handle));
+        // The listing stays readable, and only this stream is refused.
+        var unknown = other.ListFileSpecifications().Single();
+        try { other.ReadEmbeddedFile(unknown.Handle); }
+        catch (PdfException error) when (error.Code == PdfErrorCode.UnsupportedFeature) { return; }
+        throw new InvalidDataException("An unknown crypt filter was accepted.");
     }
 
     private static byte[] Make(string encryption, string streamEntries = "/Type /EmbeddedFile", bool plainStrings = false)

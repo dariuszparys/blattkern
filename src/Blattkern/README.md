@@ -473,7 +473,7 @@ catch (PdfException error) when (error.ProtectionReason == PdfProtectionReason.I
 | --- | --- |
 | `Encrypted` | The file is encrypted and was opened with `Open`. `OpenReadOnly` may read it. |
 | `IncorrectPassword` | The password is neither the user nor the owner password. |
-| `UnsupportedEncryption` | Another password does not help. The file uses certificates, a security handler of another vendor or Acrobat 9's AES-256 (revision 5), or its encryption settings are damaged. |
+| `UnsupportedEncryption` | Another password does not help. The file uses certificates, a security handler of another vendor or Acrobat 9's AES-256 (revision 5), its encryption settings are damaged, or its revisions disagree on them. |
 | `ExtractionNotPermitted` | The document does not permit copying its text, so `ReadPageEvidence` is refused. Attachments and metadata stay readable. The owner password lifts the restriction. |
 
 The code of these errors is `ProtectedDocument`. For RC4 and AES-128, a file whose encryption settings were changed can also report `IncorrectPassword`, because the password check covers those settings. PDF encryption does not detect changed content, so a successful read does not show that a file is genuine.

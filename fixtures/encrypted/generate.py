@@ -20,6 +20,8 @@ VARIANTS = {
     "aes-256-password": ("Prüfung", ["256"], ["--linearize"]),
     "aes-256-plain-metadata": ("", ["256", "--cleartext-metadata"], []),
     "aes-256-no-copying": ("", ["256", "--extract=n"], []),
+    "aes-128-same-password": ("owner", ["128", "--use-aes=y", "--extract=n"], []),
+    "aes-256-same-password": ("owner", ["256", "--extract=n"], []),
     "aes-256-revision-5": ("", ["256", "--force-R5"], []),
 }
 

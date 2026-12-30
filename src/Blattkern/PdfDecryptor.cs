@@ -8,6 +8,7 @@ namespace Blattkern;
 /// ISO 32000-2 §7.6: revisions 2 to 4 with RC4 or AES-128, and revision 6 with AES-256.</summary>
 internal sealed class PdfDecryptor : IDisposable
 {
+    private const int CopyPermission = 1 << 4;
     private enum Method { Rc4, Aes128, Aes256 }
     private sealed record CryptFilter(string Name, string Method, bool EmbeddedFilesOnly);
 
@@ -102,7 +103,7 @@ internal sealed class PdfDecryptor : IDisposable
             {
                 ProtectionReason = PdfProtectionReason.IncorrectPassword
             };
-        return new PdfDecryptor(key, method, filter, dictionaryRef, encryptMetadata, isOwner || (permissions & 16) != 0);
+        return new PdfDecryptor(key, method, filter, dictionaryRef, encryptMetadata, isOwner || (permissions & CopyPermission) != 0);
     }
 
     /// <summary>Reads the one crypt filter in use. It covers either everything or, as Acrobat's option to encrypt only
@@ -147,7 +148,8 @@ internal sealed class PdfDecryptor : IDisposable
 
         if (filter is not null && OwnCryptFilter(stream, out var remaining) is { } name)
         {
-            if (name != "Identity" && name != filter.Name) throw UnsupportedEncryption();
+            // Keep an unknown /Crypt filter in place. Decoding this stream reports it as unsupported.
+            if (name != "Identity" && name != filter.Name) return obj with { Value = value };
             // The filter is applied here, so the stream decoders see only the others.
             var entries = new Dictionary<string, PdfValue>(((PdfDictionary)value).Entries, StringComparer.Ordinal);
             foreach (var (key, entry) in remaining) entries[key] = entry;
@@ -215,6 +217,19 @@ internal sealed class PdfDecryptor : IDisposable
 
     public void Dispose() => CryptographicOperations.ZeroMemory(fileKey);
 
+    /// <summary>Tries the user password, then the owner password. When both are the same, the owner's rights count,
+    /// except for an empty password, which nobody had to know.</summary>
+    private static byte[]? TryPassword(List<byte[]> candidates, Func<byte[], byte[]?> openAsUser,
+        Func<byte[], byte[]?> openAsOwner, int permissions, out bool isOwner)
+    {
+        byte[]? userKey = candidates.Select(openAsUser).FirstOrDefault(key => key is not null);
+        isOwner = false;
+        if (userKey is not null && ((permissions & CopyPermission) != 0 || candidates[0].Length == 0)) return userKey;
+        byte[]? ownerKey = candidates.Select(openAsOwner).FirstOrDefault(key => key is not null);
+        isOwner = ownerKey is not null;
+        return ownerKey ?? userKey;
+    }
+
     /// <summary>Algorithms 2, 4, 5, 6 and 7.</summary>
     private sealed class Revision2To4(IReadOnlyDictionary<string, PdfValue> e, int revision, int keyLength, int permissions,
         bool encryptMetadata, byte[] fileId)
@@ -224,14 +239,8 @@ internal sealed class PdfDecryptor : IDisposable
 
         internal byte[]? Authenticate(string password, out bool isOwner)
         {
-            isOwner = false;
-            var candidates = Candidates(password);
-            foreach (byte[] candidate in candidates)
-                if (UserKey(Pad(candidate)) is { } key) return key;
-            isOwner = true;
-            foreach (byte[] candidate in candidates)
-                if (UserKey(UserPassword(Pad(candidate))) is { } key) return key;
-            return null;
+            return TryPassword(Candidates(password), candidate => UserKey(Pad(candidate)),
+                candidate => UserKey(UserPassword(Pad(candidate))), permissions, out isOwner);
         }
 
         // These revisions specify PDFDocEncoding. Some producers use UTF-8 for other characters.
@@ -306,14 +315,8 @@ internal sealed class PdfDecryptor : IDisposable
 
         internal byte[]? Authenticate(string password, out bool isOwner, CancellationToken token)
         {
-            isOwner = false;
-            var candidates = Candidates(password);
-            foreach (byte[] candidate in candidates)
-                if (Open(candidate, user, userKey, [], token) is { } key) return key;
-            isOwner = true;
-            foreach (byte[] candidate in candidates)
-                if (Open(candidate, owner, ownerKey, user, token) is { } key) return key;
-            return null;
+            return TryPassword(Candidates(password), candidate => Open(candidate, user, userKey, [], token),
+                candidate => Open(candidate, owner, ownerKey, user, token), permissions, out isOwner);
         }
 
         // The standard prepares passwords with SASLprep. Some producers, such as qpdf, use the UTF-8 bytes unchanged.

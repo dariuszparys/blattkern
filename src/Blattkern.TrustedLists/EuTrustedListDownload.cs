@@ -21,10 +21,10 @@ public sealed class EuTrustedListDownload
         Failures = [.. failures];
     }
 
-    /// <summary>The files, named after their country, such as <c>DE.xml</c>. The list of trusted lists is <c>EU.xml</c>.</summary>
+    /// <summary>The files that can be used, named after their country, such as <c>DE.xml</c>. The list of trusted lists is <c>EU.xml</c>.</summary>
     public IReadOnlyList<EuTrustedListFile> Files { get; }
 
-    /// <summary>The lists that could not be downloaded. The others can still be used.</summary>
+    /// <summary>The lists that could not be downloaded or cannot be used. If you saved an earlier file for one of them, keep it.</summary>
     public IReadOnlyList<EuTrustedListFailure> Failures { get; }
 
     /// <summary>Downloads the list of trusted lists, verifies it and downloads the country lists that it names.</summary>
@@ -33,8 +33,8 @@ public sealed class EuTrustedListDownload
     /// <param name="options">How to verify the list of trusted lists.</param>
     /// <param name="location">Another address for the list of trusted lists.</param>
     /// <param name="cancellationToken">Cancels the download.</param>
-    /// <remarks>The country lists are not verified here. Some countries offer theirs only over http, which is safe because
-    /// <see cref="EuTrustedLists.Open"/> verifies every signature.</remarks>
+    /// <remarks>Some countries offer their list only over http, which is safe because every signature is verified here and again by
+    /// <see cref="EuTrustedLists.Open"/>.</remarks>
     public static async Task<EuTrustedListDownload> RunAsync(HttpClient client, IReadOnlyCollection<string>? territories = null,
         EuTrustedListOptions? options = null, string location = ListOfListsLocation, CancellationToken cancellationToken = default)
     {
@@ -45,6 +45,7 @@ public sealed class EuTrustedListDownload
         var (main, problem) = await FetchAsync(client, "EU.xml", location, cancellationToken).ConfigureAwait(false);
         if (main is null) return new EuTrustedListDownload([], [new EuTrustedListFailure("EU", location, problem!)]);
         files.Add(main);
+        var addresses = new Dictionary<string, string>(StringComparer.Ordinal) { [main.Name] = location };
 
         var failures = new List<EuTrustedListFailure>();
         var lists = EuTrustedLists.Open(files, options, cancellationToken);
@@ -56,15 +57,18 @@ public sealed class EuTrustedListDownload
             {
                 var (file, why) = await FetchAsync(client, $"EU-pivot-{++number}.xml", pivot, cancellationToken).ConfigureAwait(false);
                 if (file is null) failures.Add(new EuTrustedListFailure("EU", pivot, why!));
-                else files.Add(file);
+                else
+                {
+                    files.Add(file);
+                    addresses[file.Name] = pivot;
+                }
             }
             lists = EuTrustedLists.Open(files, options, cancellationToken);
         }
 
-        // An older issue can be usable although the current one is not.
-        if ((lists.UnusedFiles.GetValueOrDefault(main.Name) ?? lists.Lists[0].Message) is { } reason) failures.Add(new EuTrustedListFailure("EU", location, reason));
         var chosen = territories?.Select(EuTrustedLists.ToTerritory).ToHashSet();
         var wanted = lists.Lists.Skip(1).Where(list => chosen is null || chosen.Contains(list.Territory)).ToList();
+        foreach (var list in wanted) addresses[list.Territory + ".xml"] = list.Location!;
         using var gate = new SemaphoreSlim(ParallelDownloads);
         var results = await Task.WhenAll(wanted.Select(async list =>
         {
@@ -73,11 +77,19 @@ public sealed class EuTrustedListDownload
             finally { gate.Release(); }
         })).ConfigureAwait(false);
         for (int i = 0; i < results.Length; i++)
+            if (results[i].File is { } file) files.Add(file);
+            else failures.Add(new EuTrustedListFailure(wanted[i].Territory, wanted[i].Location!, results[i].Problem!));
+
+        // A server can answer with a web page or an old list, and http can be changed on the way. Such a file must not replace a saved one.
+        var result = EuTrustedLists.Open(files, options, cancellationToken);
+        foreach (var file in files.ToList())
         {
-            // A server can answer with a web page. It must not replace a saved list.
-            string? why = results[i].Problem;
-            if (results[i].File is { } file && EuTrustedLists.TryRead(file, out _, out why)) files.Add(file);
-            else failures.Add(new EuTrustedListFailure(wanted[i].Territory, wanted[i].Location!, why!));
+            var info = result.Lists.FirstOrDefault(list => list.FileName == file.Name);
+            bool isRejected = info is null ? result.UnusedFiles.ContainsKey(file.Name) : !EuTrustedLists.CanUse(info, options.AcceptExpiredLists);
+            if (!isRejected) continue;
+            files.Remove(file);
+            failures.Add(new EuTrustedListFailure(file.Name.StartsWith("EU", StringComparison.Ordinal) ? "EU" : file.Name[..2], addresses[file.Name],
+                result.UnusedFiles.GetValueOrDefault(file.Name) ?? info?.Message ?? "The list cannot be used."));
         }
         foreach (string territory in chosen ?? [])
             if (lists.Lists.Count > 1 && !lists.Lists.Any(list => list.Territory == territory))

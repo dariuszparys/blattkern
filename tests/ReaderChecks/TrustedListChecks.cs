@@ -210,6 +210,11 @@ internal static class TrustedListChecks
             Require(Check(lists, "list XE without the service") is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XE" } &&
                     // The platform cannot read the certificate of another service in this list.
                     Check(lists, "list XE without the service", Withdrawal) is { Status: EuQualificationStatus.NotChecked, Problem: Unclear }, "not in the closed list");
+            Require(Check(lists, "service that left a closed list") is { Status: EuQualificationStatus.Qualified, List.Territory: "XA" } &&
+                    Check(lists, "service that left a closed list", Withdrawal).List!.Territory == "XE", "left a closed list");
+            Require(Check(lists, "service that has another type now", Withdrawal.AddDays(-1)).Status == EuQualificationStatus.Qualified &&
+                    Check(lists, "service that has another type now").Problem == ServiceNotQualified &&
+                    Check(lists, "early service of another type").Problem == NotQualifiedWhenIssued, "other types");
             Require(Check(lists, "service in several lists") is { Status: EuQualificationStatus.Qualified, List.Territory: "XA" }, "a closed list and a current one");
             Require(Check(lists, "list XC with a service in XA") is
                 { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XC" }, "the list of the own country is missing");
@@ -333,6 +338,8 @@ internal static class TrustedListChecks
             }, "changed document");
             using var stamped = PdfDocument.OpenReadOnly(File.ReadAllBytes(Path.Combine(fixtures, "trust", "document-timestamp.pdf")));
             Require(lists.CheckSignature(stamped.ReadSignatures().Single()) is { Trust: null, Qualification: null }, "document timestamp");
+            Require(Sign(lists, "missing-list-with-timestamp") is { Trust: null, Qualification: { Problem: ListUnavailable, List.Territory: "XG", Time.Year: 2026, Time.Month: 1 } } &&
+                    Sign(lists, "missing-list-with-unlisted-timestamp") is { Trust: null, Qualification.Problem: ListUnavailable }, "missing list with a timestamp");
             // Trust gives no answer either if the list of the signer's country is missing, unless the application trusts someone itself.
             var without = Open(Without("XA.xml"));
             Require(Sign(without, "qualified", at) is { Trust: null, Qualification.Problem: ListUnavailable } &&
@@ -380,8 +387,8 @@ internal static class TrustedListChecks
             using var client = new HttpClient(server);
             // The second issue needs the first one, which it names.
             var download = await EuTrustedListDownload.RunAsync(client, null, options, start);
-            Require(string.Join(' ', download.Files.Select(file => file.Name)) == "EU.xml EU-pivot-1.xml XA.xml XC.xml XD.xml XE.xml XF.xml XH.xml" &&
-                    string.Join(' ', download.Failures.Select(failure => failure.Territory)) == "XB XG", "files");
+            Require(string.Join(' ', download.Files.Select(file => file.Name)) == "EU.xml EU-pivot-1.xml XA.xml XE.xml" &&
+                    string.Join(' ', download.Failures.Select(failure => failure.Territory)) == "XB XG XC XD XF XH", "files");
             var opened = EuTrustedLists.Open(download.Files, options);
             Require(opened.Lists.Count == lists.Lists.Count && Check(opened, "none stated 1").Status == EuQualificationStatus.Qualified, "downloaded lists");
 
@@ -393,15 +400,16 @@ internal static class TrustedListChecks
             // Without the right certificate, no address in the list counts except issues on the same server.
             server.Requests.Clear();
             var foreign = await EuTrustedListDownload.RunAsync(client, null, new EuTrustedListOptions { Time = Now }, start);
-            Require(server.Requests.SequenceEqual(["EU-next.xml", "EU.xml"]) && foreign.Files.Count == 2 &&
-                    foreign.Failures.Single() is { Territory: "EU", Message: not null }, "unknown signer");
+            Require(server.Requests.SequenceEqual(["EU-next.xml", "EU.xml"]) && foreign.Files.Count == 0 &&
+                    foreign.Failures.Count == 2 && foreign.Failures.All(failure => failure is { Territory: "EU", Message: not null }), "unknown signer");
             var nothing = await EuTrustedListDownload.RunAsync(client, null, options, "https://example.invalid/none.xml");
             Require(nothing.Files.Count == 0 && nothing.Failures.Single() is { Territory: "EU", Message: "The server answered with status 404." }, "no list of lists");
             var wrong = await EuTrustedListDownload.RunAsync(client, null, options, "file:///etc/hostname");
             Require(wrong.Files.Count == 0 && wrong.Failures.Count == 1, "not a web address");
 
             using var maintenance = new HttpClient(new ListServer(_ => "<html>Back soon</html>"u8.ToArray()));
-            Require((await EuTrustedListDownload.RunAsync(maintenance, null, options, start)).Failures.Single().Message.StartsWith("The file cannot be read"), "web page");
+            var closed = await EuTrustedListDownload.RunAsync(maintenance, null, options, start);
+            Require(closed.Files.Count == 0 && closed.Failures.Single().Message.StartsWith("The file cannot be read"), "web page");
 
             using var partial = new HttpClient(new ListServer(name => name is "XA.xml" ? "<html>Back soon</html>"u8.ToArray() : Load(name)));
             var page = await EuTrustedListDownload.RunAsync(partial, ["XA"], options, start);
@@ -409,7 +417,7 @@ internal static class TrustedListChecks
 
             // The current issue is unusable, but an older one is not.
             var older = await EuTrustedListDownload.RunAsync(client, ["XA"], options, "https://example.invalid/EU-unusable.xml");
-            Require(older.Files.Count == 3 && older.Failures.Single() is { Territory: "EU", Location: "https://example.invalid/EU-unusable.xml" }, "older issue");
+            Require(older.Files.Count == 2 && older.Failures.Single() is { Territory: "EU", Location: "https://example.invalid/EU-unusable.xml" }, "older issue");
 
             using var stuck = new HttpClient(new ListServer(_ => throw new HttpRequestException("No connection.")));
             Require((await EuTrustedListDownload.RunAsync(stuck, null, options, start)).Failures.Single().Message == "No connection.", "no connection");

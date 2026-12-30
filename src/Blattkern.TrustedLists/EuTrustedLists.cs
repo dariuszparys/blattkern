@@ -134,9 +134,10 @@ public sealed class EuTrustedLists
         var timestamping = issuers.Where(listed => listed.Service.IsTimestampService && signature.Timestamp?.Time is { } stamped &&
                 !IsClosed(listed.List, stamped) && IsActiveAt(listed.Service, stamped))
             .Select(listed => listed.Identity.Certificate).ToList();
+        bool isTimestamp = signature.Kind == PdfSignatureKind.DocumentTimestamp;
+        bool isListMissing = IsListMissing(signature, isTimestamp, options, cancellationToken);
         // An unrelated authority leads to the right answer, which is that the signer's is unknown. That is only true if its list can be used.
-        if (trusted.Count == 0 && signature.Integrity == PdfSignatureIntegrity.Intact && signature.SignerCertificate is { } unknown && CheckCertificate(unknown, [], options.Time ?? DateTimeOffset.UtcNow, cancellationToken).Problem
-                is not (EuQualificationProblem.ListUnavailable or EuQualificationProblem.Unclear) && services.Values.SelectMany(entries => entries)
+        if (trusted.Count == 0 && !isListMissing && services.Values.SelectMany(entries => entries)
                 .FirstOrDefault(listed => !listed.Service.IsTimestampService && CanUse(Refresh(listed.List))) is { } any)
             trusted.Add(any.Identity.Certificate);
         PdfSignatureTrust? trust = null;
@@ -147,8 +148,11 @@ public sealed class EuTrustedLists
                 TimestampCertificates = [.. options.TimestampCertificates ?? options.TrustedCertificates, .. timestamping]
             }, cancellationToken);
 
-        if (signature.Kind == PdfSignatureKind.DocumentTimestamp) return new EuSignatureCheck { Trust = trust };
         var time = trust?.Time ?? options.Time ?? DateTimeOffset.UtcNow;
+        // The check of the timestamp gave the time, but nobody can say anything about the signer.
+        bool hasOwnTrust = options.UseSystemStore || (isTimestamp ? options.TimestampCertificates ?? options.TrustedCertificates : options.TrustedCertificates).Count > 0;
+        if (isListMissing && !hasOwnTrust) trust = null;
+        if (isTimestamp) return new EuSignatureCheck { Trust = trust };
         return new EuSignatureCheck
         {
             Trust = trust,
@@ -161,6 +165,17 @@ public sealed class EuTrustedLists
                     Message = "The signature is not known to be intact, so its certificate does not say who signed."
                 }
         };
+    }
+
+    /// <summary>Whether the answer about the signer could be in a list that cannot be used.</summary>
+    private bool IsListMissing(PdfSignature signature, bool isTimestamp, PdfTrustOptions options, CancellationToken cancellationToken)
+    {
+        if (signature.Integrity != PdfSignatureIntegrity.Intact || signature.SignerCertificate is not { } signer) return false;
+        List<ReadOnlyMemory<byte>> intermediates = [.. signature.Certificates, .. options.IntermediateCertificates];
+        using (var leaf = X509CertificateLoader.LoadCertificate(signer.Span))
+            if (FindIssuers([signer, .. intermediates], leaf).Any(listed => listed.Service.IsTimestampService == isTimestamp)) return false;
+        return CheckCertificate(signer, intermediates, options.Time ?? DateTimeOffset.UtcNow, cancellationToken).Problem
+            is EuQualificationProblem.ListUnavailable or EuQualificationProblem.Unclear;
     }
 
     /// <summary>Finds out whether the lists show a certificate as qualified. This does not check whether it had expired or was revoked.</summary>
@@ -198,6 +213,10 @@ public sealed class EuTrustedLists
         var time = result.Time;
         string? country = ReadCountry(leaf.IssuerName);
         var matches = FindServices(leaf, intermediates, cancellationToken, out bool isUnclear);
+        // A closed list says nothing about later times, but another country can have taken over the service.
+        var closed = matches.Where(match => IsClosed(match.List, time)).ToList();
+        if (closed.Count > 0 && closed.Count == matches.Count) return Closed(result, closed[0].List);
+        matches.RemoveAll(closed.Contains);
         // An authority can be in the lists of two countries. Its own country decides.
         if (matches.Any(match => match.List.Territory == country)) matches.RemoveAll(match => match.List.Territory != country);
         // So another country's list does not replace it.
@@ -207,9 +226,6 @@ public sealed class EuTrustedLists
                 ? result with { Problem = EuQualificationProblem.Unclear, Message = "It is not clear whether a listed service issued the certificate, because this platform cannot check every possible issuer." }
                 : ExplainNoMatch(result, country);
 
-        // A closed list says nothing, but another country can have taken over the service.
-        if (matches.All(match => IsClosed(match.List, time))) return Closed(result, matches[0].List);
-        matches.RemoveAll(match => IsClosed(match.List, time));
         // Name a service that was in the list at this time.
         var listed = matches.FirstOrDefault(match => QualificationRules.StateAt(match.Service, time) is not null) ?? matches[0];
         var state = QualificationRules.StateAt(listed.Service, time);
@@ -296,7 +312,10 @@ public sealed class EuTrustedLists
     private static EuTrustedListInfo Expire(EuTrustedListInfo info) =>
         info with { Status = EuTrustedListStatus.Expired, Message = $"The list expired on {info.NextUpdate!.Value.UtcDateTime:yyyy-MM-dd}." };
 
-    private bool CanUse(EuTrustedListInfo info) => info.Status == EuTrustedListStatus.Verified || (info.Status == EuTrustedListStatus.Expired && acceptsExpired);
+    private bool CanUse(EuTrustedListInfo info) => CanUse(info, acceptsExpired);
+
+    internal static bool CanUse(EuTrustedListInfo info, bool acceptsExpired) =>
+        info.Status == EuTrustedListStatus.Verified || (info.Status == EuTrustedListStatus.Expired && acceptsExpired);
 
     /// <summary>Finds the listed services whose key leads to the certificate.</summary>
     private List<ListedService> FindServices(X509Certificate2 leaf, List<ReadOnlyMemory<byte>> intermediates, CancellationToken cancellationToken,
@@ -564,7 +583,7 @@ public sealed class EuTrustedLists
         return info;
     }
 
-    internal static bool TryRead(EuTrustedListFile file, out TrustedListDocument? document, out string? problem)
+    private static bool TryRead(EuTrustedListFile file, out TrustedListDocument? document, out string? problem)
     {
         try
         {

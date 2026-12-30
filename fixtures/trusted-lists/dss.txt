@@ -376,6 +376,9 @@ list XC with a service in XA	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 rule with an unknown extension	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 copy of a listed service	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 unknown type	QCERT_FOR_ESIG	QCERT_FOR_ESIG
+service that left a closed list	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+service that has another type now	CERT_FOR_ESIG	QCERT_FOR_ESIG_QSCD
+early service of another type	QCERT_FOR_ESIG	CERT_FOR_ESIG
 critical statements	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 below an authority with an unknown limit	NA	NA
 unknown status	CERT_FOR_ESIG	CERT_FOR_ESIG

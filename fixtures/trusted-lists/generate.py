@@ -229,6 +229,8 @@ def criteria(parent, content):
 
 
 def state(parent, kind, name, party, status, since, purposes, rules):
+    if status.startswith("PKC:"):
+        kind, status = "CA/PKC", status[4:]
     element(parent, "ServiceTypeIdentifier", "http://uri.etsi.org/TrstSvc/Svctype/" + kind)
     named(parent, "ServiceName", ("de", name + " (deutsch)"), ("en", name))
     identity(parent, "ServiceDigitalIdentity", [party])
@@ -284,7 +286,7 @@ def canonical(node, exclusive=True):
     return etree.tostring(node, method="c14n", exclusive=exclusive, with_comments=False)
 
 
-def sign_list(root, party, exclusive=True):
+def sign_list(root, party, exclusive=True, others=()):
     """Sign with an enveloped XAdES signature, using the canonical form of libxml2."""
     method = EXCLUSIVE if exclusive else INCLUSIVE
     digest = base64.b64encode(hashlib.sha256(etree.tostring(root.getroottree(), method="c14n", exclusive=exclusive, with_comments=False)).digest()).decode()
@@ -294,7 +296,9 @@ def sign_list(root, party, exclusive=True):
     is_rsa = isinstance(party.key, rsa.RSAPrivateKey)
     element(info, "SignatureMethod", space=DSIG, Algorithm="http://www.w3.org/2001/04/xmldsig-more#" + ("rsa-sha256" if is_rsa else "ecdsa-sha256"))
     value = element(signature, "SignatureValue", space=DSIG)
-    element(element(element(signature, "KeyInfo", space=DSIG), "X509Data", space=DSIG), "X509Certificate", base64.b64encode(party.der()).decode(), space=DSIG)
+    data = element(element(signature, "KeyInfo", space=DSIG), "X509Data", space=DSIG)
+    for named_party in (*others, party):
+        element(data, "X509Certificate", base64.b64encode(named_party.der()).decode(), space=DSIG)
     qualifying = element(element(signature, "Object", space=DSIG), "QualifyingProperties", space=XADES, Target="#signature")
     properties = element(qualifying, "SignedProperties", space=XADES, Id="properties")
     own = element(properties, "SignedSignatureProperties", space=XADES)
@@ -428,6 +432,11 @@ def main():
     # Anyone can put the name and key of a listed service in a certificate and sign it with another key.
     cases.append(("copy of a listed service", Party("Invented CA", unlisted, authority=True, key=full.key, start=ISSUED, extensions=stated)))
     case("unknown type", full, statements(True, (4,)))
+    guest = Party("Invented Leaving CA", country="XE", authority=True)
+    case("service that left a closed list", guest, stated)
+    before, after = Party("Invented Former CA", root, authority=True), Party("Invented Later CA", root, authority=True)
+    case("service that has another type now", before, stated)
+    case("early service of another type", after, statements(True), start=early)
     case("critical statements", full, stated, critical=True)
     case("below an authority with an unknown limit", limited, stated)
     case("unknown status", odd, stated)
@@ -455,6 +464,9 @@ def main():
              ("CA/QC", "Invented New Service", moved, [("granted", datetime.datetime(2026, 7, 1), ALL, [])]),
              ("CA/QC", "Invented Earlier Service", moved, [("granted", NEW, ALL, [])]),
              *(("CA/QC", f"Invented {kind} CA", issuer, [("granted", NEW, ALL, [(["QCStatement", "QCForESig"], damaged[kind])])]) for kind, issuer in careless.items()),
+             ("CA/QC", "Invented Leaving CA", guest, [("granted", NEW, ALL, [])]),
+             ("CA/QC", "Invented Former CA", before, [("PKC:recognisedatnationallevel", datetime.datetime(2026, 6, 1), [], []), ("granted", NEW, ALL, [])]),
+             ("CA/QC", "Invented Later CA", after, [("granted", NEW, ALL, []), ("PKC:undersupervision", OLD, [], [])]),
              ("CA/QC", "Invented Restricted CA", restricted, [("granted", NEW, (*ALL, "unknown"), [])]),
              ("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])]),
              ("CA/QC", "Invented Guest CA", absent, [("granted", NEW, ALL, [])]),
@@ -464,6 +476,7 @@ def main():
     files["XA.xml"] = sign_list(listed, agency)
 
     # The other lists have one problem each. XG has no file.
+    helper = Party("Invented Second List Signer", country="XE")
     signers_, others = {"XA": agency}, {}
     for territory, options in (("XB", {"version": "5"}), ("XC", {}), ("XD", {}), ("XE", {"due": None}), ("XF", {}), ("XG", {}),
                                ("XH", {"issued": datetime.datetime(2026, 1, 1), "due": datetime.datetime(2026, 7, 1)})):
@@ -474,12 +487,14 @@ def main():
         services(listed, ("CA/QC", "Invented CA", authority, states[:1] if territory != "XF" else [("granted", NEW, ALL, [])]),
                  *([("TSA/QTST", "Invented Closed Timestamps", closed_stamps, [("granted", NEW, [], [])]),
                     ("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])]),
+                    ("CA/QC", "Invented Leaving CA", guest, [("granted", NEW, ALL, [])]),
                     ("CA/QC", "Invented Unreadable CA", Unreadable(), [("granted", NEW, ALL, [])])] if territory == "XE" else []),
                  *([("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])])] if territory == "XC" else []))
         if territory == "XF":
             next(listed.iter(f"{{{TSL}}}StatusStartingTime")).text = "yesterday"
         if territory != "XG":
-            files[territory + ".xml"] = sign_list(listed, Party("Stranger", country=territory) if territory == "XC" else signers_[territory], territory != "XD")
+            files[territory + ".xml"] = sign_list(listed, Party("Stranger", country=territory) if territory == "XC" else signers_[territory], territory != "XD",
+                                                  [helper] if territory == "XE" else [])
 
     case("list XE without the service", Party("Invented Later CA", country="XE", authority=True), stated, country="XE")
 
@@ -488,7 +503,8 @@ def main():
     second = Party("Invented Commission 2", country="XZ")
     mime = "application/vnd.etsi.tsl+xml"
     pointers = [("XA", "https://example.invalid/XA.pdf", [agency], "application/pdf")] + [
-        (territory, f"https://example.invalid/{territory}.xml", [party], mime) for territory, party in signers_.items()]
+        # The list of XE names both of its announced certificates.
+        (territory, f"https://example.invalid/{territory}.xml", [helper, party] if territory == "XE" else [party], mime) for territory, party in signers_.items()]
     for name, sequence, signer, announced, information in (
             ("EU.xml", 1, first, [first, second], ["https://example.invalid/journal"]),
             ("EU-next.xml", 2, second, [second], ["https://example.invalid/EU.xml", "https://example.invalid/journal"])):
@@ -530,6 +546,9 @@ def main():
     after_closing = datetime.datetime(2026, 11, 15, 12, tzinfo=UTC)
     for name, moment_ in (("timestamp-from-closed-list.pdf", after_closing), ("timestamp-before-closing.pdf", SIGNED)):
         files[name] = sign(lost, withdrawn, service=closed_stamps, stamped=moment_)
+    # Only the timestamping service is in a list that can be used.
+    files["missing-list-with-timestamp.pdf"] = sign(others["XG"], service=stamps)
+    files["missing-list-with-unlisted-timestamp.pdf"] = sign(others["XG"], service=foreign_stamps, chain=[only_signatures])
     files["renewed-authority.pdf"] = sign(person, reissued)
     files["not-listed.pdf"] = sign(Party("Test Stranger", unlisted, start=ISSUED, extensions=stated, organization="Test"), unlisted)
     files["certificates.txt"] = "".join(f"{name}\t{base64.b64encode(party.der()).decode()}\n" for name, party in cases + [("lower authority", below), ("renewed lower authority", renewed), ("limited authority", limited),

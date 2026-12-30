@@ -27,13 +27,14 @@ internal static class QualificationRules
         return issued.Purpose == then.Purpose ? then : Unclear("The certificate had another purpose when it was issued.");
     }
 
-    internal static ServiceState? StateAt(TrustedService service, DateTimeOffset time) => service.States.FirstOrDefault(state => state.Start <= time);
+    internal static ServiceState? StateAt(TrustedService service, DateTimeOffset time) =>
+        service.States.FirstOrDefault(state => state.Start <= time) is { Status: not null } state ? state : null;
 
     private static Result DecideAt(CertificateFacts certificate, IReadOnlyList<TrustedService> services, DateTimeOffset time)
     {
         var states = services.Select(service => StateAt(service, time)).OfType<ServiceState>().ToList();
         if (states.Count == 0)
-            return new Result(EuQualificationStatus.NotQualified, EuQualificationProblem.ServiceNotQualified, "The service was not listed yet at that time.");
+            return new Result(EuQualificationStatus.NotQualified, EuQualificationProblem.ServiceNotQualified, "The service was not listed for this at that time.");
         if (time < Regulation || certificate.NotBefore < Regulation) return DecideUnderDirective(certificate, states, time);
 
         var (signature, signatureQualifiers) = Check(certificate, states, "ForeSignatures", "QCForESig", 1, ["QCForESeal", "QCForWSA", "QCForLegalPerson"]);
@@ -75,7 +76,7 @@ internal static class QualificationRules
     {
         if (states.Select(state => state.Status).Distinct(StringComparer.Ordinal).Count() > 1)
             return Unclear("The list has several entries for the service with different statuses.");
-        string status = states[0].Status;
+        string? status = states[0].Status;
         if (time < Regulation
             ? status is "supervisionceased" or "supervisionrevoked" or "accreditationceased" or "accreditationrevoked"
             : status == "withdrawn" || !states.Any(state => state.Purposes.Contains("ForeSignatures")))

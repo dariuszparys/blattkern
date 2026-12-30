@@ -34,8 +34,8 @@ internal static class XmlSignatureVerifier
                 ? keyInfo.GetElementsByTagName("X509Certificate", Dsig).OfType<XmlElement>().Select(element => Convert.FromBase64String(element.InnerText)).ToList()
                 : [];
             if (named.Count == 0) return (EuTrustedListStatus.UnsupportedSignature, "The signature does not contain the certificate of its signer.");
-            signer = signers.FirstOrDefault(known => named.Any(certificate => known.Span.SequenceEqual(certificate)));
-            if (signer.IsEmpty) return (EuTrustedListStatus.UnknownSigner, "The list is signed with a certificate that is not announced for it.");
+            var possible = signers.Where(known => named.Any(certificate => known.Span.SequenceEqual(certificate))).ToList();
+            if (possible.Count == 0) return (EuTrustedListStatus.UnknownSigner, "The list is signed with a certificate that is not announced for it.");
 
             if (Algorithm(Child(signedInfo, "CanonicalizationMethod")) != ExclusiveCanonicalization || HasPrefixList(signedInfo))
                 return Unsupported("canonicalization");
@@ -48,9 +48,18 @@ internal static class XmlSignatureVerifier
             // Check first that the signer wrote the references, because following them takes the most time.
             using var canonical = new MemoryStream();
             XmlCanonicalizer.Write(signedInfo, null, canonical);
-            using var certificate = X509CertificateLoader.LoadCertificate(signer.Span);
             string? method = Algorithm(Child(signedInfo, "SignatureMethod"));
-            bool? isRight = CheckValue(certificate, method, canonical.ToArray(), Convert.FromBase64String(signatureValue.InnerText));
+            byte[] value = Convert.FromBase64String(signatureValue.InnerText);
+            bool? isRight = false;
+            // The signature can name other certificates too, such as the one of the issuer.
+            foreach (var known in possible)
+            {
+                signer = known;
+                using var certificate = X509CertificateLoader.LoadCertificate(known.Span);
+                var answer = CheckValue(certificate, method, canonical.ToArray(), value);
+                if (answer != false) isRight = answer;
+                if (answer == true) break;
+            }
             if (isRight is null) return Unsupported(method ?? "signature");
             if (isRight == false) return (EuTrustedListStatus.InvalidSignature, "The signature is wrong.");
             foreach (var reference in references)

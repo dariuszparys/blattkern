@@ -13,8 +13,8 @@ internal sealed record ListPointer(string Territory, string Location, List<ReadO
 /// <summary>A certificate that identifies a service. Another certificate with the same name and key identifies it too.</summary>
 internal sealed record ServiceIdentity(ReadOnlyMemory<byte> Certificate, string Key);
 
-/// <summary>What a list says about a service from a time on.</summary>
-internal sealed record ServiceState(string Status, DateTimeOffset Start, FrozenSet<string> Purposes, List<QualificationRule> Rules);
+/// <summary>What a list says about a service from a time on. The status is null if the service had another type then.</summary>
+internal sealed record ServiceState(string? Status, DateTimeOffset Start, FrozenSet<string> Purposes, List<QualificationRule> Rules);
 
 /// <summary>Qualifiers for the certificates that match. A null criterion is one that this package does not know.</summary>
 internal sealed record QualificationRule(Criterion Criterion, FrozenSet<string> Qualifiers, bool IsCritical);
@@ -127,21 +127,26 @@ internal sealed class TrustedListDocument
             foreach (var service in Children(services, "TSPService"))
             {
                 if (Child(service, "ServiceInformation") is not { } information) continue;
-                bool isTimestampService = Text(information, "ServiceTypeIdentifier") == ServiceTypes + "TSA/QTST";
-                if (!isTimestampService && Text(information, "ServiceTypeIdentifier") != ServiceTypes + "CA/QC") continue;
                 var read = Child(information, "ServiceDigitalIdentity") is { } identity
                     ? identity.GetElementsByTagName("X509Certificate", Tsl).OfType<XmlElement>().Select(ReadIdentity).ToList()
                     : [];
                 var identities = read.OfType<ServiceIdentity>().ToList();
-                var states = new List<ServiceState> { ReadState(information) };
-                if (Child(service, "ServiceHistory") is { } history)
-                    states.AddRange(Children(history, "ServiceHistoryInstance").Select(ReadState));
-                result.Add(new TrustedService(isTimestampService, name, ReadName(information, "ServiceName"), identities, identities.Count > 0 && identities.Count == read.Count,
-                    // If two states start at the same time, the first one in the list is the newer one.
-                    [.. states.OrderByDescending(state => state.Start)]));
+                List<XmlElement> elements = [information, .. Child(service, "ServiceHistory") is { } history ? Children(history, "ServiceHistoryInstance") : []];
+                // A service can have had another type before.
+                foreach (string type in new[] { "CA/QC", "TSA/QTST" })
+                {
+                    if (!elements.Any(element => HasType(element, type))) continue;
+                    var states = elements.Select(element => HasType(element, type) ? ReadState(element)
+                        : new ServiceState(null, ReadTime(Text(element, "StatusStartingTime") ?? ""), FrozenSet<string>.Empty, []));
+                    result.Add(new TrustedService(type == "TSA/QTST", name, ReadName(information, "ServiceName"), identities, identities.Count > 0 && identities.Count == read.Count,
+                        // If two states start at the same time, the first one in the list is the newer one.
+                        [.. states.OrderByDescending(state => state.Start)]));
+                }
             }
         }
         return result;
+
+        static bool HasType(XmlElement element, string type) => Text(element, "ServiceTypeIdentifier") == ServiceTypes + type;
     }
 
     /// <summary>Identifies a certificate by its subject and key.</summary>

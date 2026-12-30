@@ -557,6 +557,14 @@ internal sealed class PdfIndex
         return Security?.OpenObject(obj, syntax) ?? obj;
     }
 
+    /// <summary>Returns the physical range of an uncompressed object without a stream, or null for any other object.</summary>
+    internal (long Start, long End)? LocateDirect(PdfRef reference, PdfSyntax syntax)
+    {
+        if (!entries.TryGetValue(reference.Number, out var entry) || entry.Kind != EntryKind.Direct) return null;
+        long start = syntax.SkipWhitespace(entry.First);
+        return syntax.ReadIndirect(start) is { StreamOffset: null } obj && obj.Reference == reference ? (start, syntax.Position) : null;
+    }
+
     private static long AfterSubsectionHeader(PdfSyntax syntax)
     {
         // The first fixed-width row starts immediately after the subsection header's EOL.

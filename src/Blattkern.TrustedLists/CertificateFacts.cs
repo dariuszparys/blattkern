@@ -12,7 +12,7 @@ internal sealed class CertificateFacts
 
     internal bool IsStatedQualified { get; }
     internal bool IsStatedOnDevice { get; }
-    /// <summary>1 for signatures, 2 for seals and 3 for websites.</summary>
+    /// <summary>1 for signatures, 2 for seals and 3 for websites. Only 0 if the certificate states other types.</summary>
     internal HashSet<int> Types { get; } = [];
     internal HashSet<string> Policies { get; } = [];
     internal HashSet<string>? ExtendedUsages { get; }
@@ -67,6 +67,7 @@ internal sealed class CertificateFacts
                                     if (types.ReadObjectIdentifier() is { } type && type.StartsWith(Statement + "6.", StringComparison.Ordinal) &&
                                         type[^1] is >= '1' and <= '3' && type.Length == Statement.Length + 3)
                                         Types.Add(type[^1] - '0');
+                                if (Types.Count == 0) Types.Add(0);
                                 break;
                         }
                     }

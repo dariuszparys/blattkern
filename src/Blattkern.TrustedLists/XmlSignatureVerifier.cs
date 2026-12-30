@@ -125,11 +125,18 @@ internal static class XmlSignatureVerifier
         if (algorithm is not var (kind, hash)) return null;
         if (kind == "EC")
         {
-            using var ec = certificate.GetECDsaPublicKey();
+            using var ec = GetEcKey(certificate);
             return ec is { KeySize: >= 256 } ? ec.VerifyData(data, value, hash, DSASignatureFormat.IeeeP1363FixedFieldConcatenation) : null;
         }
         using var rsa = GetRsaKey(certificate, kind == "PSS");
         return rsa is { KeySize: >= 2048 } ? rsa.VerifyData(data, value, hash, kind == "PSS" ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1) : null;
+    }
+
+    private static ECDsa? GetEcKey(X509Certificate2 certificate)
+    {
+        try { return certificate.GetECDsaPublicKey(); }
+        // The platform does not know the curve.
+        catch (CryptographicException) { return null; }
     }
 
     /// <summary>.NET does not return a key that is only for RSA-PSS, such as the one of Germany's list.</summary>

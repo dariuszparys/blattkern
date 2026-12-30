@@ -146,7 +146,7 @@ def identity(parent, name, parties):
             identity(group, "ServiceDigitalIdentity", [party])
         return
     for party in parties:
-        element(element(group, "DigitalId"), "X509Certificate", base64.b64encode(party.der()).decode())
+        element(element(group, "DigitalId"), "X509Certificate", "?" if party is None else base64.b64encode(party.der()).decode())
 
 
 def trusted_list(territory, sequence, issued=datetime.datetime(2026, 11, 1), due=datetime.datetime(2027, 5, 1), version="6", pointers=None, information=()):
@@ -246,6 +246,9 @@ def state(parent, kind, name, party, status, since, purposes, rules):
                 element(listed, "Qualifier", space=RULES, uri=INFO + qualifier)
             criteria(rule, condition)
     for purpose in purposes:
+        if purpose == "unknown":
+            element(element(extensions, "Extension", Critical="true"), "Limit", "?", space="https://example.invalid/unknown")
+            continue
         information = element(element(extensions, "Extension", Critical="true"), "AdditionalServiceInformation")
         element(information, "URI", INFO + purpose, xml_lang="en")
 
@@ -420,6 +423,9 @@ def main():
     shared, absent = Party("Invented Shared CA", country="ZZ", authority=True), Party("Invented Guest CA", country="XC", authority=True)
     case("service in several lists", shared, stated)
     case("list XC with a service in XA", absent, stated)
+    restricted = Party("Invented Restricted CA", root, authority=True)
+    case("rule with an unknown extension", restricted, stated)
+    case("unknown type", full, statements(True, (4,)))
     case("critical statements", full, stated, critical=True)
     case("below an authority with an unknown limit", limited, stated)
     case("unknown status", odd, stated)
@@ -447,6 +453,7 @@ def main():
              ("CA/QC", "Invented New Service", moved, [("granted", datetime.datetime(2026, 7, 1), ALL, [])]),
              ("CA/QC", "Invented Earlier Service", moved, [("granted", NEW, ALL, [])]),
              *(("CA/QC", f"Invented {kind} CA", issuer, [("granted", NEW, ALL, [(["QCStatement", "QCForESig"], damaged[kind])])]) for kind, issuer in careless.items()),
+             ("CA/QC", "Invented Restricted CA", restricted, [("granted", NEW, (*ALL, "unknown"), [])]),
              ("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])]),
              ("CA/QC", "Invented Guest CA", absent, [("granted", NEW, ALL, [])]),
              ("CA/PKC", "Not a qualified service", unlisted, [("recognisedatnationallevel", NEW, [], [])]),
@@ -487,7 +494,11 @@ def main():
                                              information=information), signer)
     # Later, the Official Journal names a certificate that no earlier issue announces.
     third = Party("Invented Commission 3", country="XZ")
-    files["EU-new-journal.xml"] = sign_list(trusted_list("EU", 3, pointers=[("EU", "https://example.invalid/EU-new-journal.xml", [third], mime)] + pointers), third)
+    files["EU-new-journal.xml"] = sign_list(trusted_list("EU", 3, pointers=[("EU", "https://example.invalid/EU-new-journal.xml", [third], mime)] + pointers
+                                                              # One damaged certificate must not affect the other countries.
+                                                              + [("XG", "https://example.invalid/XG.xml", [None], mime)]), third)
+    # The second issue dropped this signer.
+    files["EU-retired-signer.xml"] = sign_list(trusted_list("EU", 4, pointers=[("EU", "https://example.invalid/EU-next.xml", [first], mime)] + pointers), first)
     files["commission.cer"] = first.der()
     files["commission-new.cer"] = third.der()
 

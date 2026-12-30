@@ -93,7 +93,7 @@ public sealed class EuTrustedLists
                 {
                     foreach (var service in list.ReadServices())
                     {
-                        if (service.Identities.Count == 0 && !service.IsTimestampService) result.incomplete.Add(info.Territory);
+                        if (!service.IsComplete && !service.IsTimestampService) result.incomplete.Add(info.Territory);
                         foreach (var identity in service.Identities)
                         {
                             string name = identity.Key[..identity.Key.LastIndexOf('\n')];
@@ -133,8 +133,9 @@ public sealed class EuTrustedLists
         var timestamping = issuers.Where(listed => listed.Service.IsTimestampService && signature.Timestamp?.Time is { } stamped &&
                 !IsClosed(listed.List, stamped) && IsActiveAt(listed.Service, stamped))
             .Select(listed => listed.Identity.Certificate).ToList();
-        // An unrelated authority leads to the right answer, which is that the signer's is unknown.
-        if (trusted.Count == 0 && CanUse(Refresh(listOfLists)) && services.Values.SelectMany(entries => entries)
+        // An unrelated authority leads to the right answer, which is that the signer's is unknown. That is only true if its list can be used.
+        if (trusted.Count == 0 && signature.SignerCertificate is { } unknown && CheckCertificate(unknown, [], options.Time ?? DateTimeOffset.UtcNow, cancellationToken).Problem
+                is not (EuQualificationProblem.ListUnavailable or EuQualificationProblem.Unclear) && services.Values.SelectMany(entries => entries)
                 .FirstOrDefault(listed => !listed.Service.IsTimestampService && CanUse(Refresh(listed.List))) is { } any)
             trusted.Add(any.Identity.Certificate);
         PdfSignatureTrust? trust = null;
@@ -265,6 +266,12 @@ public sealed class EuTrustedLists
             {
                 Problem = EuQualificationProblem.ListUnavailable,
                 Message = $"The issuer does not name a country with a list, and these lists cannot be used: {gaps}."
+            };
+        if (incomplete.Count > 0)
+            return result with
+            {
+                Problem = EuQualificationProblem.Unclear,
+                Message = $"These lists name a service whose certificate this platform cannot read: {string.Join(", ", incomplete.Order(StringComparer.Ordinal))}."
             };
         return result with
         {
@@ -441,7 +448,7 @@ public sealed class EuTrustedLists
     private static bool IsClosed(EuTrustedListInfo list, DateTimeOffset time) => list.NextUpdate is null && list.IssueDate < time;
 
     private static bool IsActiveAt(TrustedService service, DateTimeOffset time) =>
-        QualificationRules.StateAt(service, time)?.Status is "granted" or "undersupervision" or "supervisionincessation" or "accredited";
+        QualificationRules.StateAt(service, time) is { } state && !state.Rules.Any(rule => rule.Criterion is UnknownCriterion) && state.Status is "granted" or "undersupervision" or "supervisionincessation" or "accredited";
 
     private static string? ReadCountry(X500DistinguishedName name)
     {
@@ -465,13 +472,16 @@ public sealed class EuTrustedLists
             });
         documents.Sort(static (a, b) => Nullable.Compare(a.SequenceNumber, b.SequenceNumber));
         IReadOnlyList<ReadOnlyMemory<byte>> signers = options.ListOfListsCertificates;
+        var announcedBefore = new List<ReadOnlyMemory<byte>>();
         (TrustedListDocument Document, EuTrustedListInfo Info)? best = null;
         EuTrustedListInfo? failure = null;
         foreach (var document in documents)
         {
             var info = Check(document, "EU", null, signers, options, time, out _, out var signer);
             // A newer publication in the Official Journal starts a new row of issues.
-            if (info.Status == EuTrustedListStatus.UnknownSigner) info = Check(document, "EU", null, options.ListOfListsCertificates, options, time, out _, out signer);
+            // A certificate that an earlier issue announced and a later one dropped does not count anymore.
+            if (info.Status == EuTrustedListStatus.UnknownSigner)
+                info = Check(document, "EU", null, [.. options.ListOfListsCertificates.Where(certificate => !Contains(announcedBefore, certificate))], options, time, out _, out signer);
             if (info.Status is EuTrustedListStatus.Verified or EuTrustedListStatus.Expired)
             {
                 List<ListPointer> announced;
@@ -483,8 +493,10 @@ public sealed class EuTrustedLists
                     continue;
                 }
                 var own = announced.SelectMany(pointer => pointer.Signers).ToList();
-                if (own.Any(certificate => certificate.Span.SequenceEqual(signer.Span)))
+                // TS 119 615 requires this of every issue (step PRO-4.1.4-11 g).
+                if (Contains(own, signer))
                 {
+                    announcedBefore.AddRange(own);
                     signers = own;
                     best = (document, info with { Location = announced[0].Location });
                     continue;
@@ -499,6 +511,9 @@ public sealed class EuTrustedLists
         // The reason for the newest issue helps more than the expiry of an old one.
         return (null, failure?.SequenceNumber > result.SequenceNumber ? failure : result);
     }
+
+    private static bool Contains(List<ReadOnlyMemory<byte>> certificates, ReadOnlyMemory<byte> wanted) =>
+        certificates.Any(certificate => certificate.Span.SequenceEqual(wanted.Span));
 
     private static (TrustedListDocument?, EuTrustedListInfo) FindCountryList(string territory, string location, List<ReadOnlyMemory<byte>> signers,
         List<EuTrustedListFile> files, EuTrustedListOptions options, DateTimeOffset time, Dictionary<string, string> unused)
@@ -545,7 +560,7 @@ public sealed class EuTrustedLists
         return info;
     }
 
-    private static bool TryRead(EuTrustedListFile file, out TrustedListDocument? document, out string? problem)
+    internal static bool TryRead(EuTrustedListFile file, out TrustedListDocument? document, out string? problem)
     {
         try
         {

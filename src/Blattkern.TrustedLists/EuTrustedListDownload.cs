@@ -73,8 +73,12 @@ public sealed class EuTrustedListDownload
             finally { gate.Release(); }
         })).ConfigureAwait(false);
         for (int i = 0; i < results.Length; i++)
-            if (results[i].File is { } file) files.Add(file);
-            else failures.Add(new EuTrustedListFailure(wanted[i].Territory, wanted[i].Location!, results[i].Problem!));
+        {
+            // A server can answer with a web page. It must not replace a saved list.
+            string? why = results[i].Problem;
+            if (results[i].File is { } file && EuTrustedLists.TryRead(file, out _, out why)) files.Add(file);
+            else failures.Add(new EuTrustedListFailure(wanted[i].Territory, wanted[i].Location!, why!));
+        }
         foreach (string territory in chosen ?? [])
             if (lists.Lists.Count > 1 && !lists.Lists.Any(list => list.Territory == territory))
                 failures.Add(new EuTrustedListFailure(territory, "", "The list of trusted lists does not name this country."));

@@ -373,6 +373,8 @@ rule with no other criteria	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 rule with empty usages	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 service in several lists	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 list XC with a service in XA	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+rule with an unknown extension	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+unknown type	QCERT_FOR_ESIG	QCERT_FOR_ESIG
 critical statements	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 below an authority with an unknown limit	NA	NA
 unknown status	CERT_FOR_ESIG	CERT_FOR_ESIG

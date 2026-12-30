@@ -64,7 +64,7 @@ All lists have about 40 MB. `RunAsync(client, ["DE", "AT"])` downloads only some
 
 ## If a list has a problem
 
-`EuTrustedLists.Lists` names every country and the state of its list: missing, expired, changed, signed by someone else, or in an unsupported form. The other countries stay usable. A signature from an affected country gets `NotChecked` with the reason, not `NotQualified`. A few services are in the list of another country than the one in their certificate. If only that list cannot be used, the answer is `NotQualified`, and the message names the lists that are missing. A list that expires while you use it counts as expired from then on. `AcceptExpiredLists` uses expired lists anyway. The United Kingdom's list was closed at the end of 2020 and gives no answer for later times.
+`EuTrustedLists.Lists` names every country and the state of its list: missing, expired, changed, signed by someone else, or in an unsupported form. The other countries stay usable. A signature from an affected country gets `NotChecked` with the reason, not `NotQualified`. `Trust` is null then, unless your options name certificates that you trust. A few services are in the list of another country than the one in their certificate. If only that list cannot be used, the answer is `NotQualified`, and the message names the lists that are missing. A list that expires while you use it counts as expired from then on. `AcceptExpiredLists` uses expired lists anyway. The United Kingdom's list was closed at the end of 2020 and gives no answer for later times.
 
 ## The EU's certificates
 

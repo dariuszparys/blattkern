@@ -26,7 +26,8 @@ internal sealed record ExtendedUsageCriterion(List<string> Usages) : Criterion;
 internal sealed record SubjectCriterion(List<string> Attributes) : Criterion;
 internal sealed record UnknownCriterion : Criterion;
 
-internal sealed record TrustedService(bool IsTimestampService, string? Provider, string? Name, List<ServiceIdentity> Identities, List<ServiceState> States);
+internal sealed record TrustedService(bool IsTimestampService, string? Provider, string? Name, List<ServiceIdentity> Identities, bool IsComplete,
+    List<ServiceState> States);
 
 /// <summary>Reads the parts of a trusted list (ETSI TS 119 612, version 6) that matter for signatures.</summary>
 internal sealed class TrustedListDocument
@@ -95,15 +96,15 @@ internal sealed class TrustedListDocument
             if (territory is null || type != ListMimeType) continue;
             var signers = Child(pointer, "ServiceDigitalIdentities") is { } identities
                 ? identities.GetElementsByTagName("X509Certificate", Tsl).OfType<XmlElement>()
-                    .Select(certificate => (ReadOnlyMemory<byte>)Convert.FromBase64String(certificate.InnerText)).ToList()
+                    .Select(certificate => ReadBase64(certificate.InnerText)).Where(certificate => !certificate.IsEmpty).ToList()
                 : [];
             result.Add(new ListPointer(territory, location, signers));
         }
         return result;
     }
 
-    /// <summary>Reads the services that issue qualified certificates or qualified timestamps. One without identities has no certificate that this
-    /// platform can read.</summary>
+    /// <summary>Reads the services that issue qualified certificates or qualified timestamps. One that is not complete has a certificate that
+    /// this platform cannot read.</summary>
     internal List<TrustedService> ReadServices()
     {
         var result = new List<TrustedService>();
@@ -117,14 +118,16 @@ internal sealed class TrustedListDocument
                 if (Child(service, "ServiceInformation") is not { } information) continue;
                 bool isTimestampService = Text(information, "ServiceTypeIdentifier") == ServiceTypes + "TSA/QTST";
                 if (!isTimestampService && Text(information, "ServiceTypeIdentifier") != ServiceTypes + "CA/QC") continue;
-                var identities = Child(information, "ServiceDigitalIdentity") is { } identity
-                    ? identity.GetElementsByTagName("X509Certificate", Tsl).OfType<XmlElement>().Select(ReadIdentity).OfType<ServiceIdentity>().ToList()
+                var read = Child(information, "ServiceDigitalIdentity") is { } identity
+                    ? identity.GetElementsByTagName("X509Certificate", Tsl).OfType<XmlElement>().Select(ReadIdentity).ToList()
                     : [];
+                var identities = read.OfType<ServiceIdentity>().ToList();
                 var states = new List<ServiceState> { ReadState(information) };
                 if (Child(service, "ServiceHistory") is { } history)
                     states.AddRange(Children(history, "ServiceHistoryInstance").Select(ReadState));
-                states.Sort(static (a, b) => b.Start.CompareTo(a.Start));
-                result.Add(new TrustedService(isTimestampService, name, ReadName(information, "ServiceName"), identities, states));
+                result.Add(new TrustedService(isTimestampService, name, ReadName(information, "ServiceName"), identities, identities.Count > 0 && identities.Count == read.Count,
+                    // If two states start at the same time, the first one in the list is the newer one.
+                    [.. states.OrderByDescending(state => state.Start)]));
             }
         }
         return result;
@@ -137,6 +140,13 @@ internal sealed class TrustedListDocument
     /// <summary>A name without differences in case, spaces and text encoding, which RFC 5280 ignores too.</summary>
     internal static string NameKey(X500DistinguishedName name) =>
         string.Join(' ', name.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
+
+    /// <summary>Returns nothing for a damaged value, so that it affects only one country.</summary>
+    private static ReadOnlyMemory<byte> ReadBase64(string text)
+    {
+        try { return Convert.FromBase64String(text); }
+        catch (FormatException) { return default; }
+    }
 
     private static ServiceIdentity? ReadIdentity(XmlElement element)
     {
@@ -165,6 +175,9 @@ internal sealed class TrustedListDocument
                     }
                     else if (Is(content, "Qualifications", Qualifications))
                         foreach (var rule in Children(content, "QualificationElement", Qualifications)) rules.Add(ReadRule(rule, isCritical));
+                    // These two do not limit the service. Any other critical extension must be understood, so the answer is unclear.
+                    else if (isCritical && !Is(content, "ExpiredCertsRevocationInfo", Tsl) && content.LocalName != "TakenOverBy")
+                        rules.Add(new QualificationRule(new UnknownCriterion(), FrozenSet<string>.Empty, true));
             }
         string status = Text(element, "ServiceStatus") ?? "";
         return new ServiceState(status[(status.LastIndexOf('/') + 1)..], ReadTime(Text(element, "StatusStartingTime") ?? ""), purposes.ToFrozenSet(), rules);

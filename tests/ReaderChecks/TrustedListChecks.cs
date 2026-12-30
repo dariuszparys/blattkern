@@ -109,6 +109,10 @@ internal static class TrustedListChecks
             EuTrustedListFile[] more = [.. all, Read("EU-new-journal.xml")];
             var updated = EuTrustedLists.Open(more, options with { ListOfListsCertificates = [Load("commission.cer"), Load("commission-new.cer")] });
             Require(updated.Lists[0] is { Status: EuTrustedListStatus.Verified, SequenceNumber: 3 } && updated.UnusedFiles.Count == 0, "new publication");
+            Require(Check(updated, "none stated 1").Status == EuQualificationStatus.Qualified, "a damaged certificate of another country");
+            // A certificate that the Commission replaced cannot sign a new issue.
+            var replaced = Open([.. all, Read("EU-retired-signer.xml")]);
+            Require(replaced.Lists[0] is { Status: EuTrustedListStatus.Verified, SequenceNumber: 2 } && replaced.UnusedFiles.Keys.Single() == "EU-retired-signer.xml", "retired signer");
             var outdated = EuTrustedLists.Open(more, options);
             Require(outdated.Lists[0].SequenceNumber == 2 && outdated.UnusedFiles.Keys.Single() == "EU-new-journal.xml", "unknown publication");
             Require(EuTrustedLists.Open(more, options with { Time = new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero) }).Lists.Single() is
@@ -132,6 +136,8 @@ internal static class TrustedListChecks
                 ["early QCSSCDStatusAsInCert qcp+"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
                 // Table 5 applies to certificates from before July 2016 also today.
                 ["early QCStatement silent"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
+                // The standard does not cover a type that does not exist yet. DSS ignores it.
+                ["unknown type"] = (EuQualificationStatus.NotQualified, null, null),
                 // DSS did not get the certificate in between.
                 ["below a listed service"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, true)
             };
@@ -306,7 +312,11 @@ internal static class TrustedListChecks
                 Trust.Status: PdfTrustStatus.NotChecked, Qualification: { Status: EuQualificationStatus.NotChecked, Problem: SignatureNotIntact }
             }, "changed document");
             using var stamped = PdfDocument.OpenReadOnly(File.ReadAllBytes(Path.Combine(fixtures, "trust", "document-timestamp.pdf")));
-            Require(lists.CheckSignature(stamped.ReadSignatures().Single()) is { Trust.Status: PdfTrustStatus.NotTrusted, Qualification: null }, "document timestamp");
+            Require(lists.CheckSignature(stamped.ReadSignatures().Single()) is { Trust: null, Qualification: null }, "document timestamp");
+            // Trust gives no answer either if the list of the signer's country is missing, unless the application trusts someone itself.
+            var without = Open(Without("XA.xml"));
+            Require(Sign(without, "qualified", at) is { Trust: null, Qualification.Problem: ListUnavailable } &&
+                    Sign(without, "qualified", at with { TrustedCertificates = [Load("commission.cer")] }).Trust is { Status: PdfTrustStatus.NotTrusted }, "missing list");
         }
 
         void CheckFiles()
@@ -371,6 +381,10 @@ internal static class TrustedListChecks
 
             using var maintenance = new HttpClient(new ListServer(_ => "<html>Back soon</html>"u8.ToArray()));
             Require((await EuTrustedListDownload.RunAsync(maintenance, null, options, start)).Failures.Single().Message.StartsWith("The file cannot be read"), "web page");
+
+            using var partial = new HttpClient(new ListServer(name => name is "XA.xml" ? "<html>Back soon</html>"u8.ToArray() : Load(name)));
+            var page = await EuTrustedListDownload.RunAsync(partial, ["XA"], options, start);
+            Require(page.Files.Count == 2 && page.Failures.Single() is { Territory: "XA" } bad && bad.Message.StartsWith("The file cannot be read"), "web page in place of a country list");
 
             using var stuck = new HttpClient(new ListServer(_ => throw new HttpRequestException("No connection.")));
             Require((await EuTrustedListDownload.RunAsync(stuck, null, options, start)).Failures.Single().Message == "No connection.", "no connection");

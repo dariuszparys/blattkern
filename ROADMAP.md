@@ -5,12 +5,10 @@ doubts a number, a table or a chart should be able to recover the exact measurem
 from, using only the PDF. Blattkern gives .NET applications the means to write such reports
 and to read them again, offline and without the system that produced them.
 
-## Current focus
+## Longer-term direction
 
 **Show how a result was reached.** A reviewer follows an average back to its raw readings and
 to the procedure or script that produced it. If a link is missing, the report says so.
-
-## Longer-term direction
 
 **Keep the trail intact as a report grows.** When a lab adds a correction, a reader can still
 recover the earlier data and see which figures the new data concerns.

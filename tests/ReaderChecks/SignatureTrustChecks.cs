@@ -61,11 +61,14 @@ internal static class SignatureTrustChecks
         }
         Refused("server", trustRoot, WrongUsage);
         Refused("web-issuer", trustRoot, WrongUsage);
-        foreach (var anchor in new[] { root, issuer })
+        foreach (string name in new[] { "sha-1", "sha-1-pss", "short-key" })
         {
-            var weak = Signature("sha-1").CheckTrust(new PdfTrustOptions { TrustedCertificates = [anchor] });
-            Require(weak.Status != PdfTrustStatus.Trusted, $"SHA-1: {weak}");
+            var weak = Signature(name).CheckTrust(trustRoot);
+            Require(weak.Status != PdfTrustStatus.Trusted, $"{name}: {weak}");
         }
+        // The first issuer has the right name but another key.
+        Accepted("renewed-issuer", trustRoot, 3);
+        Accepted("renewed-issuer", trustRoot with { IntermediateCertificates = [issuer] }, 3);
         foreach (var anchor in new[] { root, issuer })
         {
             var result = Signature("forged").CheckTrust(new PdfTrustOptions { TrustedCertificates = [anchor] });
@@ -144,7 +147,10 @@ internal static class SignatureTrustChecks
 
         internal IssuerServer(string directory)
         {
-            listener.Start();
+            // Another run of these checks can hold the address for a short time.
+            for (int attempt = 0; ; attempt++)
+                try { listener.Start(); break; }
+                catch (SocketException) when (attempt < 60) { Thread.Sleep(500); }
             _ = Task.Run(async () =>
             {
                 while (true)

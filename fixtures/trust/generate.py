@@ -11,7 +11,7 @@ import sys
 import tempfile
 from io import BytesIO
 
-from asn1crypto import keys, x509 as asn1_x509
+from asn1crypto import algos, keys, x509 as asn1_x509
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -28,9 +28,9 @@ SERVER = f"http://127.0.0.1:18139/{secrets.token_hex(4)}/"
 
 
 class Party:
-    def __init__(self, name, issuer=None, start=START, end=END, authority=False, usage=None, signing_key=None):
+    def __init__(self, name, issuer=None, start=START, end=END, authority=False, usage=None, signing_key=None, key=None, issuer_key_id=True):
         # pyHanko's timestamper needs RSA.
-        self.key = (rsa.generate_private_key(65537, 2048) if usage == ExtendedKeyUsageOID.TIME_STAMPING
+        self.key = key or (rsa.generate_private_key(65537, 2048) if usage == ExtendedKeyUsageOID.TIME_STAMPING
                     else ec.generate_private_key(ec.SECP256R1()))
         self.name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
         by = issuer or self
@@ -38,8 +38,9 @@ class Party:
                    .serial_number(x509.random_serial_number()).not_valid_before(start).not_valid_after(end)
                    .add_extension(x509.BasicConstraints(authority, None), True)
                    .add_extension(x509.SubjectKeyIdentifier.from_public_key(self.key.public_key()), False)
-                   .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(by.key.public_key()), False)
                    .add_extension(x509.KeyUsage(not authority, not authority, False, False, False, authority, authority, False, False), True))
+        if issuer_key_id:
+            builder = builder.add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(by.key.public_key()), False)
         if usage:
             builder = builder.add_extension(x509.ExtendedKeyUsage([usage]), True)
         if issuer:
@@ -54,10 +55,12 @@ class Party:
     def file_name(self):
         return self.name.rfc4514_string()[3:].lower().replace(" ", "-")
 
-    def use_sha_1(self):
+    def use_sha_1(self, algorithm="sha1_ecdsa", *options):
         """Sign the certificate again with SHA-1, which the cryptography package refuses."""
         old = asn1_x509.Certificate.load(self.der())
-        algorithm = {"algorithm": "sha1_ecdsa"}
+        # Without parameters, RSA-PSS means SHA-1.
+        algorithm = (algos.SignedDigestAlgorithm.load(bytes.fromhex("300d06092a864886f70d01010a3000")) if algorithm == "rsassa_pss"
+                     else {"algorithm": algorithm})
         old["tbs_certificate"]["signature"] = algorithm
         old["signature_algorithm"] = algorithm
         content = old["tbs_certificate"].dump(force=True)
@@ -65,7 +68,7 @@ class Party:
             key = pathlib.Path(directory, "key.pem")
             key.write_bytes(self.issuer.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                                           serialization.NoEncryption()))
-            old["signature_value"] = subprocess.run(["openssl", "dgst", "-sha1", "-sign", key], input=content, check=True,
+            old["signature_value"] = subprocess.run(["openssl", "dgst", "-sha1", *options, "-sign", key], input=content, check=True,
                                                     capture_output=True).stdout
         self.certificate = x509.load_der_x509_certificate(old.dump(force=True))
         return self
@@ -113,6 +116,15 @@ def main():
     web_issuer = Party("Web Issuer", root, authority=True, usage=ExtendedKeyUsageOID.SERVER_AUTH)
     below_web = Party("Test Web Person", web_issuer)
     old = Party("Test Old", issuer).use_sha_1()
+    rsa_issuer = Party("RSA Issuer", root, authority=True, key=rsa.generate_private_key(65537, 2048))
+    old_pss = Party("Test Old PSS", rsa_issuer).use_sha_1("rsassa_pss", "-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:20")
+    # Only OpenSSL still creates such a short key.
+    short_key = subprocess.run(["openssl", "genrsa", "768"], check=True, capture_output=True).stdout
+    short_issuer = Party("Short Issuer", root, authority=True, key=serialization.load_pem_private_key(short_key, None))
+    below_short = Party("Test Short", short_issuer)
+    # Same name as Test Issuer, and the signer's certificate does not say which of the two keys signed it.
+    renewed = Party("Test Issuer", root, authority=True)
+    ambiguous = Party("Test Ambiguous", renewed, issuer_key_id=False)
     service = Party("Test Timestamps", root, usage=ExtendedKeyUsageOID.TIME_STAMPING)
     stranger = Party("Other Timestamps", other, usage=ExtendedKeyUsageOID.TIME_STAMPING)
     moment = datetime.datetime(2026, 1, 15, 12, tzinfo=datetime.timezone.utc)
@@ -140,6 +152,9 @@ def main():
         "server.pdf": sign(server, issuer),
         "web-issuer.pdf": sign(below_web, web_issuer),
         "sha-1.pdf": sign(old, issuer),
+        "sha-1-pss.pdf": sign(old_pss, rsa_issuer),
+        "short-key.pdf": sign(below_short, short_issuer),
+        "renewed-issuer.pdf": sign(ambiguous, renewed),
         "forged.pdf": sign(forged, issuer),
         "below-person.pdf": sign(below, person, issuer),
         "document-timestamp.pdf": document_timestamp.getvalue(),

@@ -14,9 +14,7 @@ internal sealed class TrustVerifier : IDisposable
     private static readonly string[] OtherUsages =
         ["1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2", "1.3.6.1.5.5.7.3.3", TimestampUsage, "1.3.6.1.5.5.7.3.9"];
 
-    // RSA with MD2, MD5 and SHA-1 (two identifiers), DSA and ECDSA with SHA-1. An attacker can prepare two certificates with the same hash.
-    private static readonly string[] WeakSignatures =
-        ["1.2.840.113549.1.1.2", "1.2.840.113549.1.1.4", "1.2.840.113549.1.1.5", "1.3.14.3.2.29", "1.2.840.10040.4.3", "1.2.840.10045.4.1"];
+    private const int MaxIssuerAttempts = 8;
 
     private readonly PdfTrustOptions options;
     private readonly CancellationToken cancellationToken;
@@ -88,11 +86,11 @@ internal sealed class TrustVerifier : IDisposable
                 catch (CryptographicException) { }
 
             PdfSignatureTrust? outcome = null;
-            if (trusted.Count > 0) outcome = Follow(leaf, extra, isTimestamp, result, X509ChainTrustMode.CustomRootTrust);
+            if (trusted.Count > 0) outcome = FindChain(leaf, extra, isTimestamp, result, X509ChainTrustMode.CustomRootTrust);
             // A second pass could lose the answer that a certificate was revoked.
             if (options.UseSystemStore && outcome?.Status != PdfTrustStatus.Trusted && outcome?.Problem != PdfTrustProblem.Revoked)
             {
-                var system = Follow(leaf, extra, isTimestamp, result, X509ChainTrustMode.System);
+                var system = FindChain(leaf, extra, isTimestamp, result, X509ChainTrustMode.System);
                 // Prefer the chain that got further.
                 if (outcome is null || system.Status == PdfTrustStatus.Trusted || (outcome.Chain.Count == 0 && system.Chain.Count > 0)) outcome = system;
             }
@@ -109,15 +107,35 @@ internal sealed class TrustVerifier : IDisposable
         }
     }
 
-    private PdfSignatureTrust Follow(X509Certificate2 leaf, X509Certificate2Collection extra, bool isTimestamp,
+    /// <summary>The platform can choose an issuer by its name alone. After a renewal, two issuers can share a name.</summary>
+    private PdfSignatureTrust FindChain(X509Certificate2 leaf, X509Certificate2Collection extra, bool isTimestamp,
         PdfSignatureTrust result, X509ChainTrustMode mode)
     {
+        PdfSignatureTrust? first = null;
+        var wrong = new List<byte[]>();
+        while (true)
+        {
+            var outcome = Follow(leaf, extra, isTimestamp, result, mode, wrong, out byte[]? wrongIssuer);
+            first ??= outcome;
+            if (wrongIssuer is null || wrong.Count == MaxIssuerAttempts || wrong.Any(known => known.AsSpan().SequenceEqual(wrongIssuer)))
+                return outcome.Problem is PdfTrustProblem.UnknownAuthority or PdfTrustProblem.IncompleteChain or PdfTrustProblem.InvalidChain ? first : outcome;
+            wrong.Add(wrongIssuer);
+        }
+    }
+
+    private PdfSignatureTrust Follow(X509Certificate2 leaf, X509Certificate2Collection extra, bool isTimestamp,
+        PdfSignatureTrust result, X509ChainTrustMode mode, List<byte[]> wrong, out byte[]? wrongIssuer)
+    {
+        wrongIssuer = null;
         cancellationToken.ThrowIfCancellationRequested();
-        using var chain = CreateChain(extra, isTimestamp, mode, result.Time);
+        using var chain = CreateChain(extra, isTimestamp, mode, result.Time, wrong);
         chain.Build(leaf);
         try
         {
             if (chain.ChainElements.Count == 0) return result with { Message = "This platform cannot check the certificate chain." };
+            for (int i = 0; wrongIssuer is null && i < chain.ChainElements.Count - 1; i++)
+                if (chain.ChainElements[i].ChainElementStatus.Any(status => (status.Status & X509ChainStatusFlags.NotSignatureValid) != 0))
+                    wrongIssuer = chain.ChainElements[i + 1].Certificate.RawData;
             int anchor = FindAnchor(chain, mode);
             if (anchor < 0)
             {
@@ -131,7 +149,7 @@ internal sealed class TrustVerifier : IDisposable
                 Chain = Array.AsReadOnly(chain.ChainElements.Take(anchor + 1).Select(element => (ReadOnlyMemory<byte>)element.Certificate.RawData).ToArray())
             };
 
-            var flags = Flags(chain, anchor) & ~(EndOfChain | NoRevocationAnswer);
+            var flags = Flags(chain, anchor, mode) & ~(EndOfChain | NoRevocationAnswer);
             const X509ChainStatusFlags unsupported = X509ChainStatusFlags.HasNotSupportedCriticalExtension | X509ChainStatusFlags.HasNotSupportedNameConstraint;
             const X509ChainStatusFlags time = X509ChainStatusFlags.NotTimeValid;
             const X509ChainStatusFlags usage = X509ChainStatusFlags.NotValidForUsage;
@@ -146,10 +164,12 @@ internal sealed class TrustVerifier : IDisposable
             if ((flags & time) != 0) return Refuse(PdfTrustProblem.NotValidAtTime, "A certificate had expired or was not yet valid at the time of the check.");
 
             // Only Windows reports this itself.
-            if ((flags & weak) != 0 || chain.ChainElements.Take(anchor).Any(element => WeakSignatures.Contains(element.Certificate.SignatureAlgorithm.Value)))
-                return result with { Message = "The certificate chain uses SHA-1 or MD5, which no longer protect against forged certificates." };
+            if ((flags & weak) != 0 || chain.ChainElements.Take(anchor).Any(element => !CmsVerifier.IsStronglySigned(element.Certificate.RawDataMemory)))
+                return result with { Message = "A certificate in the chain is signed with an old or unsupported algorithm, such as SHA-1, which does not protect against forgery." };
+            if (chain.ChainElements.Take(anchor + 1).Any(element => CmsVerifier.HasShortKey(element.Certificate)))
+                return result with { Message = "A certificate in the chain has an RSA key that is too short to protect against forgery." };
 
-            if (options.CheckRevocation && anchor > 0) result = result with { Revocation = ReadRevocation(leaf, extra, isTimestamp, mode) };
+            if (options.CheckRevocation && anchor > 0) result = result with { Revocation = ReadRevocation(leaf, extra, isTimestamp, mode, wrong) };
             return result.Revocation == PdfRevocationStatus.Revoked
                 ? Refuse(PdfTrustProblem.Revoked, "An issuer revoked a certificate. The check does not tell whether that was before or after the signature.")
                 : result with { Status = PdfTrustStatus.Trusted };
@@ -161,10 +181,11 @@ internal sealed class TrustVerifier : IDisposable
     }
 
     /// <summary>Issuers publish the current state, so ask about today even if the certificates are checked for an earlier time.</summary>
-    private PdfRevocationStatus ReadRevocation(X509Certificate2 leaf, X509Certificate2Collection extra, bool isTimestamp, X509ChainTrustMode mode)
+    private PdfRevocationStatus ReadRevocation(X509Certificate2 leaf, X509Certificate2Collection extra, bool isTimestamp, X509ChainTrustMode mode,
+        List<byte[]> wrong)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var chain = CreateChain(extra, isTimestamp, mode, now);
+        using var chain = CreateChain(extra, isTimestamp, mode, now, wrong);
         chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
         chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
         chain.ChainPolicy.UrlRetrievalTimeout = options.RevocationTimeout;
@@ -173,7 +194,7 @@ internal sealed class TrustVerifier : IDisposable
         {
             int anchor = FindAnchor(chain, mode);
             if (anchor < 0) return PdfRevocationStatus.Unknown;
-            var flags = Flags(chain, anchor);
+            var flags = Flags(chain, anchor, mode);
             if ((flags & X509ChainStatusFlags.Revoked) != 0) return PdfRevocationStatus.Revoked;
             // A platform can skip the check for a chain with any other problem. An issuer can also drop an expired certificate from its list.
             return chain.ChainStatus.Length == 0 && flags == 0 ? PdfRevocationStatus.NotRevoked : PdfRevocationStatus.Unknown;
@@ -181,7 +202,8 @@ internal sealed class TrustVerifier : IDisposable
         finally { Release(chain); }
     }
 
-    private X509Chain CreateChain(X509Certificate2Collection extra, bool isTimestamp, X509ChainTrustMode mode, DateTimeOffset time)
+    private X509Chain CreateChain(X509Certificate2Collection extra, bool isTimestamp, X509ChainTrustMode mode, DateTimeOffset time,
+        List<byte[]> wrong)
     {
         var chain = new X509Chain();
         var policy = chain.ChainPolicy;
@@ -192,11 +214,17 @@ internal sealed class TrustVerifier : IDisposable
         policy.VerificationTimeIgnored = false;
         policy.VerificationTime = time.UtcDateTime;
         if (isTimestamp) policy.ApplicationPolicy.Add(new Oid(TimestampUsage));
-        if (mode == X509ChainTrustMode.CustomRootTrust) policy.CustomTrustStore.AddRange(trusted);
-        policy.ExtraStore.AddRange(trusted);
-        policy.ExtraStore.AddRange(intermediates);
-        policy.ExtraStore.AddRange(extra);
+        if (mode == X509ChainTrustMode.CustomRootTrust) Add(policy.CustomTrustStore, trusted);
+        Add(policy.ExtraStore, trusted);
+        Add(policy.ExtraStore, intermediates);
+        Add(policy.ExtraStore, extra);
         return chain;
+
+        void Add(X509Certificate2Collection store, X509Certificate2Collection certificates)
+        {
+            foreach (var certificate in certificates)
+                if (!wrong.Any(known => certificate.RawDataMemory.Span.SequenceEqual(known))) store.Add(certificate);
+        }
     }
 
     /// <summary>The platform accepts only a root as the end of a chain. An application can also trust a certificate below it.</summary>
@@ -210,13 +238,19 @@ internal sealed class TrustVerifier : IDisposable
     }
 
     /// <summary>The problems up to the trusted certificate. What is above it does not matter.</summary>
-    private static X509ChainStatusFlags Flags(X509Chain chain, int anchor)
+    private static X509ChainStatusFlags Flags(X509Chain chain, int anchor, X509ChainTrustMode mode)
     {
         var flags = X509ChainStatusFlags.NoError;
-        for (int i = 0; i <= anchor; i++)
+        for (int i = 0; i < anchor; i++)
             foreach (var status in chain.ChainElements[i].ChainElementStatus) flags |= status.Status;
+        // The application trusts this certificate itself, so it does not matter how it is signed.
+        var ownSignature = mode == X509ChainTrustMode.System ? X509ChainStatusFlags.NoError
+            : X509ChainStatusFlags.HasWeakSignature | X509ChainStatusFlags.NotSignatureValid;
+        var own = X509ChainStatusFlags.NoError;
+        foreach (var status in chain.ChainElements[anchor].ChainElementStatus) own |= status.Status;
+        flags |= own & ~ownSignature;
         if (anchor == chain.ChainElements.Count - 1)
-            foreach (var status in chain.ChainStatus) flags |= status.Status;
+            foreach (var status in chain.ChainStatus) flags |= status.Status & ~(own & ownSignature);
         return flags;
     }
 

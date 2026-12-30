@@ -1,4 +1,5 @@
 using System.Formats.Asn1;
+using System.Numerics;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -21,7 +22,12 @@ internal sealed class CmsVerifier
     private const string RsaPss = "1.2.840.113549.1.1.10";
     private const string EcKey = "1.2.840.10045.2.1";
     private const string Sha1 = "1.3.14.3.2.26";
+    // RSA and ECDSA with SHA-256, SHA-384 and SHA-512, Ed25519 and Ed448.
+    private static readonly string[] StrongSignatures =
+        ["1.2.840.113549.1.1.11", "1.2.840.113549.1.1.12", "1.2.840.113549.1.1.13",
+         "1.2.840.10045.4.3.2", "1.2.840.10045.4.3.3", "1.2.840.10045.4.3.4", "1.3.101.112", "1.3.101.113"];
     private const int MaxCandidates = 16;
+    private const int MinRsaBits = 1024;
     private const int MaxCertificates = 256;
     private static readonly Asn1Tag Tag0 = new(TagClass.ContextSpecific, 0);
     private static readonly Asn1Tag Tag1 = new(TagClass.ContextSpecific, 1);
@@ -357,13 +363,55 @@ internal sealed class CmsVerifier
         }
         // A certificate can restrict its RSA key to PSS. .NET returns no key object for that identifier.
         if (loaded.PublicKey.Oid.Value != RsaKey && (loaded.PublicKey.Oid.Value != RsaPss || algorithm != RsaPss)) throw Mismatch();
-        using var rsa = RSA.Create();
-        rsa.ImportRSAPublicKey(loaded.PublicKey.EncodedKeyValue.RawData, out _);
-        if (rsa.KeySize is < 1024 or > 16384) throw new UnsupportedException($"An RSA key of {rsa.KeySize} bits is not supported.");
+        using var rsa = ImportRsa(loaded);
+        if (rsa.KeySize is < MinRsaBits or > 16384) throw new UnsupportedException($"An RSA key of {rsa.KeySize} bits is not supported.");
         return rsa.VerifyHash(signedHash, signature, hash, algorithm == RsaPss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1);
     }
 
+    private static RSA ImportRsa(X509Certificate2 certificate)
+    {
+        var rsa = RSA.Create();
+        try { rsa.ImportRSAPublicKey(certificate.PublicKey.EncodedKeyValue.RawData, out _); }
+        catch { rsa.Dispose(); throw; }
+        return rsa;
+    }
+
+    /// <summary>Whether the certificate has an RSA key that is short enough to be broken.</summary>
+    internal static bool HasShortKey(X509Certificate2 certificate)
+    {
+        if (certificate.PublicKey.Oid.Value is not (RsaKey or RsaPss)) return false;
+        using var rsa = ImportRsa(certificate);
+        return rsa.KeySize < MinRsaBits;
+    }
+
     private static HashAlgorithmName ReadPssHash(ReadOnlyMemory<byte>? parameters)
+    {
+        var (hash, mask, salt) = ReadPss(parameters);
+        var name = Hash(hash);
+        int size = name == HashAlgorithmName.SHA256 ? 32 : name == HashAlgorithmName.SHA384 ? 48 : 64;
+        // .NET verifies only this combination.
+        if (mask != hash || salt != size) throw new UnsupportedException("The RSA-PSS settings are not supported.");
+        return name;
+    }
+
+    /// <summary>Whether a certificate is signed with an algorithm that still protects against forgery.</summary>
+    internal static bool IsStronglySigned(ReadOnlyMemory<byte> certificate)
+    {
+        try
+        {
+            var fields = new AsnReader(certificate, AsnEncodingRules.BER).ReadSequence();
+            fields.ReadEncodedValue();
+            string algorithm = ReadAlgorithm(fields, out var parameters);
+            if (algorithm != RsaPss) return StrongSignatures.Contains(algorithm);
+            var (hash, mask, _) = ReadPss(parameters);
+            Hash(hash);
+            Hash(mask);
+            return true;
+        }
+        catch (Exception error) when (error is AsnContentException or UnsupportedException) { return false; }
+    }
+
+    private static (string Hash, string Mask, BigInteger Salt) ReadPss(ReadOnlyMemory<byte>? parameters)
     {
         // RFC 4055, 3.1. An omitted entry means SHA-1 or a salt of 20 bytes.
         var values = new AsnReader(parameters ?? throw new AsnContentException(), AsnEncodingRules.BER).ReadSequence();
@@ -375,12 +423,7 @@ internal sealed class CmsVerifier
                 throw new UnsupportedException("The RSA-PSS mask function is not supported.");
             mask = new AsnReader(maskHash, AsnEncodingRules.BER).ReadSequence().ReadObjectIdentifier();
         }
-        var salt = Next(Tag2) is { } third ? third.ReadInteger() : 20;
-        var name = Hash(hash);
-        int size = name == HashAlgorithmName.SHA256 ? 32 : name == HashAlgorithmName.SHA384 ? 48 : 64;
-        // .NET verifies only this combination.
-        if (mask != hash || salt != size) throw new UnsupportedException("The RSA-PSS settings are not supported.");
-        return name;
+        return (hash, mask, Next(Tag2) is { } third ? third.ReadInteger() : 20);
 
         AsnReader? Next(Asn1Tag tag) => values.HasData && values.PeekTag().HasSameClassAndValue(tag) ? values.ReadSequence(tag) : null;
     }

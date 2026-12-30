@@ -37,16 +37,53 @@ internal static class EmptyPasswordChecks
             ("/AESV3", "/AESV2"), ("/R 6", "/R 5"), ("/Standard", "/Adobe.PubSec"), ("/StrF /StdCF", "/StrF /Identity")
         })
             MustRefuse(() => PdfDocument.OpenReadOnlyWithEmptyPassword(Make(Encryption.Replace(original, changed))).Dispose());
+        CheckCryptFilters();
     }
 
-    private static byte[] Make(string encryption)
+    /// <summary>Acrobat can encrypt only the attachments. It marks their streams with an explicit /Crypt filter.</summary>
+    private static void CheckCryptFilters()
     {
-        const string filename = "ba888bb1c35fcbff515d1dd6ffba328f05df448fb9ae3b689bcd69c54865cc44";
+        string attachmentsOnly = Encryption.Replace("/StmF /StdCF /StrF /StdCF", "/EFF /StdCF /StmF /Identity /StrF /Identity")
+            .Replace("/DocOpen", "/EFOpen");
+        const string named = "/Filter [/Crypt] /DecodeParms [<< /Name /StdCF >>]";
+        const string single = "/Filter /Crypt /DecodeParms << /Name /StdCF >>";
+        const string identity = "/Type /EmbeddedFile /Filter [/Crypt]";
+        foreach (var (encryption, entries, expected) in new (string, string, string?)[]
+                 {
+                     (attachmentsOnly, "/Type /EmbeddedFile", "hello"), (attachmentsOnly, named, "hello"), (attachmentsOnly, single, "hello"),
+                     (Encryption, named, "hello"), (Encryption, "", "hello"),
+                     (attachmentsOnly, identity, null), (Encryption, identity, null),
+                 })
+        {
+            using var document = PdfDocument.OpenReadOnly(Make(encryption, entries, plainStrings: encryption != Encryption));
+            var file = document.ListFileSpecifications().Single();
+            byte[] found = document.ReadEmbeddedFile(file.Handle)!.Value.ToArray();
+            // An Identity filter leaves the stream as stored.
+            if (file.UnicodeFileName != "hello.txt" || (expected is null ? found.Length != 32 : Encoding.ASCII.GetString(found) != expected))
+                throw new InvalidDataException($"Incorrect crypt filter for {entries}.");
+        }
+
+        // Without a marker the stored bytes might be ciphertext, so they are not returned as the file.
+        foreach (string entries in new[] { "", "/Type /XObject", "/Filter [/ASCIIHexDecode /Crypt]" })
+        {
+            using var document = PdfDocument.OpenReadOnly(Make(attachmentsOnly, entries, plainStrings: true));
+            var file = document.ListFileSpecifications().Single();
+            try { document.ReadEmbeddedFile(file.Handle); }
+            catch (PdfException error) when (error.Code == PdfErrorCode.UnsupportedFeature) { continue; }
+            throw new InvalidDataException($"A stream of unclear encryption was returned for {entries}.");
+        }
+        using var other = PdfDocument.OpenReadOnly(Make(Encryption, "/Filter [/Crypt] /DecodeParms [<< /Name /Other >>]"));
+        MustRefuse(() => other.ReadEmbeddedFile(other.ListFileSpecifications().Single().Handle));
+    }
+
+    private static byte[] Make(string encryption, string streamEntries = "/Type /EmbeddedFile", bool plainStrings = false)
+    {
+        string filename = plainStrings ? "68656c6c6f2e747874" : "ba888bb1c35fcbff515d1dd6ffba328f05df448fb9ae3b689bcd69c54865cc44";
         string stream = Encoding.Latin1.GetString(Convert.FromHexString("1c9535be2674ff55d39a6845a9ee3c027ba9538890380447d2b72921bff64e5f"));
         return TestPdfFile.Build([
             "<< /Type /Catalog /Pages 5 0 R /AF [2 0 R] >>",
             $"<< /Type /Filespec /UF <{filename}> /EF << /UF 3 0 R >> >>",
-            $"<< /Type /EmbeddedFile /Length 32 >>\nstream\n{stream}\nendstream",
+            $"<< {streamEntries} /Length 32 >>\nstream\n{stream}\nendstream",
             encryption,
             "<< /Type /Pages /Count 1 /Kids [6 0 R] >>",
             "<< /Type /Page /Parent 5 0 R /MediaBox [0 0 100 100] /Resources << >> >>"

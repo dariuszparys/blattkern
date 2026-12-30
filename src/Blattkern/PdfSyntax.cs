@@ -20,7 +20,9 @@ internal sealed record PdfNull : PdfValue;
 internal sealed record PdfIndirect(PdfRef Reference, PdfValue Value, long? StreamOffset)
 {
     internal bool IsCompressed { get; init; }
-    internal PdfEmptyPasswordReader? Security { get; init; }
+    internal PdfObjectCipher? Security { get; init; }
+    /// <summary>The file encrypts only embedded files, and nothing marks this stream as one.</summary>
+    internal bool IsEncryptionUnclear { get; init; }
 }
 
 internal enum PdfA3Delimiter { Object, Stream }

@@ -45,6 +45,7 @@ The mutation seeds are all PDFs of up to 100,000 bytes below `fixtures/`, read i
 | --- | ---: | --- |
 | Synthetic reader fixtures | 28 | Small files with uncompressed objects for every supported cross-reference layout |
 | Reader corpus | 40 | Fonts, CMaps, content streams, metadata and structural controls. One corpus file exceeds the size limit. |
+| Encrypted files | 14 | One plain file and its RC4, AES-128 and AES-256 versions from qpdf |
 | Regression cases | 2 | Inputs of confirmed defects |
 | Built-in documents | 3 | An uncompressed object stream with an uncompressed xref stream, attachments behind ASCIIHex, Flate, ASCII85 and LZW filters, and an AES-256 file with an empty user password |
 
@@ -77,30 +78,30 @@ The run found one defect. A Flate stream whose zlib header requests a preset dic
 | Seeds 2 to 13, 2,000,000 cases each, with the fix and both regression cases as seeds | 24,000,000 | No defect |
 | Seed 1, cases 0 to 199,999, the default run | 200,000 | No defect |
 
-The default run includes a corpus file with page attachments. About 41% of the cases open and 22% reach a successful update that passes the round-trip check. The new seed set changes the generated inputs.
+The default run includes the encrypted files. About 39% of the cases open, 4% of them only for reading, and 19% reach a successful update that passes the round-trip check. The new seed set changes the generated inputs.
 
 ```text
-Seeds: 73 files up to 100000 bytes, SHA-256 53dcc930640b93a8e89b0e3e7caa32c5cf02b859f4aa7e4d50ff4f7f9597162b
+Seeds: 87 files up to 100000 bytes, SHA-256 3c7c1097a11d1ba79f3aa5ceea71e63d3706dc9e52fddee894f90cb1d92d2fa5
 Regression cases replayed: 2
 Run seed 1, cases 0 to 199999
 
 | Operation | ok | MalformedPdf | UnsupportedFeature | LimitExceeded | ProtectedDocument | DuplicateAttachment |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Open` | 81784 | 109738 | 2136 | 444 | 5898 | 0 |
-| `OpenReadOnlyWithEmptyPassword` | 486 | 804 | 0 | 0 | 4608 | 0 |
-| `ListAttachments` | 58447 | 23343 | 105 | 375 | 0 | 0 |
-| `ReadAttachment + CopyAttachmentTo` | 36643 | 2389 | 671 | 0 | 0 | 0 |
-| `ListFileSpecifications` | 63199 | 18646 | 54 | 371 | 0 | 0 |
-| `ReadEmbeddedFile` | 44108 | 6033 | 615 | 4 | 0 | 0 |
-| `TryCopyCatalogXmpTo` | 75601 | 6658 | 11 | 0 | 0 | 0 |
-| `ReadInformation` | 80928 | 1341 | 1 | 0 | 0 | 0 |
-| `ReadPageEvidence` | 63787 | 18460 | 23 | 0 | 0 | 0 |
-| `InspectPdfA3Carrier` | 33056 | 46388 | 2806 | 20 | 0 | 0 |
-| `WriteWithAttachment` | 44853 | 7396 | 8073 | 338 | 21610 | 0 |
-| `ListPageAttachments` | 54978 | 26902 | 23 | 367 | 0 | 0 |
-| `ListFigureAttachments` | 54447 | 27431 | 25 | 367 | 0 | 0 |
+| `Open` | 70140 | 104211 | 1882 | 325 | 23442 | 0 |
+| `OpenReadOnlyWithEmptyPassword` | 7021 | 7057 | 99 | 2 | 9263 | 0 |
+| `ListAttachments` | 54128 | 22379 | 319 | 335 | 0 | 0 |
+| `ReadAttachment + CopyAttachmentTo` | 36088 | 2251 | 587 | 0 | 0 | 0 |
+| `ListFileSpecifications` | 58665 | 18109 | 56 | 331 | 0 | 0 |
+| `ReadEmbeddedFile` | 42056 | 5763 | 546 | 4 | 0 | 0 |
+| `TryCopyCatalogXmpTo` | 69271 | 7851 | 39 | 0 | 0 | 0 |
+| `ReadInformation` | 75160 | 1992 | 9 | 0 | 0 | 0 |
+| `ReadPageEvidence` | 57977 | 17113 | 23 | 2 | 2046 | 0 |
+| `InspectPdfA3Carrier` | 30779 | 44001 | 2369 | 12 | 0 | 0 |
+| `WriteWithAttachment` | 38738 | 6203 | 6743 | 312 | 25165 | 0 |
+| `ListPageAttachments` | 51872 | 24934 | 23 | 332 | 0 | 0 |
+| `ListFigureAttachments` | 51429 | 25377 | 23 | 332 | 0 | 0 |
 
-Decoded attachment bytes: 54874386. Page glyphs read: 12481610.
+Decoded attachment bytes: 48266239. Page glyphs read: 10657044.
 Defects: 0
 ```
 

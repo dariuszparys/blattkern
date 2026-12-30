@@ -49,6 +49,22 @@ public sealed partial class PdfDocument
         });
     }
 
+    private static readonly string PdfDocCharacters =
+        DecodeTextString([.. Enumerable.Range(0, 256).Select(value => (byte)value)]);
+
+    /// <summary>Encodes text in PDFDocEncoding, or returns null when it has a character without a code.</summary>
+    internal static byte[]? EncodePdfDocString(string text)
+    {
+        var result = new byte[text.Length];
+        for (int i = 0; i < result.Length; i++)
+        {
+            int code = text[i] == '\uFFFD' ? -1 : PdfDocCharacters.IndexOf(text[i]);
+            if (code < 0) return null;
+            result[i] = (byte)code;
+        }
+        return result;
+    }
+
     private static DateTimeOffset? ParseDate(string? value)
     {
         if (value is null) return null;

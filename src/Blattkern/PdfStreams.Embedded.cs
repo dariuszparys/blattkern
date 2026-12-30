@@ -24,7 +24,7 @@ internal static partial class PdfStreams
         if (length > MaxDecodedBytes) throw Limit("Encoded attachment exceeds the filter-chain size limit.");
         syntax.ChargeEncoded(length);
         if (obj.Security is not null && filters.Any(item => Resolve(item, resolve) is PdfName { Value: "Crypt" }))
-            throw Unsupported("Explicit per-stream crypt filters are outside the empty-password reader profile.");
+            throw Unsupported("Explicit per-stream crypt filters are unsupported.");
 
         // Check AES-CBC padding on the complete encrypted stream before filtering.
         using var decrypted = obj.Security is { } security

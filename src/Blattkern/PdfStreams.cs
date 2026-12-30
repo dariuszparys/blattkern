@@ -6,7 +6,7 @@ namespace Blattkern;
 internal static partial class PdfStreams
 {
     internal const int MaxDecodedBytes = 64 << 20;
-    private readonly record struct Encoding(long Offset, long Length, bool Flate, bool Png, PdfEmptyPasswordReader? Security = null);
+    private readonly record struct Encoding(long Offset, long Length, bool Flate, bool Png, PdfObjectCipher? Security = null);
 
     internal static void CopyDecoded(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect> resolve, Stream destination,
         bool requireObjectStream = false)

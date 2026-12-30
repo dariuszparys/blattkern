@@ -50,6 +50,11 @@ public sealed partial class PdfDocument
         bool allowInvalidToUnicodeText = false)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        if (index.Security is { AllowsExtraction: false })
+            throw new PdfException(PdfErrorCode.ProtectedDocument, "The document does not permit copying its text.")
+            {
+                ProtectionReason = PdfProtectionReason.ExtractionNotPermitted
+            };
         cancellationToken.ThrowIfCancellationRequested();
         using var syntax = CreateSyntax(cancellationToken);
         return new PdfPageInterpreter(index, syntax, allowInvalidToUnicodeText).Read(index.Root);

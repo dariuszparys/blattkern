@@ -117,9 +117,9 @@ public sealed record PdfSignature
 
     /// <summary>Checks whether the signer's certificate leads to one that the application trusts.</summary>
     /// <param name="options">Whom to trust, and how to check it.</param>
-    /// <param name="cancellationToken">Cancels the check between two certificate chains. A request to an issuer ends at
+    /// <param name="cancellationToken">Cancels the check before the next certificate chain. A running request to an issuer ends at
     /// <see cref="PdfTrustOptions.RevocationTimeout"/>.</param>
-    /// <remarks><para>The operating system or OpenSSL checks the chain. The method uses the network only if
+    /// <remarks><para>The operating system or OpenSSL checks the chain. Blattkern uses the network only if
     /// <see cref="PdfTrustOptions.CheckRevocation"/> is set.</para>
     /// <para>The result does not cover content that was added after the signature. See <see cref="CoversWholeDocument"/>.</para></remarks>
     /// <exception cref="ArgumentException">The options name nobody to trust, or a certificate that cannot be read.</exception>

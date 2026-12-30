@@ -60,6 +60,12 @@ internal static class SignatureTrustChecks
             Accepted(name, new PdfTrustOptions { TrustedCertificates = [person] }, 1);
         }
         Refused("server", trustRoot, WrongUsage);
+        Refused("web-issuer", trustRoot, WrongUsage);
+        foreach (var anchor in new[] { root, issuer })
+        {
+            var weak = Signature("sha-1").CheckTrust(new PdfTrustOptions { TrustedCertificates = [anchor] });
+            Require(weak.Status != PdfTrustStatus.Trusted, $"SHA-1: {weak}");
+        }
         foreach (var anchor in new[] { root, issuer })
         {
             var result = Signature("forged").CheckTrust(new PdfTrustOptions { TrustedCertificates = [anchor] });

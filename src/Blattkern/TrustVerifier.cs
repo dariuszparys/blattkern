@@ -14,14 +14,20 @@ internal sealed class TrustVerifier : IDisposable
     private static readonly string[] OtherUsages =
         ["1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2", "1.3.6.1.5.5.7.3.3", TimestampUsage, "1.3.6.1.5.5.7.3.9"];
 
+    // RSA with MD2, MD5 and SHA-1 (two identifiers), DSA and ECDSA with SHA-1. An attacker can prepare two certificates with the same hash.
+    private static readonly string[] WeakSignatures =
+        ["1.2.840.113549.1.1.2", "1.2.840.113549.1.1.4", "1.2.840.113549.1.1.5", "1.3.14.3.2.29", "1.2.840.10040.4.3", "1.2.840.10045.4.1"];
+
     private readonly PdfTrustOptions options;
+    private readonly CancellationToken cancellationToken;
     private readonly DateTimeOffset now = DateTimeOffset.UtcNow;
     private readonly X509Certificate2Collection trusted = [];
     private readonly X509Certificate2Collection intermediates = [];
 
-    private TrustVerifier(PdfTrustOptions options)
+    private TrustVerifier(PdfTrustOptions options, CancellationToken cancellationToken)
     {
         this.options = options;
+        this.cancellationToken = cancellationToken;
         if (options.TrustedCertificates.Count == 0 && !options.UseSystemStore)
             throw new ArgumentException("Name at least one trusted certificate, or choose the system store.", nameof(options));
         if (options.RevocationTimeout <= TimeSpan.Zero)
@@ -48,14 +54,13 @@ internal sealed class TrustVerifier : IDisposable
     {
         ArgumentNullException.ThrowIfNull(options);
         cancellationToken.ThrowIfCancellationRequested();
-        using var verifier = new TrustVerifier(options);
+        using var verifier = new TrustVerifier(options, cancellationToken);
         var (time, source) = options.Time is { } given ? (given, PdfTrustTimeSource.Caller) : (verifier.now, PdfTrustTimeSource.CurrentTime);
         bool isTimestamp = signature.Kind == PdfSignatureKind.DocumentTimestamp;
         PdfSignatureTrust? timestampTrust = null;
         if (!isTimestamp && signature.Timestamp is { } timestamp)
         {
             timestampTrust = verifier.Check(timestamp.SignerCertificate, timestamp.Certificates, timestamp.Integrity, true, time, source);
-            cancellationToken.ThrowIfCancellationRequested();
             if (options.Time is null && timestampTrust.Status == PdfTrustStatus.Trusted && timestamp.Time is { } confirmed)
                 (time, source) = (confirmed, PdfTrustTimeSource.Timestamp);
         }
@@ -84,7 +89,8 @@ internal sealed class TrustVerifier : IDisposable
 
             PdfSignatureTrust? outcome = null;
             if (trusted.Count > 0) outcome = Follow(leaf, extra, isTimestamp, result, X509ChainTrustMode.CustomRootTrust);
-            if (options.UseSystemStore && outcome?.Status != PdfTrustStatus.Trusted)
+            // A second pass could lose the answer that a certificate was revoked.
+            if (options.UseSystemStore && outcome?.Status != PdfTrustStatus.Trusted && outcome?.Problem != PdfTrustProblem.Revoked)
             {
                 var system = Follow(leaf, extra, isTimestamp, result, X509ChainTrustMode.System);
                 // Prefer the chain that got further.
@@ -106,6 +112,7 @@ internal sealed class TrustVerifier : IDisposable
     private PdfSignatureTrust Follow(X509Certificate2 leaf, X509Certificate2Collection extra, bool isTimestamp,
         PdfSignatureTrust result, X509ChainTrustMode mode)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var chain = CreateChain(extra, isTimestamp, mode, result.Time);
         chain.Build(leaf);
         try
@@ -128,12 +135,19 @@ internal sealed class TrustVerifier : IDisposable
             const X509ChainStatusFlags unsupported = X509ChainStatusFlags.HasNotSupportedCriticalExtension | X509ChainStatusFlags.HasNotSupportedNameConstraint;
             const X509ChainStatusFlags time = X509ChainStatusFlags.NotTimeValid;
             const X509ChainStatusFlags usage = X509ChainStatusFlags.NotValidForUsage;
-            if ((flags & ~(unsupported | time | usage)) != 0)
+            const X509ChainStatusFlags weak = X509ChainStatusFlags.HasWeakSignature;
+            if ((flags & ~(unsupported | time | usage | weak)) != 0)
                 return Refuse(PdfTrustProblem.InvalidChain, $"The certificate chain is invalid ({flags}).");
             if ((flags & unsupported) != 0) return result with { Message = "The certificate chain uses a rule that this platform does not support." };
-            if ((flags & usage) != 0 || !IsSuitable(leaf, isTimestamp))
+            // An authority can be limited to certificates for web servers too.
+            if ((flags & usage) != 0 || !IsSuitable(leaf, isTimestamp) ||
+                (!isTimestamp && chain.ChainElements.Take(anchor).Any(element => IsForOtherUsages(element.Certificate))))
                 return Refuse(PdfTrustProblem.WrongUsage, isTimestamp ? "The certificate is not meant for timestamps." : "The certificate is not meant for signing documents.");
             if ((flags & time) != 0) return Refuse(PdfTrustProblem.NotValidAtTime, "A certificate had expired or was not yet valid at the time of the check.");
+
+            // Only Windows reports this itself.
+            if ((flags & weak) != 0 || chain.ChainElements.Take(anchor).Any(element => WeakSignatures.Contains(element.Certificate.SignatureAlgorithm.Value)))
+                return result with { Message = "The certificate chain uses SHA-1 or MD5, which no longer protect against forged certificates." };
 
             if (options.CheckRevocation && anchor > 0) result = result with { Revocation = ReadRevocation(leaf, extra, isTimestamp, mode) };
             return result.Revocation == PdfRevocationStatus.Revoked
@@ -149,6 +163,7 @@ internal sealed class TrustVerifier : IDisposable
     /// <summary>Issuers publish the current state, so ask about today even if the certificates are checked for an earlier time.</summary>
     private PdfRevocationStatus ReadRevocation(X509Certificate2 leaf, X509Certificate2Collection extra, bool isTimestamp, X509ChainTrustMode mode)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var chain = CreateChain(extra, isTimestamp, mode, now);
         chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
         chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
@@ -207,14 +222,18 @@ internal sealed class TrustVerifier : IDisposable
 
     private static bool IsSuitable(X509Certificate2 certificate, bool isTimestamp)
     {
-        var usages = certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>().SelectMany(extension => extension.EnhancedKeyUsages.Cast<Oid>())
-            .Select(usage => usage.Value).ToList();
         // RFC 3161, 2.3 requires the usage. For documents there are several, and many certificates name none.
-        if (isTimestamp) return usages.Contains(TimestampUsage);
+        if (isTimestamp) return Usages(certificate).Contains(TimestampUsage);
         const X509KeyUsageFlags signing = X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.NonRepudiation;
         return certificate.Extensions.OfType<X509KeyUsageExtension>().All(extension => (extension.KeyUsages & signing) != 0) &&
-               (usages.Count == 0 || usages.Any(usage => !OtherUsages.Contains(usage)));
+               !IsForOtherUsages(certificate);
     }
+
+    private static bool IsForOtherUsages(X509Certificate2 certificate) =>
+        Usages(certificate) is { Count: > 0 } usages && usages.All(usage => OtherUsages.Contains(usage));
+
+    private static List<string?> Usages(X509Certificate2 certificate) => certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>()
+        .SelectMany(extension => extension.EnhancedKeyUsages.Cast<Oid>()).Select(usage => usage.Value).ToList();
 
     private static void Release(X509Chain chain)
     {

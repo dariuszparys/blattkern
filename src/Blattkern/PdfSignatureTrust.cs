@@ -49,7 +49,8 @@ public enum PdfRevocationStatus
     NotRevoked,
     /// <summary>An issuer revoked a certificate in the chain.</summary>
     Revoked,
-    /// <summary>The check was requested but gave no answer, for example because a server did not respond.</summary>
+    /// <summary>The check was requested but gave no answer, because a server did not respond, a certificate has
+    /// expired since the signature, or the platform cannot check this chain.</summary>
     Unknown
 }
 
@@ -61,7 +62,7 @@ public sealed record PdfTrustOptions
     public IReadOnlyList<ReadOnlyMemory<byte>> TrustedCertificates { get; init; } = [];
 
     /// <summary>Whether to trust the authorities in the operating system's store too. Most of them issue certificates for web
-    /// servers, and few of them for signing documents.</summary>
+    /// servers, and few of them for signing documents. Windows can update this store over the network by itself.</summary>
     public bool UseSystemStore { get; init; }
 
     /// <summary>DER-encoded certificates that may be needed to complete a chain. They are not trusted by themselves.</summary>
@@ -72,11 +73,11 @@ public sealed record PdfTrustOptions
     /// the certificate expired can pass.</summary>
     public DateTimeOffset? Time { get; init; }
 
-    /// <summary>Whether to ask the issuers for revoked certificates. This is the only setting that uses the network. The
+    /// <summary>Whether to ask the issuers for revoked certificates. This is the only setting with which Blattkern uses the network. The
     /// addresses come from the certificates in the PDF.</summary>
     public bool CheckRevocation { get; init; }
 
-    /// <summary>How long to wait for the issuers' answers for one chain.</summary>
+    /// <summary>How long to wait for one answer from an issuer. A check can need several, about one for each certificate.</summary>
     public TimeSpan RevocationTimeout { get; init; } = TimeSpan.FromSeconds(15);
 }
 

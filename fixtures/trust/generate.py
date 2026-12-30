@@ -5,7 +5,10 @@ Needs pyhanko 0.38.2 and cryptography.
 """
 import datetime
 import pathlib
+import secrets
+import subprocess
 import sys
+import tempfile
 from io import BytesIO
 
 from asn1crypto import keys, x509 as asn1_x509
@@ -20,8 +23,8 @@ from pyhanko_certvalidator.registry import SimpleCertificateStore
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 START, END = datetime.datetime(2020, 1, 1), datetime.datetime(2056, 1, 1)
-# The reader checks answer at this address.
-SERVER = "http://127.0.0.1:18139/"
+# The reader checks answer at this address. .NET keeps revocation lists by address, so each set needs its own.
+SERVER = f"http://127.0.0.1:18139/{secrets.token_hex(4)}/"
 
 
 class Party:
@@ -45,10 +48,27 @@ class Party:
                 [x509.UniformResourceIdentifier(file + ".crl")], None, None, None)]), False)
             builder = builder.add_extension(x509.AuthorityInformationAccess([x509.AccessDescription(
                 AuthorityInformationAccessOID.CA_ISSUERS, x509.UniformResourceIdentifier(file + ".cer"))]), False)
+        self.issuer = issuer
         self.certificate = builder.sign(signing_key or by.key, hashes.SHA256())
 
     def file_name(self):
         return self.name.rfc4514_string()[3:].lower().replace(" ", "-")
+
+    def use_sha_1(self):
+        """Sign the certificate again with SHA-1, which the cryptography package refuses."""
+        old = asn1_x509.Certificate.load(self.der())
+        algorithm = {"algorithm": "sha1_ecdsa"}
+        old["tbs_certificate"]["signature"] = algorithm
+        old["signature_algorithm"] = algorithm
+        content = old["tbs_certificate"].dump(force=True)
+        with tempfile.TemporaryDirectory() as directory:
+            key = pathlib.Path(directory, "key.pem")
+            key.write_bytes(self.issuer.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                          serialization.NoEncryption()))
+            old["signature_value"] = subprocess.run(["openssl", "dgst", "-sha1", "-sign", key], input=content, check=True,
+                                                    capture_output=True).stdout
+        self.certificate = x509.load_der_x509_certificate(old.dump(force=True))
+        return self
 
     def der(self):
         return self.certificate.public_bytes(serialization.Encoding.DER)
@@ -90,6 +110,9 @@ def main():
     forged = Party("Test Forger", issuer, signing_key=ec.generate_private_key(ec.SECP256R1()))
     # A person's certificate is not allowed to issue another one.
     below = Party("Test Below", person)
+    web_issuer = Party("Web Issuer", root, authority=True, usage=ExtendedKeyUsageOID.SERVER_AUTH)
+    below_web = Party("Test Web Person", web_issuer)
+    old = Party("Test Old", issuer).use_sha_1()
     service = Party("Test Timestamps", root, usage=ExtendedKeyUsageOID.TIME_STAMPING)
     stranger = Party("Other Timestamps", other, usage=ExtendedKeyUsageOID.TIME_STAMPING)
     moment = datetime.datetime(2026, 1, 15, 12, tzinfo=datetime.timezone.utc)
@@ -115,6 +138,8 @@ def main():
         "expired-timestamp.pdf": sign(expired, issuer, service=service),
         "expired-other-timestamp.pdf": sign(expired, issuer, service=stranger),
         "server.pdf": sign(server, issuer),
+        "web-issuer.pdf": sign(below_web, web_issuer),
+        "sha-1.pdf": sign(old, issuer),
         "forged.pdf": sign(forged, issuer),
         "below-person.pdf": sign(below, person, issuer),
         "document-timestamp.pdf": document_timestamp.getvalue(),

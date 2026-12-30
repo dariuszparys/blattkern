@@ -1,5 +1,7 @@
 """Build and run independent JIT and Native AOT consumers against one Blattkern package and its companion Blattkern.TrustedLists."""
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -172,6 +174,11 @@ def main():
         subprocess.run([sys.executable, ROOT / "tests/package_roundtrip.py", jit / executable,
                         native / executable, feed, rid, output / "report.json",
                         *(["--offline"] if args.offline else [])], check=True, cwd=ROOT)
+        report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+        trusted_lists_package = sole_package(trusted_lists_feed)
+        report["trustedListsPackage"] = trusted_lists_package.name
+        report["trustedListsPackageSha256"] = hashlib.sha256(trusted_lists_package.read_bytes()).hexdigest()
+        (output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         if os.environ.get("CHECK_WRITER_LAYOUTS") == "1":
             subprocess.run([sys.executable, ROOT / "tests/writer.py", native / executable], check=True, cwd=ROOT)
 

@@ -43,7 +43,7 @@ A *qualified electronic signature* or *seal* also needs a key in a qualified dev
 | `NotQualified` | No list names the service, it had lost its status, or the certificate is not a qualified one. `Problem` tells which. |
 | `NotChecked` | The lists cannot answer. `Problem` is `ListUnavailable` if the list of the country is missing, expired or not verified, and `Unclear` if the list and the certificate contradict each other. |
 
-The time is that of a timestamp from a qualified service or from one that your `PdfTrustOptions` trust, otherwise the current time, or `PdfTrustOptions.Time`.
+The time is that of a timestamp from a qualified service or from one that your `PdfTrustOptions` trust, otherwise the current time, or `PdfTrustOptions.Time`. If the list for the timestamp's service is missing and the time would change the answer, the answer is `NotChecked`.
 
 ## Work offline and repeat a check
 
@@ -51,16 +51,18 @@ Only `EuTrustedListDownload` downloads lists, and only when you call it. Save th
 
 ```csharp
 Directory.CreateDirectory("lists");
+var saved = Directory.GetFiles("lists").Select(path => new EuTrustedListFile(Path.GetFileName(path), File.ReadAllBytes(path))).ToList();
+var download = await EuTrustedListDownload.RunAsync(client, saved: saved);
 foreach (var file in download.Files) File.WriteAllBytes(Path.Combine("lists", file.Name), file.Content.ToArray());
 
-var saved = Directory.GetFiles("lists").Select(path => new EuTrustedListFile(Path.GetFileName(path), File.ReadAllBytes(path)));
+saved = Directory.GetFiles("lists").Select(path => new EuTrustedListFile(Path.GetFileName(path), File.ReadAllBytes(path))).ToList();
 var lists = EuTrustedLists.Open(saved, new EuTrustedListOptions { Time = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero) });
 var check = lists.CheckSignature(signature, new PdfTrustOptions { Time = new DateTimeOffset(2026, 11, 15, 0, 0, 0, TimeSpan.Zero) });
 ```
 
 With both times set, the same files give the same answers every time. Without them, the lists have to be current today.
 
-All lists have about 40 MB. `RunAsync(client, ["DE", "AT"])` downloads only some countries. Countries can publish a new list on any day, and every list states when the next one is due at the latest. Downloading once a day is a good start. Some servers refuse a request now and then. `download.Failures` names these countries, and you can keep using the file you saved before. Opening all lists takes a few seconds, so keep the `EuTrustedLists` object.
+All lists have about 40 MB. `RunAsync(client, ["DE", "AT"])` downloads only some countries. Countries can publish a new list on any day, and every list states when the next one is due at the latest. Downloading once a day is a good start. Some servers refuse a request now and then. `download.Failures` names these countries, and you can keep using the file you saved before. With `saved`, an older list cannot replace a newer one. Opening all lists takes a few seconds, so keep the `EuTrustedLists` object.
 
 ## If a list has a problem
 

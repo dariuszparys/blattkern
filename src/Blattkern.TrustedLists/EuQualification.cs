@@ -85,8 +85,8 @@ public sealed record EuSignatureCheck
     internal EuSignatureCheck() { }
 
     /// <summary>Whether the signer's certificate leads to a service in the lists, was valid and, if requested, not revoked. A service that lost
-    /// its qualified status still counts here. Null if the options name nobody to trust and the
-    /// list that could name the signer's service cannot be used. <see cref="Qualification"/> gives the reason.</summary>
+    /// its qualified status still counts here. Null if the options name nobody to trust and a
+    /// list that could name the service of the signer, or of a timestamp that matters, cannot be used. <see cref="Qualification"/> gives the reason.</summary>
     public PdfSignatureTrust? Trust { get; internal init; }
 
     /// <summary>Whether the lists show the signer's certificate as qualified. Null for a document timestamp.</summary>

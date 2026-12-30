@@ -88,8 +88,12 @@ public sealed class EuTrustedLists
         {
             cancellationToken.ThrowIfCancellationRequested();
             countryFiles.Remove(pointers.Key, out var candidates);
-            var (list, info) = FindCountryList(pointers.Key, pointers.First().Location, [.. pointers.SelectMany(pointer => pointer.Signers)], candidates ?? [], options, time, unused);
-            if (list is not null)
+            candidates ??= [];
+            EuTrustedListInfo info;
+            while (true)
+            {
+                (var list, info) = FindCountryList(pointers.Key, pointers.First().Location, [.. pointers.SelectMany(pointer => pointer.Signers)], candidates, options, time, unused);
+                if (list is null) break;
                 try
                 {
                     foreach (var service in list.ReadServices())
@@ -106,7 +110,18 @@ public sealed class EuTrustedLists
                 catch (FormatException error)
                 {
                     info = info with { Status = EuTrustedListStatus.Unreadable, Message = "The list is genuine but cannot be read: " + error.Message };
+                    // An older issue can still be usable.
+                    if (candidates.Count > 1)
+                    {
+                        unused[info.FileName!] = info.Message;
+                        candidates.Remove(list.File);
+                        continue;
+                    }
                 }
+                break;
+            }
+            // A first look can have passed over this file.
+            if (info.FileName is not null && result.CanUse(info)) unused.Remove(info.FileName);
             infos.Add(info);
             result.countries[info.Territory] = info;
         }
@@ -135,9 +150,8 @@ public sealed class EuTrustedLists
                 !IsClosed(listed.List, stamped) && IsActiveAt(listed.Service, stamped))
             .Select(listed => listed.Identity.Certificate).ToList();
         bool isTimestamp = signature.Kind == PdfSignatureKind.DocumentTimestamp;
-        bool isListMissing = IsListMissing(signature, isTimestamp, options, cancellationToken);
         // An unrelated authority leads to the right answer, which is that the signer's is unknown. That is only true if its list can be used.
-        if (trusted.Count == 0 && !isListMissing && services.Values.SelectMany(entries => entries)
+        if (trusted.Count == 0 && !IsListMissing(options.Time ?? signature.Timestamp?.Time ?? DateTimeOffset.UtcNow) && services.Values.SelectMany(entries => entries)
                 .FirstOrDefault(listed => !listed.Service.IsTimestampService && CanUse(Refresh(listed.List))) is { } any)
             trusted.Add(any.Identity.Certificate);
         PdfSignatureTrust? trust = null;
@@ -151,31 +165,53 @@ public sealed class EuTrustedLists
         var time = trust?.Time ?? options.Time ?? DateTimeOffset.UtcNow;
         // The check of the timestamp gave the time, but nobody can say anything about the signer.
         bool hasOwnTrust = options.UseSystemStore || (isTimestamp ? options.TimestampCertificates ?? options.TrustedCertificates : options.TrustedCertificates).Count > 0;
-        if (isListMissing && !hasOwnTrust) trust = null;
+        if (!hasOwnTrust && IsListMissing(time)) trust = null;
         if (isTimestamp) return new EuSignatureCheck { Trust = trust };
-        return new EuSignatureCheck
-        {
-            Trust = trust,
-            Qualification = signature.Integrity == PdfSignatureIntegrity.Intact && signature.SignerCertificate is { } signer
-                ? CheckCertificate(signer, [.. signature.Certificates, .. options.IntermediateCertificates], time, cancellationToken)
-                : new EuQualification
+        if (signature.Integrity != PdfSignatureIntegrity.Intact || signature.SignerCertificate is not { } signer)
+            return new EuSignatureCheck
+            {
+                Trust = trust,
+                Qualification = new EuQualification
                 {
                     Time = time,
                     Problem = EuQualificationProblem.SignatureNotIntact,
                     Message = "The signature is not known to be intact, so its certificate does not say who signed."
                 }
-        };
+            };
+        List<ReadOnlyMemory<byte>> intermediates = [.. signature.Certificates, .. options.IntermediateCertificates];
+        var qualification = CheckCertificate(signer, intermediates, time, cancellationToken);
+
+        // Without the list for the timestamping service, the time of the signature is unknown. That matters if it would change the answer.
+        if (options.Time is null && trust?.TimeSource != PdfTrustTimeSource.Timestamp &&
+            signature.Timestamp is { Integrity: PdfSignatureIntegrity.Intact, SignerCertificate: { } service, Time: { } claimed } timestamp &&
+            FindMissingList(service, [.. timestamp.Certificates, .. options.IntermediateCertificates], true, claimed, cancellationToken) is { } missing)
+        {
+            if (trust?.Problem == PdfTrustProblem.NotValidAtTime && !hasOwnTrust) trust = null;
+            if (qualification.Status == EuQualificationStatus.NotQualified &&
+                CheckCertificate(signer, intermediates, claimed, cancellationToken).Status != EuQualificationStatus.NotQualified)
+                qualification = qualification with
+                {
+                    Status = EuQualificationStatus.NotChecked,
+                    Problem = EuQualificationProblem.ListUnavailable,
+                    List = missing.List,
+                    Message = "The time of the signature is unknown, because the service of its timestamp cannot be checked. " + missing.Message
+                };
+        }
+        return new EuSignatureCheck { Trust = trust, Qualification = qualification };
+
+        // Whether the answer about the signer could be in a list that cannot be used.
+        bool IsListMissing(DateTimeOffset at) => signature is { Integrity: PdfSignatureIntegrity.Intact, SignerCertificate: { } certificate } &&
+            FindMissingList(certificate, [.. signature.Certificates, .. options.IntermediateCertificates], isTimestamp, at, cancellationToken) is not null;
     }
 
-    /// <summary>Whether the answer about the signer could be in a list that cannot be used.</summary>
-    private bool IsListMissing(PdfSignature signature, bool isTimestamp, PdfTrustOptions options, CancellationToken cancellationToken)
+    /// <summary>Returns the reason if no list names an issuer of the certificate, but one that cannot be used could do so.</summary>
+    private EuQualification? FindMissingList(ReadOnlyMemory<byte> certificate, List<ReadOnlyMemory<byte>> intermediates, bool isTimestamp, DateTimeOffset time,
+        CancellationToken cancellationToken)
     {
-        if (signature.Integrity != PdfSignatureIntegrity.Intact || signature.SignerCertificate is not { } signer) return false;
-        List<ReadOnlyMemory<byte>> intermediates = [.. signature.Certificates, .. options.IntermediateCertificates];
-        using (var leaf = X509CertificateLoader.LoadCertificate(signer.Span))
-            if (FindIssuers([signer, .. intermediates], leaf).Any(listed => listed.Service.IsTimestampService == isTimestamp)) return false;
-        return CheckCertificate(signer, intermediates, options.Time ?? DateTimeOffset.UtcNow, cancellationToken).Problem
-            is EuQualificationProblem.ListUnavailable or EuQualificationProblem.Unclear;
+        using (var leaf = X509CertificateLoader.LoadCertificate(certificate.Span))
+            if (FindIssuers([certificate, .. intermediates], leaf).Any(listed => listed.Service.IsTimestampService == isTimestamp)) return null;
+        var answer = CheckCertificate(certificate, intermediates, time, cancellationToken);
+        return answer.Problem is EuQualificationProblem.ListUnavailable or EuQualificationProblem.Unclear ? answer : null;
     }
 
     /// <summary>Finds out whether the lists show a certificate as qualified. This does not check whether it had expired or was revoked.</summary>
@@ -257,7 +293,7 @@ public sealed class EuTrustedLists
         if (country is not null && countries.TryGetValue(country, out var known))
         {
             var list = Refresh(known);
-            if (IsClosed(list, result.Time)) return Closed(result, list);
+            if (CanUse(list) && IsClosed(list, result.Time)) return Closed(result, list);
             if (CanUse(list) && incomplete.Contains(list.Territory))
                 return result with
                 {
@@ -493,7 +529,7 @@ public sealed class EuTrustedLists
                 Territory = "EU",
                 Message = "The list of trusted lists is missing." + (unused.Count > 0 ? " Some files cannot be read." : "")
             });
-        documents.Sort(static (a, b) => Nullable.Compare(a.SequenceNumber, b.SequenceNumber));
+        documents = [.. documents.OrderBy(document => document.SequenceNumber ?? 0)];
         IReadOnlyList<ReadOnlyMemory<byte>> signers = options.ListOfListsCertificates;
         var announcedBefore = new List<ReadOnlyMemory<byte>>();
         (TrustedListDocument Document, EuTrustedListInfo Info)? best = null;
@@ -532,7 +568,9 @@ public sealed class EuTrustedLists
         if (best is not var (newest, result)) return (null, failure!);
         if (result.Status == EuTrustedListStatus.Verified || options.AcceptExpiredLists) return (newest, result);
         // The reason for the newest issue helps more than the expiry of an old one.
-        return (null, failure?.SequenceNumber > result.SequenceNumber ? failure : result);
+        if (!(failure?.SequenceNumber > result.SequenceNumber)) return (null, result);
+        unused[newest.File.Name] = result.Message!;
+        return (null, failure);
     }
 
     private static bool Contains(List<ReadOnlyMemory<byte>> certificates, ReadOnlyMemory<byte> wanted) =>
@@ -553,7 +591,7 @@ public sealed class EuTrustedLists
                 continue;
             }
             // Prefer a list that can be used, then the newest one.
-            bool isBetter = canUse != known.Document is not null ? canUse : (info.SequenceNumber ?? 0) > (known.Info.SequenceNumber ?? 0);
+            bool isBetter = canUse != known.Document is not null ? canUse : (info.SequenceNumber ?? 0) >= (known.Info.SequenceNumber ?? 0);
             var other = isBetter ? known.Info : info;
             unused[other.FileName!] = other.Message ?? "There is a newer issue of this list.";
             if (isBetter) best = candidate;

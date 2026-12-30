@@ -12,6 +12,7 @@ public sealed class EuTrustedListDownload
     /// <summary>The address of the list of trusted lists, as published in the Official Journal.</summary>
     public const string ListOfListsLocation = "https://ec.europa.eu/tools/lotl/eu-lotl.xml";
 
+    private const string SavedPrefix = "saved/";
     private const int MaximumPivots = 32;
     private const int ParallelDownloads = 6;
 
@@ -32,11 +33,14 @@ public sealed class EuTrustedListDownload
     /// <param name="territories">The countries to download, such as <c>DE</c> and <c>AT</c>, or null for all. All lists together have about 40 MB.</param>
     /// <param name="options">How to verify the list of trusted lists.</param>
     /// <param name="location">Another address for the list of trusted lists.</param>
+    /// <param name="saved">The files of an earlier download. A list that is older than the one among them is not returned, so that nobody on the
+    /// way can bring back a service that a newer list withdrew.</param>
     /// <param name="cancellationToken">Cancels the download.</param>
     /// <remarks>Some countries offer their list only over http, which is safe because every signature is verified here and again by
     /// <see cref="EuTrustedLists.Open"/>.</remarks>
     public static async Task<EuTrustedListDownload> RunAsync(HttpClient client, IReadOnlyCollection<string>? territories = null,
-        EuTrustedListOptions? options = null, string location = ListOfListsLocation, CancellationToken cancellationToken = default)
+        EuTrustedListOptions? options = null, string location = ListOfListsLocation, IEnumerable<EuTrustedListFile>? saved = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentException.ThrowIfNullOrEmpty(location);
@@ -81,7 +85,10 @@ public sealed class EuTrustedListDownload
             else failures.Add(new EuTrustedListFailure(wanted[i].Territory, wanted[i].Location!, results[i].Problem!));
 
         // A server can answer with a web page or an old list, and http can be changed on the way. Such a file must not replace a saved one.
-        var result = EuTrustedLists.Open(files, options, cancellationToken);
+        // If two issues have the same number, the later one here counts.
+        var result = EuTrustedLists.Open([.. (saved ?? []).Select(file => file with { Name = SavedPrefix + file.Name }), .. files], options, cancellationToken);
+        if (result.Lists[0] is { Status: EuTrustedListStatus.Verified, FileName: { } newest } && newest.StartsWith(SavedPrefix, StringComparison.Ordinal) && files.Remove(main))
+            failures.Add(new EuTrustedListFailure("EU", location, result.UnusedFiles.GetValueOrDefault(main.Name) ?? "The saved list is newer."));
         foreach (var file in files.ToList())
         {
             var info = result.Lists.FirstOrDefault(list => list.FileName == file.Name);

@@ -19,6 +19,7 @@ class ConsumerReportComparison(unittest.TestCase):
             fresh = {mode: dict(culture=culture, uiCulture=culture, sha256="b" * 64, runtime=".NET 10.0.14")
                      for mode, culture in (("jit", "en-US"), ("native-aot", "de-DE"))}
             report = dict(rid=rid, package="Blattkern.1.0.nupkg", packageSha256="a" * 64,
+                          trustedListsPackage="Blattkern.TrustedLists.1.0.nupkg", trustedListsPackageSha256="7" * 64,
                           fontSha256=FONT_SHA256, offlineGeneration=True, freshPdf=fresh,
                           reportInputSha256=REPORT_INPUTS,
                           flowReport={mode: dict(entry, sha256="f" * 64, xmpSha256="e" * 64, completeSha256="9" * 64,
@@ -80,6 +81,7 @@ class ConsumerReportComparison(unittest.TestCase):
             (("rid",), "linux-x64", "RID win-x64"),
             (("package",), "Blattkern.2.0.nupkg", "Consumer packages differ"),
             (("packageSha256",), "d" * 64, "Consumer packages differ"),
+            (("trustedListsPackageSha256",), "d" * 64, "Consumer packages differ"),
             (("fontSha256",), "d" * 64, "pinned Lato"),
             (("offlineGeneration",), False, "offlineGeneration"),
             (("freshPdf",), {}, "exactly jit, native-aot"),

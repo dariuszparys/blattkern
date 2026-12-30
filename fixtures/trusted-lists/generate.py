@@ -474,6 +474,13 @@ def main():
              ("TSA/QTST", "Invented Timestamps", stamps, [("granted", NEW, [], [])]),
              ("TSA/QTST", "Invented Withdrawn Timestamps", old_stamps, [("withdrawn", datetime.datetime(2025, 6, 1), [], []), ("granted", NEW, [], [])]))
     files["XA.xml"] = sign_list(listed, agency)
+    # Two later issues. The dates of the last one are damaged.
+    for name, number in (("XA-next.xml", 8), ("XA-damaged.xml", 9)):
+        later = trusted_list("XA", number)
+        services(later, ("CA/QC", "Invented CA", full, [("withdrawn", datetime.datetime(2026, 7, 1), ALL, []), ("granted", NEW, ALL, [])]))
+        if number == 9:
+            next(later.iter(f"{{{TSL}}}StatusStartingTime")).text = "yesterday"
+        files[name] = sign_list(later, agency)
 
     # The other lists have one problem each. XG has no file.
     helper = Party("Invented Second List Signer", country="XE")
@@ -549,6 +556,9 @@ def main():
     # Only the timestamping service is in a list that can be used.
     files["missing-list-with-timestamp.pdf"] = sign(others["XG"], service=stamps)
     files["missing-list-with-unlisted-timestamp.pdf"] = sign(others["XG"], service=foreign_stamps, chain=[only_signatures])
+    distant_stamps = Party("Invented Distant Timestamps", country="XG", key=rsa.generate_private_key(65537, 2048),
+                           extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
+    files["withdrawn-with-unchecked-timestamp.pdf"] = sign(lost, withdrawn, service=distant_stamps)
     files["renewed-authority.pdf"] = sign(person, reissued)
     files["not-listed.pdf"] = sign(Party("Test Stranger", unlisted, start=ISSUED, extensions=stated, organization="Test"), unlisted)
     files["certificates.txt"] = "".join(f"{name}\t{base64.b64encode(party.der()).decode()}\n" for name, party in cases + [("lower authority", below), ("renewed lower authority", renewed), ("limited authority", limited),

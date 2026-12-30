@@ -66,7 +66,8 @@ def compare_reports(root):
         package = report.get("package")
         if not isinstance(package, str) or not package.endswith(".nupkg"):
             raise ValueError(f"{rid} has an invalid package name: {package!r}")
-        packages[rid] = (package, sha256(report.get("packageSha256"), f"{rid} packageSha256"))
+        packages[rid] = (package, sha256(report.get("packageSha256"), f"{rid} packageSha256"),
+                         report.get("trustedListsPackage"), sha256(report.get("trustedListsPackageSha256"), f"{rid} trustedListsPackageSha256"))
         font = sha256(report.get("fontSha256"), f"{rid} fontSha256")
         if font != FONT_SHA256:
             raise ValueError(f"{rid} fontSha256 {font} differs from pinned Lato {FONT_SHA256}")

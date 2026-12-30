@@ -126,6 +126,7 @@ internal static class TrustedListChecks
             Require(outdated.Lists[0].SequenceNumber == 2 && outdated.UnusedFiles.Keys.Single() == "EU-new-journal.xml", "unknown publication");
             Require(EuTrustedLists.Open(more, options with { Time = new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero) }).Lists.Single() is
                 { Status: EuTrustedListStatus.UnknownSigner, SequenceNumber: 3 }, "unknown publication after the expiry");
+            Require(EuTrustedLists.Open(more, options with { Time = new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero) }).UnusedFiles["EU-next.xml"].StartsWith("The list expired"), "both reasons");
             Require(EuTrustedLists.Open(all).Lists.Single().Status == EuTrustedListStatus.UnknownSigner, "the Commission did not sign the invented list");
         }
 
@@ -340,6 +341,10 @@ internal static class TrustedListChecks
             Require(lists.CheckSignature(stamped.ReadSignatures().Single()) is { Trust: null, Qualification: null }, "document timestamp");
             Require(Sign(lists, "missing-list-with-timestamp") is { Trust: null, Qualification: { Problem: ListUnavailable, List.Territory: "XG", Time.Year: 2026, Time.Month: 1 } } &&
                     Sign(lists, "missing-list-with-unlisted-timestamp") is { Trust: null, Qualification.Problem: ListUnavailable }, "missing list with a timestamp");
+            // The list of the timestamping service is missing. Before the withdrawal, the certificate was qualified.
+            Require(Sign(lists, "withdrawn-with-unchecked-timestamp") is
+                { Trust.Status: PdfTrustStatus.Trusted, Qualification: { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XG", Message: not null } } &&
+                    Sign(lists, "withdrawn-with-unchecked-timestamp", at).Qualification!.Status == EuQualificationStatus.NotQualified, "timestamp from a missing list");
             // Trust gives no answer either if the list of the signer's country is missing, unless the application trusts someone itself.
             var without = Open(Without("XA.xml"));
             Require(Sign(without, "qualified", at) is { Trust: null, Qualification.Problem: ListUnavailable } &&
@@ -367,6 +372,15 @@ internal static class TrustedListChecks
                 var chosen = Open(files);
                 Require(chosen.Lists[1] is { Status: EuTrustedListStatus.Verified, FileName: "XA.xml" } && chosen.UnusedFiles.Keys.Single() == "damaged", "damaged copy");
             }
+            // The newest issue counts, unless it cannot be read.
+            var next = Open([.. all, Read("XA-next.xml")]);
+            Require(next.Lists[1].SequenceNumber == 8 && Check(next, "none stated 1").Problem == ServiceNotQualified && next.UnusedFiles.Keys.Single() == "XA.xml", "next issue");
+            var broken = Open([Read("XA-damaged.xml"), .. all]);
+            Require(broken.Lists[1] is { Status: EuTrustedListStatus.Verified, SequenceNumber: 7 } && broken.UnusedFiles.Keys.Single() == "XA-damaged.xml" &&
+                    Open([.. Without("XA.xml"), Read("XA-damaged.xml")]).Lists[1].Status == EuTrustedListStatus.Unreadable, "damaged issue");
+            // An unsigned list cannot claim that it was closed.
+            var fake = new EuTrustedListFile("fake", Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(Load("XA.xml")).Replace("<dateTime>2027-05-01T00:00:00Z</dateTime>", "")));
+            Require(Check(Open([.. Without("XA.xml"), fake]), "none stated 1").Message!.Contains("was changed"), "forged closing");
             var foreign = Open([Read("XA.xml") with { Name = "copy" }, .. all]);
             Require(foreign.Lists[1].Status == EuTrustedListStatus.Verified && foreign.UnusedFiles.Count == 1, "repeated list");
         }
@@ -415,6 +429,14 @@ internal static class TrustedListChecks
             var page = await EuTrustedListDownload.RunAsync(partial, ["XA"], options, start);
             Require(page.Files.Count == 2 && page.Failures.Single() is { Territory: "XA" } bad && bad.Message.StartsWith("The file cannot be read"), "web page in place of a country list");
 
+            // An older list does not replace a saved one, but the same one does.
+            var kept = await EuTrustedListDownload.RunAsync(client, ["XA"], options, start, [Read("EU-next.xml"), Read("EU.xml"), Read("XA-next.xml")]);
+            Require(kept.Files.Count == 2 && kept.Failures.Single() is { Territory: "XA", Message: "There is a newer issue of this list." }, "saved country list");
+            Require((await EuTrustedListDownload.RunAsync(client, ["XA"], options, start, all)).Files.Count == 3, "the same lists");
+            var journal = await EuTrustedListDownload.RunAsync(client, ["XA"], options with { ListOfListsCertificates = [Load("commission.cer"), Load("commission-new.cer")] }, start,
+                [Read("EU-new-journal.xml")]);
+            Require(journal.Files.All(file => file.Name != "EU.xml") && journal.Failures.Single() is { Territory: "EU", Message: "The saved list is newer." }, "saved list of lists");
+
             // The current issue is unusable, but an older one is not.
             var older = await EuTrustedListDownload.RunAsync(client, ["XA"], options, "https://example.invalid/EU-unusable.xml");
             Require(older.Files.Count == 2 && older.Failures.Single() is { Territory: "EU", Location: "https://example.invalid/EU-unusable.xml" }, "older issue");
@@ -424,7 +446,7 @@ internal static class TrustedListChecks
             using var canceled = new CancellationTokenSource();
             canceled.Cancel();
             bool isCanceled = false;
-            try { await EuTrustedListDownload.RunAsync(client, null, options, start, canceled.Token); }
+            try { await EuTrustedListDownload.RunAsync(client, null, options, start, cancellationToken: canceled.Token); }
             catch (OperationCanceledException) { isCanceled = true; }
             Require(isCanceled, "canceled");
         }

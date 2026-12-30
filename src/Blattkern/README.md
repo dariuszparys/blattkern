@@ -508,7 +508,7 @@ An intact signature does not answer two other questions:
 
 `Timestamp` holds the time from a timestamping service, with its own `Integrity`. `Certification` gives the changes that a certifying author permits. Blattkern does not check whether later changes keep to it.
 
-It checks the formats `adbe.pkcs7.detached`, `ETSI.CAdES.detached` and `ETSI.RFC3161` with SHA-256, SHA-384 or SHA-512, and RSA from 1024 bits, ECDSA, or RSA-PSS with a salt as long as the hash. An elliptic curve also needs the support of the operating system. A document can contain up to 256 signatures with up to 256 certificates each, and one call hashes up to 4 GiB. A signature that only a page annotation refers to is not listed. If a later revision rewrites a field that contains its signature directly, instead of through a reference, the result is `Invalid`, because the new copy is not signed.
+It checks the formats `adbe.pkcs7.detached`, `ETSI.CAdES.detached` and `ETSI.RFC3161` with SHA-256, SHA-384 or SHA-512, and RSA from 1024 bits, ECDSA, or RSA-PSS with a salt as long as the hash. An elliptic curve also needs the support of the operating system. A document can contain up to 256 signatures with up to 256 certificates each, and one call hashes up to 4 GiB. A signature that only a page annotation refers to is not listed. A signature can be stored directly inside another object, such as its field or the form, instead of through a reference. If a later revision rewrites that object, the result is `Invalid`, because the new copy is not signed.
 
 ## Limits and errors
 

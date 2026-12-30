@@ -36,6 +36,8 @@ public sealed partial class PdfDocument
         var result = new List<PdfSignature>();
         var fields = new HashSet<PdfRef>();
         var signatures = new HashSet<PdfRef>();
+        // One object can contain many signatures, so parse it once.
+        var located = new Dictionary<PdfRef, (long Start, long End)?>();
         long hashed = 0;
 
         if (Optional(catalog, "AcroForm") is { } form)
@@ -92,7 +94,7 @@ public sealed partial class PdfDocument
             string? name = Join(field);
             // An unreadable signature that certifies the document could permit anything, so report the strictest level.
             PdfCertificationLevel? level = value == certification ? PdfCertificationLevel.NoChanges : null;
-            result.Add(resolved is PdfDictionary dictionary ? ReadSignature(dictionary, container, name, syntax, ref hashed) :
+            result.Add(resolved is PdfDictionary dictionary ? ReadSignature(dictionary, container, name, syntax, located, ref hashed) :
                 error is PdfErrorCode.UnsupportedFeature or PdfErrorCode.LimitExceeded
                     ? new PdfSignature { FieldName = name, Certification = level, Integrity = PdfSignatureIntegrity.NotChecked, IntegrityMessage = "The signature is stored in an unsupported way or exceeds a limit." }
                     : new PdfSignature { FieldName = name, Certification = level, Integrity = PdfSignatureIntegrity.Invalid, IntegrityMessage = "The signature cannot be read." });
@@ -122,9 +124,9 @@ public sealed partial class PdfDocument
     }
 
     private PdfSignature ReadSignature(PdfDictionary dictionary, PdfRef container, string? name,
-        PdfSyntax syntax, ref long hashed)
+        PdfSyntax syntax, Dictionary<PdfRef, (long Start, long End)?> located, ref long hashed)
     {
-        string? problem = FindRange(dictionary, container, syntax, out long gapStart, out long gapEnd, out long end);
+        string? problem = FindRange(dictionary, container, syntax, located, out long gapStart, out long gapEnd, out long end);
         Func<PdfRef, PdfIndirect?>? revision = null;
         bool opened = false;
         string? format = (Signed(dictionary, "SubFilter") as PdfName)?.Value;
@@ -223,7 +225,8 @@ public sealed partial class PdfDocument
 
     /// <summary>Returns why the byte range is unusable, or null if it covers the file from its start to
     /// <paramref name="end"/> except for exactly the signature value in this dictionary.</summary>
-    private string? FindRange(PdfDictionary dictionary, PdfRef container, PdfSyntax syntax, out long gapStart, out long gapEnd, out long end)
+    private string? FindRange(PdfDictionary dictionary, PdfRef container, PdfSyntax syntax,
+        Dictionary<PdfRef, (long Start, long End)?> located, out long gapStart, out long gapEnd, out long end)
     {
         (gapStart, gapEnd, end) = (0, 0, 0);
         if (dictionary.Entries.GetValueOrDefault("ByteRange") is not PdfArray { Items:
@@ -234,7 +237,7 @@ public sealed partial class PdfDocument
 
         // The dictionary itself has to be inside the range. Otherwise a new dictionary could borrow an old signature.
         const string misplaced = "The signature leaves out content other than its own value.";
-        if (index.LocateDirect(container, syntax) is not { } location ||
+        if (Locate(container) is not { } location ||
             location.Start >= first.Value || location.End < second.Value || location.End > second.Value + rest.Value) return misplaced;
         long length = second.Value - first.Value;
         if (length < 2 || length > PdfSyntax.MaxObjectSyntaxLength) return misplaced;
@@ -249,5 +252,8 @@ public sealed partial class PdfDocument
         catch (PdfException error) when (syntax.IsLocal(error)) { return misplaced; }
         (gapStart, gapEnd, end) = (first.Value, second.Value, second.Value + rest.Value);
         return null;
+
+        (long Start, long End)? Locate(PdfRef reference) =>
+            located.TryGetValue(reference, out var known) ? known : located[reference] = index.LocateDirect(reference, syntax);
     }
 }

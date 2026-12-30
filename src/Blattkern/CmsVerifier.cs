@@ -88,8 +88,9 @@ internal sealed class CmsVerifier
                 // Other certificate formats have context-specific tags.
                 bool x509 = certificates.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence);
                 var certificate = certificates.ReadEncodedValue();
-                if (x509) Certificates.Add(certificate);
-                if (Certificates.Count > MaxCertificates) throw new UnsupportedException("The signature contains too many certificates.");
+                if (!x509) continue;
+                if (Certificates.Count == MaxCertificates) throw new UnsupportedException("The signature contains too many certificates.");
+                Certificates.Add(certificate);
             }
         }
         if (signedData.HasData && signedData.PeekTag().HasSameClassAndValue(Tag1)) signedData.ReadEncodedValue();

@@ -20,8 +20,8 @@ internal static class SignatureReadingChecks
         ("openssl-key-id", Pkcs7, Intact, "CN=Test OpenSSL"), ("openssl-pss", Pkcs7, Intact, "CN=Test OpenSSL"),
         ("openssl-pss-key", Pkcs7, Intact, "CN=Test OpenSSL"), ("openssl-extra-certificate", Pkcs7, Intact, "CN=Test OpenSSL"),
         ("openssl-indirect-values", Pkcs7, Intact, "CN=Test OpenSSL"), ("openssl-compressed-values", Pkcs7, Intact, "CN=Test OpenSSL"),
-        // A key for RSA-PSS alone, and an attribute that is not in DER.
         ("openssl-direct", Pkcs7, Intact, "CN=Test OpenSSL"), ("openssl-many-certificates", Pkcs7, NotChecked, null),
+        // A key for RSA-PSS alone, and an attribute that is not in DER.
         ("openssl-restricted-key", Pkcs7, Invalid, "CN=Test OpenSSL"), ("openssl-long-length", Pkcs7, Invalid, "CN=Test OpenSSL"),
         // The signature names its certificate, so another one with the same key cannot take its place.
         ("openssl-cades", Pkcs7, Intact, "CN=Test Original"), ("openssl-cades-swapped", Pkcs7, Invalid, "CN=Test Impostor"),
@@ -46,7 +46,7 @@ internal static class SignatureReadingChecks
             Require(signature.Format == format && signature.Integrity == integrity && subject == signer &&
                     (signature.IntegrityMessage is null) == (integrity == Intact) &&
                     signature.CoversWholeDocument && signature.CoveredLength == bytes.Length, $"{name}: {signature}");
-            Require(signature.Certificates.Count == (name == "openssl-many-certificates" ? 257 : signer is null ? 0 : name is "openssl-extra-certificate" or "openssl-cades-two-certificates" or "openssl-renewed-key" ? 2 : 1), $"{name}: certificates");
+            Require(signature.Certificates.Count == (name == "openssl-many-certificates" ? 256 : signer is null ? 0 : name is "openssl-extra-certificate" or "openssl-cades-two-certificates" or "openssl-renewed-key" ? 2 : 1), $"{name}: certificates");
             Require((signature.Kind == PdfSignatureKind.DocumentTimestamp) == (name == "document-timestamp"), $"{name}: kind");
             Require(signature.Certification == name switch
                 { "certified" or "openssl-compressed-values" => PdfCertificationLevel.FormFilling, "openssl-indirect-values" => PdfCertificationLevel.NoChanges, _ => null }, $"{name}: certification");
@@ -210,6 +210,10 @@ internal static class SignatureReadingChecks
                 $"<< /FT /Sig /T (B) /V {signature} >>", longText)) is [{ FieldName: "B" }], "missing field and long text");
         Require(Read(Pdf("/AcroForm << /Fields [null 3 0 R 4 0 R] >>", "null", $"<< /FT /Sig /T (B) /V {signature} >>")) is
             [{ FieldName: "B" }], "null fields");
+        // Many signatures in one large object do not use up the budget.
+        string large = signature.Replace("[0 10 20 5]", "[0 9999 10009 0]").Replace("/M (", $"/Reason ({new string('x', 50_000)}) /M (");
+        string direct = string.Concat(Enumerable.Repeat($"<< /FT /Sig /V {large} >> ", 60));
+        Require(Read(Pdf("/AcroForm 3 0 R", $"<< /Fields [{direct}] >>")) is { Count: 60 } all && all.All(item => item.Integrity == Invalid), "large form");
         // The writer refuses these as signed, so they are listed.
         Require(Read(Pdf("/AcroForm << /Fields [3 0 R] >>", "<< /T (A) /V << /Type /Sig >> >>")) is [{ FieldName: "A", Integrity: Invalid }], "signature without a range");
         Require(Read(Pdf("/Perms << /DocMDP 3 0 R >>", signature.Replace("<00>", $"<{new string('0', (2 << 20) + 2)}>"))) is

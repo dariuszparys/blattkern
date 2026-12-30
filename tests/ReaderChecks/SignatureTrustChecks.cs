@@ -148,10 +148,13 @@ internal static class SignatureTrustChecks
     private sealed class IssuerServer : IDisposable
     {
         private readonly TcpListener listener = new(IPAddress.Loopback, 18139);
+        private readonly Dictionary<string, byte[]> files;
         private int requests;
 
         internal IssuerServer(string directory)
         {
+            // Answer only with these files, whatever a request names.
+            files = Directory.GetFiles(directory, "*.c??").ToDictionary(path => Path.GetFileName(path), File.ReadAllBytes);
             // Another run of these checks can hold the address for a short time.
             for (int attempt = 0; ; attempt++)
                 try { listener.Start(); break; }
@@ -165,7 +168,7 @@ internal static class SignatureTrustChecks
                     catch (Exception error) when (error is SocketException or ObjectDisposedException) { return; }
                     Interlocked.Increment(ref requests);
                     using (client)
-                        try { await Answer(client.GetStream(), directory); }
+                        try { await Answer(client.GetStream()); }
                         catch (IOException) { }
                 }
             });
@@ -175,13 +178,13 @@ internal static class SignatureTrustChecks
 
         public void Dispose() => listener.Dispose();
 
-        private static async Task Answer(NetworkStream stream, string directory)
+        private async Task Answer(NetworkStream stream)
         {
             using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
             string? first = await reader.ReadLineAsync();
             while (await reader.ReadLineAsync() is { Length: > 0 }) { }
-            string file = Path.Combine(directory, Path.GetFileName(first?.Split(' ')[1] ?? ""));
-            byte[] body = File.Exists(file) ? await File.ReadAllBytesAsync(file) : [];
+            string name = first?.Split(' ').ElementAtOrDefault(1)?.Split('/')[^1] ?? "";
+            byte[] body = files.GetValueOrDefault(name, []);
             string status = body.Length > 0 ? "200 OK" : "404 Not Found";
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"));
             await stream.WriteAsync(body);

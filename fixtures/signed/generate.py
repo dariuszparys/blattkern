@@ -196,6 +196,8 @@ def main():
                                     "-"], check=True, capture_output=True).stdout
         original, impostor = (certify(name, rsa_key) for name in ("Test Original", "Test Impostor"))
 
+        older = certify("Test Original", rsa.generate_private_key(65537, 2048))
+
         def swap(data):
             der = [x509.load_pem_x509_certificate(pem).public_bytes(serialization.Encoding.DER) for pem in (original, impostor)]
             assert data.count(der[0]) == 1 and len(der[0]) == len(der[1])
@@ -221,6 +223,9 @@ def main():
             # Both certificates have the same key, issuer and serial number. The signature names the second one.
             "openssl-cades-two-certificates": openssl_signed(plain, rsa_key, work, "-cades", certificate=original, change=lambda data: put_first(
                 data, x509.load_pem_x509_certificate(impostor).public_bytes(serialization.Encoding.DER))),
+            # The first certificate has the same issuer and serial number for an older key.
+            "openssl-renewed-key": openssl_signed(plain, rsa_key, work, certificate=original, change=lambda data: put_first(
+                data, x509.load_pem_x509_certificate(older).public_bytes(serialization.Encoding.DER))),
             "openssl-short-range": openssl_signed(plain, rsa_key, work, entries=b"", after=b" /Reason (Released)", covers_rest=False),
             "openssl-pss-key": openssl_signed(plain, (work / "pss-key.pem").read_bytes(), work, "-keyopt", "rsa_pss_saltlen:32",
                                               certificate=(work / "pss-cert.pem").read_bytes()),

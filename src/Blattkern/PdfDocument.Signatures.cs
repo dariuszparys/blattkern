@@ -55,7 +55,7 @@ public sealed partial class PdfDocument
             syntax.ChargeWorkItem();
             cancellationToken.ThrowIfCancellationRequested();
             if (depth > PdfSyntax.MaxDepth) throw new PdfException(PdfErrorCode.LimitExceeded, "Form field depth exceeds the limit.");
-            if (IsMissing(field)) return;
+            if (IsMissing(field) || Value(field, syntax) is PdfNull) return;
             if (field is PdfRef reference)
             {
                 if (!fields.Add(reference)) throw Malformed("A form field occurs more than once.");
@@ -83,8 +83,8 @@ public sealed partial class PdfDocument
             if (resolved is PdfNull) return;
             if (result.Count == MaxSignatures) throw new PdfException(PdfErrorCode.LimitExceeded, "The document has too many signatures.");
             result.Add(resolved is PdfDictionary dictionary ? ReadSignature(dictionary, container, name, syntax, ref hashed) :
-                error == PdfErrorCode.UnsupportedFeature
-                    ? new PdfSignature { FieldName = name, Integrity = PdfSignatureIntegrity.NotChecked, IntegrityMessage = "The signature is stored in an unsupported way." }
+                error is PdfErrorCode.UnsupportedFeature or PdfErrorCode.LimitExceeded
+                    ? new PdfSignature { FieldName = name, Integrity = PdfSignatureIntegrity.NotChecked, IntegrityMessage = "The signature is stored in an unsupported way or exceeds a limit." }
                     : new PdfSignature { FieldName = name, Integrity = PdfSignatureIntegrity.Invalid, IntegrityMessage = "The signature cannot be read." });
         }
 
@@ -161,10 +161,13 @@ public sealed partial class PdfDocument
         {
             const PdfCertificationLevel strictest = PdfCertificationLevel.NoChanges;
             if (!TrySigned(dictionary.Entries.GetValueOrDefault("Reference"), out var list)) return strictest;
-            foreach (var item in (list as PdfArray)?.Items ?? [])
+            if (list is null) return null;
+            if (list is not PdfArray references) return strictest;
+            foreach (var item in references.Items)
             {
                 if (!TrySigned(item, out var entry)) return strictest;
-                if (entry is not PdfDictionary reference) continue;
+                if (entry is null) continue;
+                if (entry is not PdfDictionary reference) return strictest;
                 if (!TrySigned(reference.Entries.GetValueOrDefault("TransformMethod"), out var method)) return strictest;
                 if (method is not PdfName { Value: "DocMDP" }) continue;
                 // ISO 32000-1, Table 254 sets level 2 for a missing value.

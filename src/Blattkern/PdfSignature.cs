@@ -95,11 +95,12 @@ public sealed record PdfSignature
     /// <summary>Why <see cref="Integrity"/> is not <see cref="PdfSignatureIntegrity.Intact"/>, otherwise null.</summary>
     public string? IntegrityMessage { get; internal init; }
 
-    /// <summary>The length of the signed revision in bytes, counted from the start of the file. Zero if the signature does
-    /// not state a usable range. The signed document is exactly this part of the file.</summary>
+    /// <summary>The number of bytes that the signature covers, counted from the start of the file. Zero if the signature
+    /// does not state a usable range. The signed document is exactly this part of the file. It opens as a PDF of its own if the
+    /// signer covered a complete revision.</summary>
     public long CoveredLength { get; internal init; }
 
-    /// <summary>False if the file has content after the signed revision. That content can change what the document shows and
+    /// <summary>False if the file has content after the covered bytes. That content can change what the document shows and
     /// contains, even though the signature is intact. Also false if <see cref="CoveredLength"/> is zero.</summary>
     public bool CoversWholeDocument { get; internal init; }
 

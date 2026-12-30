@@ -504,7 +504,7 @@ foreach (var signature in pdf.ReadSignatures())
 An intact signature does not answer two other questions:
 
 - **Who signed?** Anyone can create a certificate in any name. Blattkern returns the signer's certificate but does not check whether it is trusted, expired or revoked. `Name`, `Reason`, `Location` and `ClaimedSigningTime` are statements by the signing software. A signature does not always protect its certificate, so one with the same key could replace it. A trust check finds that.
-- **Does the whole file belong to the signed version?** A signature covers one revision. If `CoversWholeDocument` is false, later content can change what the document shows, its attachments included. The signed version is the first `CoveredLength` bytes of the file, which open as a PDF of their own.
+- **Does the whole file belong to the signed version?** A signature covers one revision. If `CoversWholeDocument` is false, later content can change what the document shows, its attachments included. The signed version is the first `CoveredLength` bytes of the file. They open as a PDF of their own if the signer covered a complete revision, as signing software normally does.
 
 `Timestamp` holds the time from a timestamping service, with its own `Integrity`. `Certification` gives the changes that a certifying author permits. Blattkern does not check whether later changes keep to it.
 

@@ -1,4 +1,5 @@
 using System.Formats.Asn1;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
@@ -19,6 +20,7 @@ internal sealed class CmsVerifier
     private const string RsaKey = "1.2.840.113549.1.1.1";
     private const string RsaPss = "1.2.840.113549.1.1.10";
     private const string EcKey = "1.2.840.10045.2.1";
+    private const int MaxCandidates = 16;
     private static readonly Asn1Tag Tag0 = new(TagClass.ContextSpecific, 0);
     private static readonly Asn1Tag Tag1 = new(TagClass.ContextSpecific, 1);
     private static readonly Asn1Tag Tag2 = new(TagClass.ContextSpecific, 2);
@@ -58,7 +60,7 @@ internal sealed class CmsVerifier
 
     internal PdfSignatureTimestamp ToTimestamp() => new()
     {
-        Time = TimestampTime, Integrity = Integrity, IntegrityMessage = Message, SignerCertificate = Signer, Certificates = Certificates
+        Time = TimestampTime, Integrity = Integrity, IntegrityMessage = Message, SignerCertificate = Signer, Certificates = Certificates.AsReadOnly()
     };
 
     private void Fail(PdfSignatureIntegrity integrity, string message) => (Integrity, Message) = (integrity, message);
@@ -123,7 +125,7 @@ internal sealed class CmsVerifier
         {
             // RFC 5652, 5.3 requires the attributes for a timestamp.
             if (timestamp) throw new InvalidException("The timestamp has no signed attributes.");
-            if (!VerifyHash(RequireSigner(), signatureAlgorithm, parameters, digestHash, null, digest, signature)) throw Mismatch();
+            ChooseSigner(candidates, certificate => VerifyHash(certificate, signatureAlgorithm, parameters, digestHash, null, digest, signature));
             return;
         }
         if (attributes.GetValueOrDefault(ContentTypeAttribute) is not { } type ||
@@ -133,22 +135,19 @@ internal sealed class CmsVerifier
         if (!new AsnReader(expected, AsnEncodingRules.BER).ReadOctetString().AsSpan().SequenceEqual(digest))
             throw new InvalidException(timestamp ? "The content of the timestamp was changed." : "The signed content was changed.");
         // A different hash is conclusive even if the signature itself cannot be checked.
-        var certificateBytes = RequireSigner();
         // Certificates that share a key can have the same identifier. The signed attribute says which one is meant.
-        int chosen = candidates.FindIndex(IsNamed);
-        if (chosen < 0) throw new InvalidException("The signature names a different certificate.");
-        certificateBytes = candidates[chosen];
-        Signer = certificateBytes;
+        var named = candidates.FindAll(IsNamed);
+        if (candidates.Count > 0 && named.Count == 0) throw new InvalidException("The signature names a different certificate.");
 
         // The signature covers the attributes as an ordinary set in DER order. Some signers keep their own order.
         byte[] stored = signedAttributes!.Value.ToArray();
         stored[0] = 0x31;
-        if (!VerifyHash(certificateBytes, signatureAlgorithm, parameters, digestHash, stored, null, signature) &&
-            !VerifyHash(certificateBytes, signatureAlgorithm, parameters, digestHash, Sort(stored), null, signature))
-            throw Mismatch();
+        ChooseSigner(named, certificate =>
+            VerifyHash(certificate, signatureAlgorithm, parameters, digestHash, stored, null, signature) ||
+            VerifyHash(certificate, signatureAlgorithm, parameters, digestHash, Sort(stored), null, signature));
 
         bool IsNamed(ReadOnlyMemory<byte> certificate) =>
-            (attributes.GetValueOrDefault(CertificateAttribute) is not { } named || NamesCertificate(named, certificate.Span, HashAlgorithmName.SHA256)) &&
+            (attributes.GetValueOrDefault(CertificateAttribute) is not { } current || NamesCertificate(current, certificate.Span, HashAlgorithmName.SHA256)) &&
             (attributes.GetValueOrDefault(OldCertificateAttribute) is not { } old || NamesCertificate(old, certificate.Span, HashAlgorithmName.SHA1));
     }
 
@@ -170,8 +169,23 @@ internal sealed class CmsVerifier
         }
     }
 
-    private ReadOnlyMemory<byte> RequireSigner() =>
-        Signer ?? throw new UnsupportedException("The signature does not contain the signer's certificate.");
+    /// <summary>Sets the signer to the first certificate whose key verifies the signature. Certificates for different keys can
+    /// have the same issuer and serial number, so one that fails is not conclusive.</summary>
+    private void ChooseSigner(List<ReadOnlyMemory<byte>> candidates, Func<ReadOnlyMemory<byte>, bool> verify)
+    {
+        if (candidates.Count == 0) throw new UnsupportedException("The signature does not contain the signer's certificate.");
+        if (candidates.Count > MaxCandidates) throw new UnsupportedException("Too many certificates match the signer.");
+        Exception? invalid = null, undecided = null;
+        foreach (var candidate in candidates)
+        {
+            Signer = candidate;
+            try { if (verify(candidate)) return; }
+            catch (InvalidException error) { invalid ??= error; }
+            catch (Exception error) when (error is UnsupportedException or CryptographicException or PlatformNotSupportedException) { undecided ??= error; }
+        }
+        Signer = candidates[0];
+        ExceptionDispatchInfo.Throw(undecided ?? invalid ?? Mismatch());
+    }
 
     private static InvalidException Mismatch() => new("The signature does not match the signer's certificate.");
 

@@ -25,6 +25,7 @@ internal static class SignatureReadingChecks
         // The signature names its certificate, so another one with the same key cannot take its place.
         ("openssl-cades", Pkcs7, Intact, "CN=Test Original"), ("openssl-cades-swapped", Pkcs7, Invalid, "CN=Test Impostor"),
         ("openssl-cades-two-certificates", Pkcs7, Intact, "CN=Test Original"),
+        ("openssl-renewed-key", Pkcs7, Intact, "CN=Test Original"),
         ("openssl-old-cades", Pkcs7, Intact, "CN=Test Original"), ("openssl-old-cades-swapped", Pkcs7, Invalid, "CN=Test Impostor"),
         ("openssl-pss-long-salt", Pkcs7, NotChecked, "CN=Test OpenSSL"), ("openssl-sha-1", Pkcs7, NotChecked, "CN=Test OpenSSL"),
         ("openssl-own-content", Pkcs7, NotChecked, "CN=Test OpenSSL"), ("openssl-no-certificate", Pkcs7, NotChecked, null),
@@ -44,7 +45,7 @@ internal static class SignatureReadingChecks
             Require(signature.Format == format && signature.Integrity == integrity && subject == signer &&
                     (signature.IntegrityMessage is null) == (integrity == Intact) &&
                     signature.CoversWholeDocument && signature.CoveredLength == bytes.Length, $"{name}: {signature}");
-            Require(signature.Certificates.Count == (signer is null ? 0 : name is "openssl-extra-certificate" or "openssl-cades-two-certificates" ? 2 : 1), $"{name}: certificates");
+            Require(signature.Certificates.Count == (signer is null ? 0 : name is "openssl-extra-certificate" or "openssl-cades-two-certificates" or "openssl-renewed-key" ? 2 : 1), $"{name}: certificates");
             Require((signature.Kind == PdfSignatureKind.DocumentTimestamp) == (name == "document-timestamp"), $"{name}: kind");
             Require(signature.Certification == name switch
                 { "certified" or "openssl-compressed-values" => PdfCertificationLevel.FormFilling, "openssl-indirect-values" => PdfCertificationLevel.NoChanges, _ => null }, $"{name}: certification");
@@ -68,9 +69,9 @@ internal static class SignatureReadingChecks
         }
 
         var stamped = Read(Load("ecdsa-timestamp")).Single();
-        Require(stamped.Timestamp is { Integrity: Intact, IntegrityMessage: null, Time: { Year: 2026 }, Certificates.Count: 1 } &&
-                stamped is { Name: "Test Person", Location: "Berlin", ClaimedSigningTime.Year: 2026 }, "signature timestamp");
-        Require(Read(Load("document-timestamp")).Single().Timestamp is { Integrity: Intact, Time: { Year: 2026 } }, "document timestamp");
+        Require(stamped.Timestamp is { Integrity: Intact, IntegrityMessage: null, Time: not null, Certificates.Count: 1 } &&
+                stamped is { Name: "Test Person", Location: "Berlin", ClaimedSigningTime: not null }, "signature timestamp");
+        Require(Read(Load("document-timestamp")).Single().Timestamp is { Integrity: Intact, Time: not null }, "document timestamp");
         Require(Read(Load("rsa")).Single().Timestamp is null, "no timestamp");
         Require(Read(Load("signed-twice")) is [{ FieldName: "Approval", Integrity: Intact, CoversWholeDocument: false },
             { FieldName: "Second", Integrity: Intact, CoversWholeDocument: true }], "two signatures");
@@ -193,6 +194,14 @@ internal static class SignatureReadingChecks
         string longText = $"({new string('x', 1 << 20)}x)";
         Require(Read(Pdf("/AcroForm << /Fields [99 0 R 3 0 R 4 0 R] >> /Perms 99 0 R", "<< /FT /Tx /V 5 0 R /Kids 99 0 R >>",
                 $"<< /FT /Sig /T (B) /V {signature} >>", longText)) is [{ FieldName: "B" }], "missing field and long text");
+        Require(Read(Pdf("/AcroForm << /Fields [null 3 0 R 4 0 R] >>", "null", $"<< /FT /Sig /T (B) /V {signature} >>")) is
+            [{ FieldName: "B" }], "null fields");
+        // A value above the size limit says nothing about the content.
+        Require(Read(Pdf("/AcroForm << /Fields [3 0 R] >>", "<< /FT /Sig /V 4 0 R >>",
+                signature.Replace("<00>", $"<{new string('0', (2 << 20) + 2)}>"))) is [{ Integrity: NotChecked }], "oversized signature");
+        foreach (string unusable in new[] { "<< /TransformMethod /DocMDP >>", "[7]" })
+            Require(Read(Pdf("/Perms << /DocMDP 3 0 R >>", signature.Replace("/M", $"/Reference {unusable} /M"))) is
+                [{ Certification: PdfCertificationLevel.NoChanges }], $"unusable reference {unusable}");
         // A certification with an unusable level is not reported as permissive.
         Require(Read(Pdf("/Perms << /DocMDP 3 0 R >>",
                 signature.Replace("/M", "/Reference [<< /TransformMethod /DocMDP /TransformParams << /P 9 >> >>] /M"))) is

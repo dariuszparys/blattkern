@@ -530,6 +530,8 @@ foreach (var signature in pdf.ReadSignatures())
 - **Revocation.** `CheckRevocation` asks the issuers for revoked certificates. It is off by default, and it is the only setting with which Blattkern uses the network. Windows can update its own store of authorities by itself. The addresses come from the certificates in the PDF. A `Trusted` result with `Revocation` set to `Unknown` means that there is no answer: the server did not respond, a certificate has expired since the signature, or the system cannot check a chain that ends below a root certificate. `RevocationTimeout` applies to each answer. A revoked certificate gives `NotTrusted`, even if a timestamp shows that the signature is older.
 - **Issuer certificates.** Blattkern does not download a missing one. Supply it in `IntermediateCertificates`.
 
+Below the trusted certificate, a chain can use RSA from 1024 bits, RSA-PSS or ECDSA from 224 bits, each with SHA-256, SHA-384 or SHA-512, and Ed25519 or Ed448 where the system supports them. Any other algorithm gives `NotChecked`.
+
 The operating system checks the chain, on Linux through OpenSSL, so rare rules can have different results on different systems.
 
 ## Limits and errors

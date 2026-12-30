@@ -376,9 +376,14 @@ internal sealed class CmsVerifier
         return rsa;
     }
 
-    /// <summary>Whether the certificate has an RSA key that is short enough to be broken.</summary>
+    /// <summary>Whether the certificate has an RSA or elliptic curve key that is short enough to be broken.</summary>
     internal static bool HasShortKey(X509Certificate2 certificate)
     {
+        if (certificate.PublicKey.Oid.Value == EcKey)
+        {
+            using var ec = certificate.GetECDsaPublicKey() ?? throw new CryptographicException();
+            return ec.KeySize < 224;
+        }
         if (certificate.PublicKey.Oid.Value is not (RsaKey or RsaPss)) return false;
         using var rsa = ImportRsa(certificate);
         return rsa.KeySize < MinRsaBits;

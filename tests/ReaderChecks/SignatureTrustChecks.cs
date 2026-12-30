@@ -61,11 +61,16 @@ internal static class SignatureTrustChecks
         }
         Refused("server", trustRoot, WrongUsage);
         Refused("web-issuer", trustRoot, WrongUsage);
-        foreach (string name in new[] { "sha-1", "sha-1-pss", "short-key" })
+        foreach (var (name, anchor) in new[] { ("sha-1", root), ("sha-1", issuer), ("sha-1-pss", root), ("short-key", root) })
         {
-            var weak = Signature(name).CheckTrust(trustRoot);
-            Require(weak.Status != PdfTrustStatus.Trusted, $"{name}: {weak}");
+            var weak = Signature(name).CheckTrust(new PdfTrustOptions { TrustedCertificates = [anchor] });
+            // Windows and macOS can refuse these chains themselves.
+            Require(weak is { Status: PdfTrustStatus.NotChecked, Problem: null } ||
+                    (!OperatingSystem.IsLinux() && weak.Status == PdfTrustStatus.NotTrusted), $"{name}: {weak}");
         }
+        // It does not matter how a certificate is signed if the application trusts it directly.
+        foreach (string name in new[] { "sha-1", "forged" })
+            Accepted(name, new PdfTrustOptions { TrustedCertificates = [Signature(name).SignerCertificate!.Value] }, 1);
         // The first issuer has the right name but another key.
         Accepted("renewed-issuer", trustRoot, 3);
         Accepted("renewed-issuer", trustRoot with { IntermediateCertificates = [issuer] }, 3);

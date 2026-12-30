@@ -81,7 +81,7 @@ The run found one defect. A Flate stream whose zlib header requests a preset dic
 | Seeds 2 to 13, 2,000,000 cases each, with the fix and both regression cases as seeds | 24,000,000 | No defect |
 | Seed 1, cases 0 to 199,999, the default run | 200,000 | No defect |
 
-The default run includes the encrypted, signed and trust files. About 47% of the cases open, 3% only for reading, and 13% reach a successful update that passes the round-trip check. The new seed set changes the generated inputs.
+The default run includes the encrypted, signed and trust files. About 49% of the cases open, 3% only for reading, and 13% reach a successful update that passes the round-trip check. The new seed set changes the generated inputs.
 
 ```text
 Seeds: 136 files up to 100000 bytes, SHA-256 888755953eb1e03b6ef692bfb59556108fe8c609771f378e14257a881d1a6fb0

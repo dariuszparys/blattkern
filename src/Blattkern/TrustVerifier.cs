@@ -128,15 +128,18 @@ internal sealed class TrustVerifier : IDisposable
     {
         wrongIssuer = null;
         cancellationToken.ThrowIfCancellationRequested();
-        using var chain = CreateChain(extra, isTimestamp, mode, result.Time, wrong);
+        using var chain = CreateChain([trusted, intermediates, extra], isTimestamp, mode, result.Time, certificate =>
+            !wrong.Any(known => certificate.RawDataMemory.Span.SequenceEqual(known)));
         chain.Build(leaf);
         try
         {
             if (chain.ChainElements.Count == 0) return result with { Message = "This platform cannot check the certificate chain." };
-            for (int i = 0; wrongIssuer is null && i < chain.ChainElements.Count - 1; i++)
+            int anchor = FindAnchor(chain, mode);
+            // What is above the trusted certificate does not matter.
+            int links = anchor < 0 ? chain.ChainElements.Count - 1 : anchor;
+            for (int i = 0; wrongIssuer is null && i < links; i++)
                 if (chain.ChainElements[i].ChainElementStatus.Any(status => (status.Status & X509ChainStatusFlags.NotSignatureValid) != 0))
                     wrongIssuer = chain.ChainElements[i + 1].Certificate.RawData;
-            int anchor = FindAnchor(chain, mode);
             if (anchor < 0)
             {
                 var last = chain.ChainElements[^1].Certificate;
@@ -167,9 +170,9 @@ internal sealed class TrustVerifier : IDisposable
             if ((flags & weak) != 0 || chain.ChainElements.Take(anchor).Any(element => !CmsVerifier.IsStronglySigned(element.Certificate.RawDataMemory)))
                 return result with { Message = "A certificate in the chain is signed with an old or unsupported algorithm, such as SHA-1, which does not protect against forgery." };
             if (chain.ChainElements.Take(anchor + 1).Any(element => CmsVerifier.HasShortKey(element.Certificate)))
-                return result with { Message = "A certificate in the chain has an RSA key that is too short to protect against forgery." };
+                return result with { Message = "A certificate in the chain has a key that is too short to protect against forgery." };
 
-            if (options.CheckRevocation && anchor > 0) result = result with { Revocation = ReadRevocation(leaf, extra, isTimestamp, mode, wrong) };
+            if (options.CheckRevocation && anchor > 0) result = result with { Revocation = ReadRevocation(leaf, chain, isTimestamp, mode) };
             return result.Revocation == PdfRevocationStatus.Revoked
                 ? Refuse(PdfTrustProblem.Revoked, "An issuer revoked a certificate. The check does not tell whether that was before or after the signature.")
                 : result with { Status = PdfTrustStatus.Trusted };
@@ -181,11 +184,14 @@ internal sealed class TrustVerifier : IDisposable
     }
 
     /// <summary>Issuers publish the current state, so ask about today even if the certificates are checked for an earlier time.</summary>
-    private PdfRevocationStatus ReadRevocation(X509Certificate2 leaf, X509Certificate2Collection extra, bool isTimestamp, X509ChainTrustMode mode,
-        List<byte[]> wrong)
+    private PdfRevocationStatus ReadRevocation(X509Certificate2 leaf, X509Chain accepted, bool isTimestamp, X509ChainTrustMode mode)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var chain = CreateChain(extra, isTimestamp, mode, now, wrong);
+        // Offer only the certificates that were accepted. Today the platform could otherwise prefer a renewed issuer of the same name.
+        var certificates = new X509Certificate2Collection();
+        foreach (var element in accepted.ChainElements) certificates.Add(element.Certificate);
+        using var chain = CreateChain([certificates], isTimestamp, mode, now, certificate =>
+            certificates.Any(known => known.RawDataMemory.Span.SequenceEqual(certificate.RawDataMemory.Span)));
         chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
         chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
         chain.ChainPolicy.UrlRetrievalTimeout = options.RevocationTimeout;
@@ -202,8 +208,8 @@ internal sealed class TrustVerifier : IDisposable
         finally { Release(chain); }
     }
 
-    private X509Chain CreateChain(X509Certificate2Collection extra, bool isTimestamp, X509ChainTrustMode mode, DateTimeOffset time,
-        List<byte[]> wrong)
+    private X509Chain CreateChain(X509Certificate2Collection[] stores, bool isTimestamp, X509ChainTrustMode mode, DateTimeOffset time,
+        Func<X509Certificate2, bool> isOffered)
     {
         var chain = new X509Chain();
         var policy = chain.ChainPolicy;
@@ -215,15 +221,13 @@ internal sealed class TrustVerifier : IDisposable
         policy.VerificationTime = time.UtcDateTime;
         if (isTimestamp) policy.ApplicationPolicy.Add(new Oid(TimestampUsage));
         if (mode == X509ChainTrustMode.CustomRootTrust) Add(policy.CustomTrustStore, trusted);
-        Add(policy.ExtraStore, trusted);
-        Add(policy.ExtraStore, intermediates);
-        Add(policy.ExtraStore, extra);
+        foreach (var certificates in stores) Add(policy.ExtraStore, certificates);
         return chain;
 
         void Add(X509Certificate2Collection store, X509Certificate2Collection certificates)
         {
             foreach (var certificate in certificates)
-                if (!wrong.Any(known => certificate.RawDataMemory.Span.SequenceEqual(known))) store.Add(certificate);
+                if (isOffered(certificate)) store.Add(certificate);
         }
     }
 

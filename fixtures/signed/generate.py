@@ -151,7 +151,7 @@ def long_length(data):
 
 
 def openssl_signed(source, key, work, *options, certificate=None, change=None, entries=b"/Reason (Released)", after=b"",
-                   covers_rest=True, line=0, extra=()):
+                   covers_rest=True, line=0, extra=(), direct=False):
     """Append a revision by hand and let OpenSSL make the CMS data."""
     size = int(re.findall(rb"/Size (\d+)", source)[-1])
     previous = int(source[source.rindex(b"startxref") + 9:].split()[0])
@@ -167,6 +167,10 @@ def openssl_signed(source, key, work, *options, certificate=None, change=None, e
                    b"/ByteRange [0 0000000 0000000 0000000] /Contents <" + marker + b">" + after + b" >>"),
         *extra,
     ]
+    if direct:
+        catalog = objects[0][1].replace(b"<< /Fields [%d 0 R] /SigFlags 3 >>" % size, b"%d 0 R" % size)
+        field = objects[1][1].replace(b"%d 0 R" % (size + 1), objects[2][1])
+        objects = [(1, catalog), (size, b"<< /Fields [%s] /SigFlags 3 >>" % field)]
     for number, value in objects:
         offsets[number] = len(body)
         body += b"%d 0 obj\n%s\nendobj\n" % (number, value)
@@ -245,6 +249,9 @@ def main():
                 data, x509.load_pem_x509_certificate(older).public_bytes(serialization.Encoding.DER))),
             "openssl-cades-sha-1-reference": openssl_signed(plain, rsa_key, work, "-cades", certificate=original,
                                                             change=lambda data: sha_1_reference(data, rsa_key)),
+            # The form is object 10. It contains the field, which contains the signature. Object 99 does not exist.
+            "openssl-direct": openssl_signed(plain, rsa_key, work, entries=b"/Reason (Released) /Reference 99 0 R", direct=True),
+            "openssl-many-certificates": openssl_signed(plain, rsa_key, work, change=lambda data: put_first(data, b"\x30\x00" * 256)),
             "openssl-short-range": openssl_signed(plain, rsa_key, work, entries=b"", after=b" /Reason (Released)", covers_rest=False),
             "openssl-pss-key": openssl_signed(plain, (work / "pss-key.pem").read_bytes(), work, "-keyopt", "rsa_pss_saltlen:32",
                                               certificate=(work / "pss-cert.pem").read_bytes()),

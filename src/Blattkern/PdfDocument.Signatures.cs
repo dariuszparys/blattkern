@@ -30,6 +30,9 @@ public sealed partial class PdfDocument
         var catalog = Dictionary(index.Root, syntax);
         var certification = Optional(catalog, "Perms") is PdfDictionary permissions
             ? permissions.Entries.GetValueOrDefault("DocMDP") : null;
+        // A dictionary that is stored directly belongs to the innermost object around it.
+        var permissionsContainer = catalog.Entries.GetValueOrDefault("Perms") as PdfRef ?? index.Root;
+        var formContainer = catalog.Entries.GetValueOrDefault("AcroForm") as PdfRef ?? index.Root;
         var result = new List<PdfSignature>();
         var fields = new HashSet<PdfRef>();
         var signatures = new HashSet<PdfRef>();
@@ -40,10 +43,10 @@ public sealed partial class PdfDocument
             if (form is not PdfDictionary { } entries) throw Malformed("Invalid interactive form.");
             if (Optional(entries, "Fields") is { } list)
                 foreach (var field in (list as PdfArray ?? throw Malformed("Invalid form field list.")).Items)
-                    ReadField(field, null, null, false, 1);
+                    ReadField(field, entries.Entries.GetValueOrDefault("Fields") as PdfRef ?? formContainer, null, false, 1);
         }
         // The certification normally belongs to a field.
-        if (certification is not (null or PdfNull)) Add(certification, null, null);
+        if (certification is not (null or PdfNull)) Add(certification, permissionsContainer, null);
         return result.AsReadOnly();
 
         PdfValue? Optional(PdfDictionary dictionary, string key) =>
@@ -53,7 +56,7 @@ public sealed partial class PdfDocument
         // PDF defines a reference to a free or absent object as null.
         bool IsMissing(PdfValue value) => value is PdfRef reference && !index.IsDefined(reference);
 
-        void ReadField(PdfValue field, PdfRef? container, FieldName? parent, bool isSignature, int depth)
+        void ReadField(PdfValue field, PdfRef container, FieldName? parent, bool isSignature, int depth)
         {
             syntax.ChargeWorkItem();
             cancellationToken.ThrowIfCancellationRequested();
@@ -68,14 +71,14 @@ public sealed partial class PdfDocument
             var name = ReadableText(node, "T", syntax) is { } part ? new FieldName(parent, part) : parent;
             if (Optional(node, "FT") is { } type) isSignature = type is PdfName { Value: "Sig" };
             if (node.Entries.GetValueOrDefault("V") is { } value && value is not PdfNull &&
-                (isSignature || TryValue(value, out _) is PdfDictionary dictionary && dictionary.Entries.ContainsKey("ByteRange")))
+                (isSignature || TryValue(value, out _) is { } dictionary && PdfWriteProtection.IsSignatureDictionary(dictionary)))
                 Add(value, container, name);
             if (Optional(node, "Kids") is { } kids)
                 foreach (var kid in (kids as PdfArray ?? throw Malformed("Invalid form field children.")).Items)
-                    ReadField(kid, container, name, isSignature, depth + 1);
+                    ReadField(kid, node.Entries.GetValueOrDefault("Kids") as PdfRef ?? container, name, isSignature, depth + 1);
         }
 
-        void Add(PdfValue value, PdfRef? container, FieldName? field)
+        void Add(PdfValue value, PdfRef container, FieldName? field)
         {
             if (IsMissing(value)) return;
             if (value is PdfRef reference)
@@ -87,10 +90,12 @@ public sealed partial class PdfDocument
             if (resolved is PdfNull) return;
             if (result.Count == MaxSignatures) throw new PdfException(PdfErrorCode.LimitExceeded, "The document has too many signatures.");
             string? name = Join(field);
+            // An unreadable signature that certifies the document could permit anything, so report the strictest level.
+            PdfCertificationLevel? level = value == certification ? PdfCertificationLevel.NoChanges : null;
             result.Add(resolved is PdfDictionary dictionary ? ReadSignature(dictionary, container, name, syntax, ref hashed) :
                 error is PdfErrorCode.UnsupportedFeature or PdfErrorCode.LimitExceeded
-                    ? new PdfSignature { FieldName = name, Integrity = PdfSignatureIntegrity.NotChecked, IntegrityMessage = "The signature is stored in an unsupported way or exceeds a limit." }
-                    : new PdfSignature { FieldName = name, Integrity = PdfSignatureIntegrity.Invalid, IntegrityMessage = "The signature cannot be read." });
+                    ? new PdfSignature { FieldName = name, Certification = level, Integrity = PdfSignatureIntegrity.NotChecked, IntegrityMessage = "The signature is stored in an unsupported way or exceeds a limit." }
+                    : new PdfSignature { FieldName = name, Certification = level, Integrity = PdfSignatureIntegrity.Invalid, IntegrityMessage = "The signature cannot be read." });
         }
 
         // Join the parts only for a signature. A long name with many children would otherwise be copied for each of them.
@@ -116,11 +121,11 @@ public sealed partial class PdfDocument
         }
     }
 
-    private PdfSignature ReadSignature(PdfDictionary dictionary, PdfRef? container, string? name,
+    private PdfSignature ReadSignature(PdfDictionary dictionary, PdfRef container, string? name,
         PdfSyntax syntax, ref long hashed)
     {
         string? problem = FindRange(dictionary, container, syntax, out long gapStart, out long gapEnd, out long end);
-        Func<PdfRef, PdfIndirect>? revision = null;
+        Func<PdfRef, PdfIndirect?>? revision = null;
         bool opened = false;
         string? format = (Signed(dictionary, "SubFilter") as PdfName)?.Value;
         bool timestamp = Signed(dictionary, "Type") is PdfName { Value: "DocTimeStamp" } || format == "ETSI.RFC3161";
@@ -170,7 +175,9 @@ public sealed partial class PdfDocument
             if (!opened) (revision, opened) = (end > 0 ? index.OpenRevision(end, syntax) : null, true);
             try
             {
-                if (revision?.Invoke(reference) is not { StreamOffset: null } target) return false;
+                if (revision is null) return false;
+                if (revision(reference) is not { } target) return true;
+                if (target.StreamOffset is not null) return false;
                 value = target.Value is PdfNull ? null : target.Value;
                 return true;
             }
@@ -216,7 +223,7 @@ public sealed partial class PdfDocument
 
     /// <summary>Returns why the byte range is unusable, or null if it covers the file from its start to
     /// <paramref name="end"/> except for exactly the signature value in this dictionary.</summary>
-    private string? FindRange(PdfDictionary dictionary, PdfRef? container, PdfSyntax syntax, out long gapStart, out long gapEnd, out long end)
+    private string? FindRange(PdfDictionary dictionary, PdfRef container, PdfSyntax syntax, out long gapStart, out long gapEnd, out long end)
     {
         (gapStart, gapEnd, end) = (0, 0, 0);
         if (dictionary.Entries.GetValueOrDefault("ByteRange") is not PdfArray { Items:
@@ -227,7 +234,7 @@ public sealed partial class PdfDocument
 
         // The dictionary itself has to be inside the range. Otherwise a new dictionary could borrow an old signature.
         const string misplaced = "The signature leaves out content other than its own value.";
-        if (container is null || index.LocateDirect(container, syntax) is not { } location ||
+        if (index.LocateDirect(container, syntax) is not { } location ||
             location.Start >= first.Value || location.End < second.Value || location.End > second.Value + rest.Value) return misplaced;
         long length = second.Value - first.Value;
         if (length < 2 || length > PdfSyntax.MaxObjectSyntaxLength) return misplaced;

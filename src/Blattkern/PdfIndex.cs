@@ -6,6 +6,7 @@ internal sealed class PdfIndex
     private const int MaxRevisions = 64;
     internal const long MaxPdfBytes = 512L * 1024 * 1024;
     private readonly Dictionary<int, Entry> entries = [];
+    private EntryLookup? current;
     // Keep at most one delta per parsed section. A single-revision document uses entries directly.
     private readonly List<Section> history = [];
     private readonly int remainingEntries;
@@ -23,6 +24,7 @@ internal sealed class PdfIndex
 
     private enum EntryKind { Free, Direct, Compressed, Unavailable }
     // For compressed entries First is the container object number, Second is the slot.
+    private delegate bool EntryLookup(int number, out Entry entry);
     private readonly record struct Entry(EntryKind Kind, long First, int Second);
     // The main section of a linearized file completes its first-page section. Together they form one revision.
     private sealed record Section(PdfDictionary Trailer, Dictionary<int, Entry> Entries, PdfRef? Stream = null,
@@ -269,7 +271,7 @@ internal sealed class PdfIndex
                 if (section.CompletedByNewer) continue;
                 // An unchanged container can refer to an indirect length redefined by this revision.
                 syntax.CachedContainer = null;
-                visit(root ?? throw Malformed("Missing historical catalog reference."), reference => Resolve(reference, syntax, snapshot));
+                visit(root ?? throw Malformed("Missing historical catalog reference."), reference => Resolve(reference, syntax, snapshot.TryGetValue));
             }
         }
         finally
@@ -279,36 +281,34 @@ internal sealed class PdfIndex
     }
 
     /// <summary>Resolves references as in the file that ended at <paramref name="end"/>, or returns null if no revision ended
-    /// there. A later revision can redefine an object, or point its number at an older definition.</summary>
-    internal Func<PdfRef, PdfIndirect>? OpenRevision(long end, PdfSyntax syntax)
+    /// there. The function returns null for a free or absent object. A later revision can redefine an object, or point its number at an older definition.</summary>
+    internal Func<PdfRef, PdfIndirect?>? OpenRevision(long end, PdfSyntax syntax)
     {
         long offset;
         try { offset = ReadFooter(syntax, end).XrefOffset; }
         catch (PdfException error) when (syntax.IsLocal(error)) { return null; }
-        var snapshot = new Dictionary<int, Entry>();
-        if (history.Count == 0)
-        {
-            if (LatestOffset != offset) return null;
-            AddEntries(entries);
-        }
-        else
-        {
-            // The first section inside the range has to be the one that the revision itself starts with.
-            int newest = history.FindIndex(section => section.Offset < end);
-            if (newest < 0 || history[newest].Offset != offset) return null;
-            foreach (var section in history.Skip(newest)) AddEntries(section.Entries);
-        }
+        // The first section inside the range has to be the one that the revision itself starts with.
+        int newest = history.FindIndex(section => section.Offset < end);
+        if (history.Count == 0 ? LatestOffset != offset : newest < 0 || history[newest].Offset != offset) return null;
+        EntryLookup lookup = Find;
         // An unchanged container can refer to an indirect length that another revision redefines. The caller clears the
         // container again before it goes back to the current revision.
         syntax.CachedContainer = null;
-        return reference => Resolve(reference, syntax, snapshot);
+        return reference => lookup(reference.Number, out var entry) && (entry.Kind == EntryKind.Unavailable || Defines(entry, reference))
+            ? Resolve(reference, syntax, lookup) : null;
 
-        void AddEntries(Dictionary<int, Entry> section)
+        // Search the sections instead of copying a large index for every signature.
+        bool Find(int number, out Entry entry)
         {
-            syntax.Cancellation.ThrowIfCancellationRequested();
+            bool found = entries.TryGetValue(number, out entry);
+            if (history.Count > 0)
+            {
+                found = false;
+                for (int i = newest; !found && i < history.Count; i++) found = history[i].Entries.TryGetValue(number, out entry);
+            }
             // The revision cannot contain an object that starts after its end.
-            foreach (var (number, entry) in section)
-                snapshot.TryAdd(number, entry.Kind == EntryKind.Direct && entry.First >= end ? new Entry(EntryKind.Unavailable, 0, 0) : entry);
+            if (found && entry.Kind == EntryKind.Direct && entry.First >= end) entry = new Entry(EntryKind.Unavailable, 0, 0);
+            return found;
         }
     }
 
@@ -549,17 +549,18 @@ internal sealed class PdfIndex
             .Select(pair => new PdfRef(pair.Key, pair.Value.Kind == EntryKind.Direct ? pair.Value.Second : 0));
 
     /// <summary>False for a free or absent object. PDF defines a reference to one as null.</summary>
-    internal bool IsDefined(PdfRef reference) => entries.TryGetValue(reference.Number, out var entry) &&
-        (entry.Kind == EntryKind.Direct ? entry.Second == reference.Generation
-            : entry.Kind == EntryKind.Compressed && reference.Generation == 0);
+    internal bool IsDefined(PdfRef reference) => entries.TryGetValue(reference.Number, out var entry) && Defines(entry, reference);
+
+    private static bool Defines(Entry entry, PdfRef reference) => entry.Kind == EntryKind.Direct
+        ? entry.Second == reference.Generation : entry.Kind == EntryKind.Compressed && reference.Generation == 0;
 
     internal PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null) =>
-        Resolve(reference, syntax, entries, invalidSpacing);
+        Resolve(reference, syntax, current ??= entries.TryGetValue, invalidSpacing);
 
-    private PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, Dictionary<int, Entry> entries, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null)
+    private PdfIndirect Resolve(PdfRef reference, PdfSyntax syntax, EntryLookup lookup, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null)
     {
         using var guard = syntax.EnterReference(reference);
-        if (!entries.TryGetValue(reference.Number, out var entry))
+        if (!lookup(reference.Number, out var entry))
             throw Malformed($"Unavailable object {reference.Number} {reference.Generation}.");
         if (entry.Kind == EntryKind.Direct && entry.Second == reference.Generation)
         {
@@ -567,7 +568,7 @@ internal sealed class PdfIndex
             if (invalidSpacing is not null && obj.StreamOffset is long offset)
             {
                 // Use the declared stream length, never a search for keywords in the payload.
-                long length = PdfStreams.Integer((PdfDictionary)obj.Value, "Length", target => Resolve(target, syntax, entries));
+                long length = PdfStreams.Integer((PdfDictionary)obj.Value, "Length", target => Resolve(target, syntax, lookup));
                 if (syntax.VerifyStreamEnd(offset, length, checkSpacing: true) is { } delimiter)
                     invalidSpacing[reference.Number] = delimiter;
             }
@@ -577,10 +578,10 @@ internal sealed class PdfIndex
             throw Malformed($"Unavailable object {reference.Number} {reference.Generation}.");
 
         var containerRef = new PdfRef((int)entry.First, 0);
-        if (!entries.TryGetValue(containerRef.Number, out var container) || container.Kind != EntryKind.Direct || container.Second != 0)
+        if (!lookup(containerRef.Number, out var container) || container.Kind != EntryKind.Direct || container.Second != 0)
             throw Malformed("Object-stream container must be a direct generation-zero object.");
         var stream = ReadDirect(containerRef, container.First, syntax);
-        return PdfObjectStreams.Read(reference, entry.Second, stream, syntax, target => Resolve(target, syntax, entries));
+        return PdfObjectStreams.Read(reference, entry.Second, stream, syntax, target => Resolve(target, syntax, lookup));
     }
 
     private PdfIndirect ReadDirect(PdfRef reference, long offset, PdfSyntax syntax, Dictionary<int, PdfA3Delimiter>? invalidSpacing = null)

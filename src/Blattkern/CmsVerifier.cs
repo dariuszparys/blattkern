@@ -22,6 +22,7 @@ internal sealed class CmsVerifier
     private const string EcKey = "1.2.840.10045.2.1";
     private const string Sha1 = "1.3.14.3.2.26";
     private const int MaxCandidates = 16;
+    private const int MaxCertificates = 256;
     private static readonly Asn1Tag Tag0 = new(TagClass.ContextSpecific, 0);
     private static readonly Asn1Tag Tag1 = new(TagClass.ContextSpecific, 1);
     private static readonly Asn1Tag Tag2 = new(TagClass.ContextSpecific, 2);
@@ -88,6 +89,7 @@ internal sealed class CmsVerifier
                 bool x509 = certificates.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence);
                 var certificate = certificates.ReadEncodedValue();
                 if (x509) Certificates.Add(certificate);
+                if (Certificates.Count > MaxCertificates) throw new UnsupportedException("The signature contains too many certificates.");
             }
         }
         if (signedData.HasData && signedData.PeekTag().HasSameClassAndValue(Tag1)) signedData.ReadEncodedValue();
@@ -187,13 +189,15 @@ internal sealed class CmsVerifier
         Exception? invalid = null, undecided = null;
         foreach (var candidate in candidates)
         {
-            Signer = candidate;
-            try { if (verify(candidate)) return; }
+            try
+            {
+                if (!verify(candidate)) continue;
+                Signer = candidate;
+                return;
+            }
             catch (InvalidException error) { invalid ??= error; }
             catch (Exception error) when (error is UnsupportedException or CryptographicException or PlatformNotSupportedException) { undecided ??= error; }
         }
-        // With several candidates it is unknown which one signed.
-        Signer = candidates.Count == 1 ? candidates[0] : (ReadOnlyMemory<byte>?)null;
         ExceptionDispatchInfo.Throw(undecided ?? invalid ?? Mismatch());
     }
 

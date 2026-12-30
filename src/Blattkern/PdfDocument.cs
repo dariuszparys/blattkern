@@ -300,8 +300,7 @@ public sealed partial class PdfDocument : IDisposable
     {
         if (dict.Entries.GetValueOrDefault(key) is not { } value) return null;
         try { return Value(value, syntax) is PdfString text ? DecodeTextString(text.Bytes) : null; }
-        catch (PdfException error) when (error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature ||
-            error.Code is PdfErrorCode.LimitExceeded && !syntax.IsExhausted) { return null; }
+        catch (PdfException error) when (syntax.IsLocal(error)) { return null; }
     }
 
     private static PdfRef? OptionalRef(PdfDictionary dict, string key) => dict.Entries.GetValueOrDefault(key) switch

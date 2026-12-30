@@ -448,6 +448,7 @@ Always validate the finished PDF.
 | Attachment filters | `ReadAttachment`, `CopyAttachmentTo` and `ReadEmbeddedFile` accept unfiltered data and chains of up to eight FlateDecode, ASCIIHexDecode, ASCII85Decode or LZWDecode filters, including their short names. Attachment decoding supports predictor 1 and LZW EarlyChange 0 or 1. |
 | Xref stream predictors | PNG predictors 10–15 for 8-bit, single-component rows |
 | Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
+| Signatures | Listing signatures and timestamps, and checking the signed content. Trust in a certificate is not checked. [Read signatures](#read-signatures) |
 | Encryption | Reading only, with `OpenReadOnly`: password-based encryption with RC4 (40 to 128 bits), AES-128 and AES-256 in every supported file layout. [Read an encrypted PDF](#read-an-encrypted-pdf) |
 
 The incremental writer refuses encrypted and signed input. A linearized input gets an ordinary incremental update, so the result is a valid PDF that is no longer linearized. Rendering, editing existing page content, forms, signing and structural recovery of damaged files are outside the library's scope.
@@ -479,6 +480,35 @@ catch (PdfException error) when (error.ProtectionReason == PdfProtectionReason.I
 The code of these errors is `ProtectedDocument`. For RC4 and AES-128, a file whose encryption settings were changed can also report `IncorrectPassword`, because the password check covers those settings. PDF encryption does not detect changed content, so a successful read does not show that a file is genuine.
 
 `OpenReadOnly` also opens unencrypted files. The document cannot be updated in either case, and Blattkern never writes a decrypted copy. If a PDF encrypts only its attachments, `OpenReadOnly` still needs the password to open it.
+
+## Read signatures
+
+`ReadSignatures` lists the signatures and document timestamps in the current revision and checks whether the content that each one covers is unchanged. It does not use the network.
+
+```csharp
+using var pdf = PdfDocument.Open("signed.pdf");
+foreach (var signature in pdf.ReadSignatures())
+{
+    Console.WriteLine($"{signature.FieldName}: {signature.Integrity} {signature.IntegrityMessage}");
+    if (signature.CoveredLength > 0 && !signature.CoversWholeDocument)
+        Console.WriteLine($"The file has content after the {signature.CoveredLength} signed bytes.");
+}
+```
+
+| `Integrity` | Meaning |
+| --- | --- |
+| `Intact` | The covered bytes are the ones that the holder of the certificate's key signed. |
+| `Invalid` | The covered bytes or the signature were changed, or the signature is damaged or leaves out content other than its own value. |
+| `NotChecked` | No statement is possible. `IntegrityMessage` gives the reason, such as SHA-1 or a missing certificate. |
+
+An intact signature does not answer two other questions:
+
+- **Who signed?** Anyone can create a certificate in any name. Blattkern returns the signer's certificate but does not check whether it is trusted, expired or revoked. `Name`, `Reason`, `Location` and `ClaimedSigningTime` are statements by the signing software. A signature does not always protect its certificate, so one with the same key could replace it. A trust check finds that.
+- **Does the whole file belong to the signed version?** A signature covers one revision. If `CoversWholeDocument` is false, later content can change what the document shows, its attachments included. The signed version is the first `CoveredLength` bytes of the file. They open as a PDF of their own if the signer covered a complete revision, as signing software normally does.
+
+`Timestamp` holds the time from a timestamping service, with its own `Integrity`. `Certification` gives the changes that a certifying author permits. Blattkern does not check whether later changes keep to it.
+
+It checks the formats `adbe.pkcs7.detached`, `ETSI.CAdES.detached` and `ETSI.RFC3161` with SHA-256, SHA-384 or SHA-512, and RSA from 1024 bits, ECDSA, or RSA-PSS with a salt as long as the hash. An elliptic curve also needs the support of the operating system. A document can contain up to 256 signatures with up to 256 certificates each, and one call hashes up to 4 GiB. A signature that only a page annotation refers to is not listed. A signature can be stored directly inside another object, such as its field or the form, instead of through a reference. If a later revision rewrites that object, the result is `Invalid`, because the new copy is not signed.
 
 ## Limits and errors
 

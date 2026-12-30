@@ -160,7 +160,7 @@ internal static class PdfWriteProtection
         }
     }
 
-    private static bool IsSignatureDictionary(PdfValue value) => value is PdfDictionary dictionary &&
+    internal static bool IsSignatureDictionary(PdfValue value) => value is PdfDictionary dictionary &&
         (dictionary.Entries.GetValueOrDefault("Type") is PdfName { Value: "Sig" or "DocTimeStamp" } ||
          dictionary.Entries.GetValueOrDefault("SubFilter") is PdfName { Value: "ETSI.RFC3161" } ||
          dictionary.Entries.ContainsKey("ByteRange"));

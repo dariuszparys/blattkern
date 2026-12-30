@@ -58,6 +58,10 @@ internal sealed class PdfSyntax : IDisposable
     /// <summary>The operation has used up its budget, as opposed to a single object that exceeds its own limit.</summary>
     internal bool IsExhausted => budget.Exhausted;
 
+    /// <summary>Whether the error concerns one value, so that the operation can go on without it.</summary>
+    internal bool IsLocal(PdfException error) => error.Code is PdfErrorCode.MalformedPdf or PdfErrorCode.UnsupportedFeature ||
+        (error.Code is PdfErrorCode.LimitExceeded && !IsExhausted);
+
     internal readonly record struct RemainingBudget(long SyntaxBytes, int Values, long EncodedBytes, long DecodedBytes);
     internal RemainingBudget Remaining => new(budget.SyntaxBytes, budget.Values, budget.EncodedBytes, budget.DecodedBytes);
 

@@ -31,6 +31,7 @@ internal static class FuzzTarget
         "Open", "OpenReadOnlyWithEmptyPassword", "ListAttachments", "ReadAttachment + CopyAttachmentTo",
         "ListFileSpecifications", "ReadEmbeddedFile", "TryCopyCatalogXmpTo", "ReadInformation", "ReadPageEvidence",
         "InspectPdfA3Carrier", "WriteWithAttachment", "ListPageAttachments", "ListFigureAttachments",
+        "ReadSignatures",
     ];
 
     /// <summary>Four times the documented decoded-byte budget of one operation.</summary>
@@ -97,6 +98,8 @@ internal static class FuzzTarget
                         throw new FuzzDefect(Stages[12], "different handles", $"sources and handles disagree for {file.DisplayName}");
                     Stage(3, tally, () => pdf.ReadAttachment(file.Handle));
                 }
+
+            Stage(13, tally, () => pdf.ReadSignatures());
         }
     }
 

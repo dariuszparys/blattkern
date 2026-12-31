@@ -96,7 +96,8 @@ internal static class AttachmentDetailChecks
             catch (PdfException error) { code = error.Code; }
             Check(code == PdfErrorCode.LimitExceeded, "Expected the operation limit.");
         }
-        foreach (string invalid in new[] { "yesterday", "D:20261314", "D:20260230", "D:20260514093000+99'00'", "" })
+        foreach (string invalid in new[] { "yesterday", "D:20261314", "D:20260230", "D:20260514093000+99'00'",
+                     "D:20260514240000Z", "D:2026051424", "" })
             Check(Single("", $"/Params << /ModDate ({invalid}) /CreationDate (D:2026) >>") is
                 { ModificationTime: null, CreationTime.Year: 2026 }, $"Expected no date for '{invalid}'.");
     }

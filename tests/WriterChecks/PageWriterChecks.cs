@@ -83,10 +83,13 @@ internal static class PageWriterChecks
 
         // Fractions ending in .0078125 and .0234375 are exact binary midpoints at six places.
         page.DrawLine(-0d, -0.0000001, -0.0078125, 0.0234375, 0.0000006);
+        // .NET 11 rounds these values up, because their binary form lies above the midpoint.
+        page.DrawLine(310.0864505, 785.5670945, -310.0864505, 0.2000045, 0.2000065);
         page.DrawLine(-14_400, -14_400, 14_400, 14_400, 14_400);
         var rounded = new PdfDocumentBuilder();
         var same = rounded.AddPage(3, 14_400);
         same.DrawLine(0, 0, -0.007812, 0.023438, 0.000001);
+        same.DrawLine(310.08645, 785.567094, -310.08645, 0.200004, 0.200006);
         same.DrawLine(-14_400, -14_400, 14_400, 14_400, 14_400);
         Check(document.Finish().AsSpan().SequenceEqual(rounded.Finish()), "Geometry rounding or signed zero changed output.");
     }

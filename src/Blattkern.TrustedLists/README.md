@@ -1,6 +1,6 @@
 # Blattkern.TrustedLists
 
-Finds out whether a signature in a PDF was made with a *qualified* certificate, as the EU's eIDAS regulation defines it. Every EU country publishes a signed list of the services that may issue such certificates. This package verifies these lists and looks up the signer's service in them. It works with [Blattkern](https://www.nuget.org/packages/Blattkern), needs no other package and supports trimming and Native AOT.
+Finds out whether a signature in a PDF was made with a *qualified* certificate, as the EU's eIDAS regulation defines it. Every EU country publishes a signed list of the services that may issue such certificates. This package verifies these lists and looks up the signer's service in them. It works with [Blattkern](https://www.nuget.org/packages/Blattkern) on .NET 10 and .NET 11, needs no other package and supports trimming and Native AOT.
 
 ```sh
 dotnet add package Blattkern.TrustedLists

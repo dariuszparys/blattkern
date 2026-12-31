@@ -1,12 +1,12 @@
 # Blattkern
 
-Create searchable PDFs, attach the files behind a report and recover the original data. Blattkern can also read glyph positions, inspect an existing PDF for archival use and generate PDF/A-3b metadata. It uses only the .NET 10 runtime libraries and supports trimming and Native AOT.
+Create searchable PDFs, attach the files behind a report and recover the original data. Blattkern can also read glyph positions, inspect an existing PDF for archival use and generate PDF/A-3b metadata. It works on .NET 10 and .NET 11, uses only the .NET runtime libraries and supports trimming and Native AOT.
 
 [Repository](https://github.com/dariuszparys/blattkern) · [Technical specification](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md) · [Release notes](https://github.com/dariuszparys/blattkern/releases)
 
 ## Create a PDF/A-3b report with source data
 
-This .NET 10 console app draws a one-page test report, embeds the measurements as a CSV and generates the XMP metadata. It then reopens the PDF and compares the embedded CSV with the original file byte for byte.
+This console app draws a one-page test report, embeds the measurements as a CSV and generates the XMP metadata. It then reopens the PDF and compares the embedded CSV with the original file byte for byte.
 
 Run `dotnet add package Blattkern` in a new console project. Save [Lato-Regular.ttf](https://github.com/dariuszparys/blattkern/blob/main/fixtures/fonts/Lato-Regular.ttf), [flow.csv](https://github.com/dariuszparys/blattkern/blob/main/fixtures/report/flow.csv) and [sRGB-v2-magic.icc](https://github.com/dariuszparys/blattkern/blob/main/fixtures/report/sRGB-v2-magic.icc) in the project directory. Put this code in `Program.cs` and run `dotnet run` there. Choose a new output path for each run.
 
@@ -55,7 +55,7 @@ The example prints `True` when the CSV matches. Check PDF/A-3b conformance separ
 
 ## Create pages with searchable text
 
-`PdfDocumentBuilder` creates ordinary PDF 1.7 pages. It subsets TrueType fonts when permitted and compresses streams when doing so saves space. This .NET 10 console example takes the path to a static TrueType font as its first argument and writes `carrier.pdf` in the current directory. The repository includes an embeddable Lato Regular font at `fixtures/fonts/Lato-Regular.ttf`.
+`PdfDocumentBuilder` creates ordinary PDF 1.7 pages. It subsets TrueType fonts when permitted and compresses streams when doing so saves space. This console example takes the path to a static TrueType font as its first argument and writes `carrier.pdf` in the current directory. The repository includes an embeddable Lato Regular font at `fixtures/fonts/Lato-Regular.ttf`.
 
 ```csharp
 using System.IO;
@@ -79,7 +79,7 @@ The amount ends at 540 pt because measurement and drawing use the same glyph adv
 
 ### Jump to another page
 
-`LinkToPage` turns an area of a page into a link, for example from a chart to the page that prints its readings. Chrome follows these links, although it does not open attached files. This .NET 10 console example takes the path to a static TrueType font as its first argument.
+`LinkToPage` turns an area of a page into a link, for example from a chart to the page that prints its readings. Chrome follows these links, although it does not open attached files. This console example takes the path to a static TrueType font as its first argument.
 
 ```csharp
 using Blattkern;
@@ -197,7 +197,7 @@ The writer copies the input as the exact prefix of the output and appends one re
 
 ### Attach several files in one update
 
-`WriteWithAttachments` adds a set of files in a single revision. This .NET 10 console example attaches every CSV file in the `readings` directory to `carrier.pdf`.
+`WriteWithAttachments` adds a set of files in a single revision. This console example attaches every CSV file in the `readings` directory to `carrier.pdf`.
 
 ```csharp
 using Blattkern;
@@ -226,7 +226,7 @@ A PDF can hold at most 64 revisions, so adding dozens of files one at a time can
 
 ### Link files to the pages they explain
 
-Set `PageNumbers` on a request to record which pages show the results of a file. This .NET 10 console example adds two files to `report.pdf`, a validated PDF/A-3b report with at least three pages.
+Set `PageNumbers` on a request to record which pages show the results of a file. This console example adds two files to `report.pdf`, a validated PDF/A-3b report with at least three pages.
 
 ```csharp
 using Blattkern;
@@ -256,7 +256,7 @@ pdf.WriteWithAttachments(
 
 ### Link files to a single chart or table
 
-Set `Figures` when a page shows several results and each has its own data. This .NET 10 console example links two files to two charts on page 1 of `report.pdf`, a validated PDF/A-3b report.
+Set `Figures` when a page shows several results and each has its own data. This console example links two files to two charts on page 1 of `report.pdf`, a validated PDF/A-3b report.
 
 ```csharp
 using Blattkern;
@@ -558,7 +558,7 @@ During 0.x, patch releases preserve the contracts below. A deliberate break requ
 - **Errors and limits.** Use the error code or text error reason for control flow. Names, numeric values and meanings are stable. Diagnostic wording can change. Documented resource ceilings and defaults apply independently. Lowering a ceiling or changing a default is a breaking change. Fixing a check that failed to enforce a documented limit can cause an input to return `LimitExceeded`.
 - **CLI.** The [command forms, JSON fields and exit codes](https://github.com/dariuszparys/blattkern#list-and-extract-attachments) are stable. Listing preserves attachment order, zero-based indices, field types and nulls. Ignore unknown fields and JSON formatting. Extraction writes raw bytes to stdout. Diagnostics go to stderr.
 - **PDF results.** New readers retain support for earlier writer output. Attachment identity, decoded bytes and page evidence matter. Handles belong to an open document and indices can change after an update. A fix can correct a glyph position or refuse an invalid archival update while leaving ordinary reading available. Check both the header and findings before an archival update.
-- **Determinism.** Given the same inputs, options and drawing calls, one package version produces identical bytes across supported JIT and Native AOT hosts. New versions may change encoding, compression or object layout. An incremental update still preserves the exact input prefix.
+- **Determinism.** Given the same inputs, options and drawing calls, one package version produces identical bytes across supported JIT and Native AOT hosts, on .NET 10 and .NET 11. New versions may change encoding, compression or object layout. An incremental update still preserves the exact input prefix.
 
 [How the previous release is tested](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md#previous-release-compatibility)
 

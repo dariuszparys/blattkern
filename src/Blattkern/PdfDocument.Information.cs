@@ -77,6 +77,8 @@ public sealed partial class PdfDocument
         Span<char> full = stackalloc char[14];
         "00000101000000".AsSpan().CopyTo(full);
         clock.CopyTo(full);
+        // .NET 11 reads 24:00:00 as midnight of the next day. PDF has the hours 00 to 23, and .NET 10 refuses it.
+        if (full[8..10].SequenceEqual("24")) return null;
         if (!DateTime.TryParseExact(full, "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
             return null;
         TimeSpan offset = TimeSpan.Zero;

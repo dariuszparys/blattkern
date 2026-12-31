@@ -13,10 +13,11 @@ class ConsumerReportComparison(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        for rid in ("osx-arm64", "linux-x64", "win-x64"):
-            path = self.root / f"consumer-{rid}" / "report.json"
+        for name, rid, runtime in ((rid + suffix, rid, runtime) for rid in ("osx-arm64", "linux-x64", "win-x64")
+                                   for suffix, runtime in (("", ".NET 10.0.14"), ("-net11.0", ".NET 11.0.1"))):
+            path = self.root / f"consumer-{name}" / "report.json"
             path.parent.mkdir()
-            fresh = {mode: dict(culture=culture, uiCulture=culture, sha256="b" * 64, runtime=".NET 10.0.14")
+            fresh = {mode: dict(culture=culture, uiCulture=culture, sha256="b" * 64, runtime=runtime)
                      for mode, culture in (("jit", "en-US"), ("native-aot", "de-DE"))}
             report = dict(rid=rid, package="Blattkern.1.0.nupkg", packageSha256="a" * 64,
                           trustedListsPackage="Blattkern.TrustedLists.1.0.nupkg", trustedListsPackageSha256="7" * 64,
@@ -38,10 +39,10 @@ class ConsumerReportComparison(unittest.TestCase):
         self.assertIn(message, result.stderr)
         return result
 
-    def test_six_matching_outputs(self):
+    def test_matching_outputs(self):
         result = self.run_comparison()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(result.stdout.splitlines()), 6)
+        self.assertEqual(len(result.stdout.splitlines()), 12)
         self.assertIn(f"win-x64 native-aot de-DE {'b' * 64}", result.stdout)
         self.assertIn(f"report {'f' * 64} XMP {'e' * 64} complete {'9' * 64} pump {'8' * 64}", result.stdout)
 
@@ -67,7 +68,7 @@ class ConsumerReportComparison(unittest.TestCase):
                 report["freshPdf"][mode]["sha256"] = "c" * 64
                 self.windows.write_text(json.dumps(report), encoding="utf-8")
                 result = self.check_rejection("Fresh PDF digests differ")
-                self.assertEqual(len(result.stdout.splitlines()), 6)
+                self.assertEqual(len(result.stdout.splitlines()), 12)
                 self.assertIn(f"win-x64 native-aot de-DE {'c' * 64}", result.stdout)
 
     def test_incomplete_or_unexpected_hosts(self):
@@ -97,6 +98,7 @@ class ConsumerReportComparison(unittest.TestCase):
             (("flowReport",), {}, "exactly jit, native-aot"),
             (("flowReport", "jit", "culture"), "de-DE", "culture and uiCulture"),
             (("flowReport", "native-aot", "runtime"), "", "runtime version"),
+            (("freshPdf", "jit", "runtime"), ".NET 11.0.1", "requires a .NET 10 runtime version"),
         )
         for keys, value, message in changes:
             with self.subTest(keys=keys):

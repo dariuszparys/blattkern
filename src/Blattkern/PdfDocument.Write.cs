@@ -298,7 +298,7 @@ public sealed partial class PdfDocument
     }
 
     // Adding zero turns a negative zero into a positive one.
-    private static double Round(double value) => Math.Round(value, 6) + 0.0;
+    private static double Round(double value) => PdfRounding.Round(value, 6) + 0.0;
 
     private static bool IsMediaTypePart(ReadOnlySpan<char> value)
     {

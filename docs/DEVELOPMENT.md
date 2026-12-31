@@ -6,6 +6,15 @@ Pull requests and pushes to `main` run these checks only when code or project fi
 images and repository settings don't count, except for files under `fixtures/`, which the checks read, and the package
 icon. An unknown file runs everything, and so does every release tag.
 
+The packages target `net10.0`. CI also runs the reader, writer, corpus and CLI checks on .NET 11, from the same builds.
+To do that locally, install the .NET 11 runtime next to the .NET 10 SDK, build and start a check directly. The first
+command must list a runtime, or the check runs on .NET 10:
+
+```sh
+dotnet --list-runtimes | grep -F "Microsoft.NETCore.App 11."
+DOTNET_ROLL_FORWARD=LatestMajor dotnet tests/WriterChecks/bin/Release/net10.0/WriterChecks.dll fixtures
+```
+
 ## Prepare a clean worker
 
 Use the SDK version in [package verification](../.github/workflows/ci.yml) and confirm it with
@@ -72,12 +81,13 @@ Run `bash tests/package-consumer.sh` to build and test independent JIT and Nativ
 consumers against an isolated NuGet feed. To check the same package on multiple
 machines, pass a report directory, the path to the `.nupkg` and the path to the one of Blattkern.TrustedLists.
 Without the last argument, the script packs Blattkern.TrustedLists from this checkout.
+With the .NET 11 SDK, add `--framework net11.0` to build the consumers for .NET 11.
 See the [platform instructions and reports](../tests/reports/README.md).
 
 To test a particular commit, download **Blattkern-package** and **Blattkern.TrustedLists-package** from a successful
 [Package verification run](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml).
 The Windows x64 runner creates the packages and symbols once. Windows x64, Linux x64
-and macOS arm64 verify the checksums and test these packages. Each uploads a consumer report.
+and macOS arm64 verify the checksums and test these packages, on .NET 10 and .NET 11. Each run uploads a consumer report.
 In each extracted directory, run `shasum -a 256 -c SHA256SUMS` on macOS or compare
 `Get-FileHash *.nupkg -Algorithm SHA256` with `SHA256SUMS` in PowerShell.
 

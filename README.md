@@ -7,8 +7,8 @@
   </picture>
 </h1>
 
-Blattkern is a .NET 10 library for creating searchable PDFs, attaching files and
-extracting them again. It uses only the .NET runtime libraries and supports Native AOT.
+Blattkern is a library for .NET 10 and .NET 11 that creates searchable PDFs, attaches files
+and extracts them again. It uses only the .NET runtime libraries and supports Native AOT.
 
 [NuGet](https://www.nuget.org/packages/Blattkern) · [API guide](src/Blattkern/README.md) · [Roadmap](ROADMAP.md) · [Release notes](https://github.com/dariuszparys/blattkern/releases)
 
@@ -21,7 +21,7 @@ dotnet add package Blattkern
 ## Create a report with its source data
 
 Put [Lato-Regular.ttf](fixtures/fonts/Lato-Regular.ttf) and [flow.csv](fixtures/report/flow.csv)
-in the working directory of a .NET 10 console app. This example writes a one-page PDF 1.7
+in the working directory of a .NET 10 or 11 console app. This example writes a one-page PDF 1.7
 report, then reopens it and prints the original measurements.
 
 ```csharp

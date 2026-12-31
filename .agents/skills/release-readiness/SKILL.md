@@ -14,11 +14,14 @@ dotnet pack src/Blattkern -c Release --no-build -o artifacts/package
 dotnet pack src/Blattkern.TrustedLists -c Release --no-build -o artifacts/trusted-lists-package
 python3 tests/compatibility.py artifacts/package artifacts/compatibility
 python3 tests/package-consumer.py --offline artifacts/consumer artifacts/package artifacts/trusted-lists-package
+# With the .NET 11 SDK:
+python3 tests/package-consumer.py --offline --framework net11.0 artifacts/consumer-net11.0 artifacts/package artifacts/trusted-lists-package
 ```
 
 Inspect the nupkg, symbols, repository commit, license, NOTICE, third-party notices, icon, README,
 net10.0 assembly and zero runtime dependencies. Blattkern.TrustedLists has Blattkern as its only dependency. Compare archive hashes with CI only for the same
 artifact. Require the exact tag SHA, successful independent Linux render and PDF/A checks, Windows
-package and checksum evidence, all three host consumer reports on that package and the comparison job.
+package and checksum evidence, the consumer reports of all three hosts on that package for .NET 10 and .NET 11, and the
+comparison job.
 Check live rules and approvals. Mark skipped or inaccessible evidence explicitly. Distinguish local
 candidate, CI package and NuGet download. Do not tag, dispatch, merge, approve, push or publish.

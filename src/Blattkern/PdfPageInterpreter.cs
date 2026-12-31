@@ -203,7 +203,7 @@ internal sealed class PdfPageInterpreter(PdfIndex index, PdfSyntax syntax, bool 
             // Measure the font's vertical unit in the current text space. The reported point size,
             // like the reference reader's, is rounded to hundredths of a displayed point.
             var fontTransform = graphics.Transform.Then(text);
-            double size = Math.Round(Math.Abs(graphics.Size) * Math.Sqrt(
+            double size = PdfRounding.Round(Math.Abs(graphics.Size) * Math.Sqrt(
                 fontTransform.C * fontTransform.C + fontTransform.D * fontTransform.D), 2);
             while (!bytes.IsEmpty)
             {

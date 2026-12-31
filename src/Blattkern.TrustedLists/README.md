@@ -62,7 +62,7 @@ var check = lists.CheckSignature(signature, new PdfTrustOptions { Time = new Dat
 
 With both times set, the same files give the same answers every time. Without them, the lists have to be current today.
 
-All lists have about 40 MB. `RunAsync(client, ["DE", "AT"])` downloads only some countries. Countries can publish a new list on any day, and every list states when the next one is due at the latest. Downloading once a day is a good start. Some servers refuse a request now and then. `download.Failures` names these countries, and you can keep using the file you saved before. With `saved`, an older list cannot replace a newer one. Opening all lists takes a few seconds, so keep the `EuTrustedLists` object.
+All lists have about 40 MB. `RunAsync(client, ["DE", "AT"])` downloads only some countries. Countries can publish a new list on any day, and every list states when the next one is due at the latest. Downloading once a day is a good start. Some servers refuse a request now and then. `download.Failures` names these countries, and you can keep using the file you saved before. With `saved`, an older list cannot replace a newer one. A new list that this package cannot read is in `Failures` too, and the saved one counts until it expires. So look at the failures if a recent withdrawal matters to you. Opening all lists takes a few seconds, so keep the `EuTrustedLists` object.
 
 ## If a list has a problem
 
@@ -77,7 +77,7 @@ After a new publication in the Official Journal, the list has the status `Unknow
 ## What is supported
 
 - Lists in version 6 of the format in [ETSI TS 119 612](https://www.etsi.org/deliver/etsi_ts/119600_119699/119612/), signed with one enveloped signature, exclusive canonicalization, SHA-256, SHA-384 or SHA-512, and RSA from 2048 bits, RSA-PSS or ECDSA from 256 bits. The list of trusted lists and all 31 country lists that it named on 30 December 2026 pass.
-- The decision follows clauses 4.4 and 4.5 of [ETSI TS 119 615](https://www.etsi.org/deliver/etsi_ts/119600_119699/119615/) V1.2.1, including the rules for certificates from before July 2016. A service is recognized by its name and key in any list, and the list of the issuer's country comes first. If a list also names the authority above a service, both entries count, as in the standard. The provider's name in the certificate is not compared with the list. A certificate that states that it is qualified under the law of certain countries, instead of the EU regulation, does not count as stated.
+- The decision follows clauses 4.4 and 4.5 of [ETSI TS 119 615](https://www.etsi.org/deliver/etsi_ts/119600_119699/119615/) V1.2.1, including the rules for certificates from before July 2016. A service is recognized by its name and key in any list, and the list of the issuer's country comes first. If a list also names the authority above a service, both entries count, as in the standard. A withdrawn entry that does not say for what it was counts for every purpose. This is stricter than the standard, and the answer can be `NotChecked` then. The provider's name in the certificate is not compared with the list. A certificate that states that it is qualified under the law of certain countries, instead of the EU regulation, does not count as stated.
 - Certificates for websites count as `NotQualified`. For timestamps, the lists decide only whether to trust the service. There is no answer about qualified timestamps.
 - A file can have up to 64 MB.
 

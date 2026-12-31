@@ -150,9 +150,9 @@ internal static class TrustedListChecks
                 ["copy of a listed service"] = (EuQualificationStatus.NotQualified, null, null),
                 // TS 119 612, clause 5.5.9.2.2.1: a rule about key usage needs the extension in the certificate.
                 ["usage missing"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
-                // The standard does not cover a type that does not exist yet. DSS ignores it.
                 // The withdrawn service counts here, although the list does not say for what it was. DSS uses only the root above it.
                 ["ended service without a purpose below a listed root"] = (EuQualificationStatus.NotQualified, null, null),
+                // The standard does not cover a type that does not exist yet. DSS ignores it.
                 ["unknown type"] = (EuQualificationStatus.NotQualified, null, null),
                 // DSS did not get the certificate in between.
                 ["below a listed service"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, true)
@@ -364,6 +364,9 @@ internal static class TrustedListChecks
                 { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear, List.Territory: "XA", ServiceName: null }, "expired timestamping service");
             Require(Sign(lists, "timestamp-after-closing").Qualification is
                 { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XE" }, "timestamp from a list that was closed before");
+            // The unit lost its status before the timestamp, but the list still names the authority above it.
+            Require(Sign(lists, "timestamp-from-withdrawn-unit") is
+                { Trust.TimeSource: not PdfTrustTimeSource.Timestamp, Qualification: { Status: EuQualificationStatus.NotQualified, Problem: ServiceNotQualified } }, "withdrawn unit of a listed service");
             Require(Sign(lists, "document-timestamp-before-closing") is { Trust.Status: PdfTrustStatus.Trusted, Qualification: null }, "document timestamp from a closed list");
             // Trust gives no answer either if the list of the signer's country is missing, unless the application trusts someone itself.
             var without = Open(Without("XA.xml"));

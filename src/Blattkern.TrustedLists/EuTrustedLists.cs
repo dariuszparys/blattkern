@@ -139,6 +139,9 @@ public sealed class EuTrustedLists
         var timestamping = issuers.Where(listed => listed.Service.IsTimestampService && signature.Timestamp?.Time is { } stamped &&
                 !IsClosed(listed.List, stamped) && IsActiveAt(listed.Service, stamped))
             .Select(listed => listed.Identity.Certificate).ToList();
+        // A listed service above one that had lost its status must not vouch for it either.
+        if (timestamping.Count > 0 && signature.Timestamp is { SignerCertificate: { } unit, Time: { } moment } &&
+            IsWithdrawn(unit, [.. signature.Timestamp.Certificates, .. options.IntermediateCertificates], moment, cancellationToken)) timestamping.Clear();
         bool isTimestamp = signature.Kind == PdfSignatureKind.DocumentTimestamp;
         // An unrelated authority leads to the right answer, which is that the signer's is unknown. That is only true if its list can be used.
         if (trusted.Count == 0 && !IsListMissing(options.Time ?? signature.Timestamp?.Time ?? DateTimeOffset.UtcNow) && services.Values.SelectMany(entries => entries)
@@ -178,7 +181,7 @@ public sealed class EuTrustedLists
             List<ReadOnlyMemory<byte>> offered = [.. timestamp.Certificates, .. options.IntermediateCertificates];
             var missing = FindMissingList(service, offered, true, claimed, cancellationToken);
             if (missing is not null && trust?.Problem == PdfTrustProblem.NotValidAtTime && !hasOwnTrust) trust = null;
-            if (trust?.Timestamp is { Problem: PdfTrustProblem.NotValidAtTime } or { Status: PdfTrustStatus.NotChecked })
+            if (trust?.Timestamp is { Problem: PdfTrustProblem.NotValidAtTime or PdfTrustProblem.Revoked } or { Status: PdfTrustStatus.NotChecked })
                 missing ??= FindRefusedTimestamp(service, offered, claimed, cancellationToken);
             if (missing is null) return new EuSignatureCheck { Trust = trust, Qualification = qualification };
             var earlier = CheckCertificate(signer, intermediates, claimed, cancellationToken);
@@ -237,6 +240,22 @@ public sealed class EuTrustedLists
             List = damaged.Count == 1 ? countries[damaged[0]] : null,
             Message = $"These lists name a timestamping service whose certificate this platform cannot read: {string.Join(", ", damaged)}."
         };
+    }
+
+    /// <summary>Whether a listed timestamping service behind the certificate had no active status at this time. If the list names the certificate
+    /// itself, only that entry counts.</summary>
+    private bool IsWithdrawn(ReadOnlyMemory<byte> certificate, List<ReadOnlyMemory<byte>> intermediates, DateTimeOffset time, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var leaf = X509CertificateLoader.LoadCertificate(certificate.Span);
+            string key = TrustedListDocument.IdentityKey(leaf);
+            var groups = FindIssuers([certificate, .. intermediates], leaf).Where(listed => listed.Service.IsTimestampService).GroupBy(listed => listed.Identity.Key).ToList();
+            var own = groups.Where(group => group.Key == key).ToList();
+            return (own.Count > 0 ? own : groups).Any(group => !group.Any(listed => !IsClosed(listed.List, time) && IsActiveAt(listed.Service, time)) &&
+                IsIssuer(leaf, group, intermediates, cancellationToken) != false);
+        }
+        catch (Exception error) when (error is CryptographicException or AsnContentException) { return true; }
     }
 
     /// <summary>Returns a reason if the timestamp comes from a listed service, although nobody trusts it now. Its certificate can have expired.</summary>
@@ -564,6 +583,8 @@ public sealed class EuTrustedLists
             {
                 if (i > 0 && TrustedListDocument.IdentityKey(chain.ChainElements[i].Certificate) == serviceKey) return true;
                 var flags = chain.ChainElements[i].ChainElementStatus.Aggregate(X509ChainStatusFlags.NoError, (all, status) => all | status.Status) & ~tolerated;
+                // Windows also calls an unknown extension invalid.
+                if ((flags & X509ChainStatusFlags.HasNotSupportedCriticalExtension) != 0) flags &= ~X509ChainStatusFlags.InvalidExtension;
                 if (i == 0) flags &= ~X509ChainStatusFlags.HasNotSupportedCriticalExtension;
                 if (flags != X509ChainStatusFlags.NoError) return (flags & ~unsupported) == X509ChainStatusFlags.NoError ? null : false;
             }
@@ -636,7 +657,7 @@ public sealed class EuTrustedLists
                     continue;
                 }
                 info = info with { Status = EuTrustedListStatus.UnknownSigner, Message = "The list does not announce the certificate that signed it." };
-                unreadable = info;
+                if (info.SequenceNumber != best?.Info.SequenceNumber) unreadable = info;
             }
             failure = info;
             if (IsGenuine(info) && info.SequenceNumber != best?.Info.SequenceNumber) unreadable = info;

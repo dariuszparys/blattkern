@@ -6,12 +6,24 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.11.0</Version>
+    <Version>0.12.0</Version>
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>0.11.0</PackageValidationBaselineVersion>
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
-    <PackageReleaseNotes>Set PdfAttachmentRequest.PageNumbers to link a new attachment to one or more pages while keeping it attached to the document. Page numbers start at 1. Repeating a number adds only one link. Use ListPageAttachments to find the files for each page, including files linked only from pages. Match files by Handle across pages. ListAttachments still lists only document attachments. To write links, supply Relationship and use PDF 2.0 or a PDF/A-3 workflow. For PDF/A-3, also supply ModificationTime. Ordinary PDF 1.7 rejects links with UnsupportedFeature. An out-of-range page raises ArgumentOutOfRangeException before the writer reads any attachment data. When writing links, Blattkern raises MalformedPdf if a dangling page reference would pick up a new attachment. Listing or writing page links allows 250,000 visits across document and page structures per operation. Exceeding it raises LimitExceeded even if you increase MaximumParsedValues. The CLI now lists page-only files after document attachments and can extract them by name or index. In list --json, the new pages field is an empty array for an unlinked file and null if page discovery fails.</PackageReleaseNotes>
-    <Description>Dependency-free .NET 10 library for creating searchable PDFs and PDF/A-3b reports with embedded source files. Draw text and lines, read and append attachments, and generate or replace XMP metadata. Supports incremental updates, trimming and Native AOT.</Description>
+    <PackageReleaseNotes>Read encrypted PDFs, check signatures and link files to a single chart or table.
+
+Encrypted PDFs: PdfDocument.OpenReadOnly takes the user or owner password and reads RC4, AES-128 and AES-256 (security handler revisions 2, 3, 4 and 6). Many encrypted PDFs need no password, so try without one first. Open still refuses encrypted files, and the document cannot be updated. PdfException.ProtectionReason tells a wrong password from unsupported encryption or a missing permission. Certificate-based encryption and Acrobat 9's AES-256 (revision 5) are not supported.
+
+Signatures: PdfDocument.ReadSignatures lists signatures and document timestamps and reports whether the signed content is Intact, Invalid or NotChecked. PdfSignature.CheckTrust checks whether the signer's certificate leads to one that you supply or to the operating system's store. Blattkern includes no list of authorities. PdfTrustOptions.TimestampCertificates names separate certificates for timestamp services. The new optional package Blattkern.TrustedLists checks signers against the EU trusted lists and tells whether their certificate is qualified. Before you accept a signature, check Integrity, the trust Status and CoversWholeDocument. Only CheckRevocation, which is off by default, makes Blattkern use the network.
+
+Charts and tables: Set PdfAttachmentRequest.Figures to link a new file to an area of a page, and call ListFigureAttachments to read these links. The requirements of PageNumbers apply. PdfPageBuilder.LinkToPage adds a clickable jump to another page of the same new document, up to 1,024 per document.
+
+Attachments: Listings now return Description, CreationTime and ModificationTime as the PDF records them, or null. ListFileSpecifications returns the description only.
+
+Changed behavior: OpenReadOnlyWithEmptyPassword now opens every encrypted PDF that OpenReadOnly supports. This includes PDFs that forbid copying text, which it refused before. For those, ReadPageEvidence raises ProtectedDocument while attachments and metadata stay readable. If you relied on the refusal when opening, handle this error where you read the text. PdfAttachmentSources has the new value Annotation. PDFs whose only cross-reference stream omits object zero and its own entry now open instead of raising MalformedPdf, and ReadPageEvidence accepts page boxes with indirect numbers. Listing attachments reads more values, so a very large listing can require a higher MaximumParsedValues.
+
+The CLI has no password option and leaves out files that only an annotation refers to.</PackageReleaseNotes>
+    <Description>Dependency-free .NET 10 library for creating searchable PDFs and PDF/A-3b reports with embedded source files. Draw text and lines, read and append attachments, read encrypted PDFs, check signatures, and generate or replace XMP metadata. Supports incremental updates, trimming and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>
     <Copyright>Copyright (c) 2026 Dariusz Parys</Copyright>

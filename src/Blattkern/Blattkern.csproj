@@ -6,23 +6,15 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.12.0</Version>
+    <Version>0.12.1</Version>
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>0.12.0</PackageValidationBaselineVersion>
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
-    <PackageReleaseNotes>Read encrypted PDFs, check signatures and link files to a single chart or table.
+    <PackageReleaseNotes>Open attachments whose checksum is missing, and run on .NET 11.
 
-Encrypted PDFs: PdfDocument.OpenReadOnly takes the user or owner password and reads RC4, AES-128 and AES-256 (security handler revisions 2, 3, 4 and 6). Many encrypted PDFs need no password, so try without one first. Open still refuses encrypted files, and the document cannot be updated. PdfException.ProtectionReason tells a wrong password from unsupported encryption or a missing permission. Certificate-based encryption and Acrobat 9's AES-256 (revision 5) are not supported.
+Attachments: ReadAttachment, CopyAttachmentTo and ReadEmbeddedFile now accept FlateDecode data that is complete but lacks the checksum at its end (Adler-32). PDFs written by ZUGFeRD.PDF-csharp have such attachments and raised MalformedPdf before. Data that is cut off and data with a wrong or partial checksum still raise MalformedPdf. Page content, fonts, cross-reference streams and object streams still need their checksum.
 
-Signatures: PdfDocument.ReadSignatures lists signatures and document timestamps and reports whether the signed content is Intact, Invalid or NotChecked. PdfSignature.CheckTrust checks whether the signer's certificate leads to one that you supply or to the operating system's store. Blattkern includes no list of authorities. PdfTrustOptions.TimestampCertificates names separate certificates for timestamp services. The new optional package Blattkern.TrustedLists checks signers against the EU trusted lists and tells whether their certificate is qualified. Before you accept a signature, check Integrity, the trust Status and CoversWholeDocument. Only CheckRevocation, which is off by default, makes Blattkern use the network.
-
-Charts and tables: Set PdfAttachmentRequest.Figures to link a new file to an area of a page, and call ListFigureAttachments to read these links. The requirements of PageNumbers apply. PdfPageBuilder.LinkToPage adds a clickable jump to another page of the same new document, up to 1,024 per document.
-
-Attachments: Listings now return Description, CreationTime and ModificationTime as the PDF records them, or null. ListFileSpecifications returns the description only.
-
-Changed behavior: OpenReadOnlyWithEmptyPassword now opens every encrypted PDF that OpenReadOnly supports. This includes PDFs that forbid copying text, which it refused before. For those, ReadPageEvidence raises ProtectedDocument while attachments and metadata stay readable. If you relied on the refusal when opening, handle this error where you read the text. PdfAttachmentSources has the new value Annotation. PDFs whose only cross-reference stream omits object zero and its own entry now open instead of raising MalformedPdf, and ReadPageEvidence accepts page boxes with indirect numbers. Listing attachments reads more values, so a very large listing can require a higher MaximumParsedValues.
-
-The CLI has no password option and leaves out files that only an annotation refers to.</PackageReleaseNotes>
+.NET 11: Runs on .NET 11 too, tested there on every change. Text measurements, coordinates and dates give the same results as on .NET 10.</PackageReleaseNotes>
     <Description>Dependency-free library for .NET 10 and .NET 11 that creates searchable PDFs and PDF/A-3b reports with embedded source files. Draw text and lines, read and append attachments, read encrypted PDFs, check signatures, and generate or replace XMP metadata. Supports incremental updates, trimming and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>

@@ -445,7 +445,7 @@ Always validate the finished PDF.
 | Area | Supported |
 | --- | --- |
 | Cross-references | Classic tables, xref streams, hybrid files, object streams, revision chains and linearized files |
-| Attachment filters | `ReadAttachment`, `CopyAttachmentTo` and `ReadEmbeddedFile` accept unfiltered data and chains of up to eight FlateDecode, ASCIIHexDecode, ASCII85Decode or LZWDecode filters, including their short names. Attachment decoding supports predictor 1 and LZW EarlyChange 0 or 1. |
+| Attachment filters | `ReadAttachment`, `CopyAttachmentTo` and `ReadEmbeddedFile` accept unfiltered data and chains of up to eight FlateDecode, ASCIIHexDecode, ASCII85Decode or LZWDecode filters, including their short names. Attachment decoding supports predictor 1 and LZW EarlyChange 0 or 1. Flate data that is complete but has no Adler-32 checksum at its end is accepted, because ZUGFeRD.PDF-csharp writes attachments that way. A wrong or partial checksum and data that is cut off are reported as `MalformedPdf`. |
 | Xref stream predictors | PNG predictors 10–15 for 8-bit, single-component rows |
 | Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
 | Signatures | Listing signatures and timestamps, and checking the signed content. Checking a signer against the application's trusted certificates. No list of authorities is included. [Read signatures](#read-signatures) |

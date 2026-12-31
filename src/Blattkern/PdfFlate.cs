@@ -76,7 +76,7 @@ internal static class PdfFlate
 
             bits.Symbol(256);
             bits.Write(0, 7); // Flush any partial byte with zero padding.
-            BinaryPrimitives.WriteUInt32BigEndian(output[(2 + bits.Count)..], Adler32(input));
+            BinaryPrimitives.WriteUInt32BigEndian(output[(2 + bits.Count)..], Adler32(1, input));
             return 2 + bits.Count + 4;
         }
         finally { ArrayPool<int>.Shared.Return(scratch, clearArray: true); }
@@ -88,9 +88,10 @@ internal static class PdfFlate
         return (int)(unchecked(key * 2654435761u) >> (32 - BucketBits));
     }
 
-    private static uint Adler32(ReadOnlySpan<byte> input)
+    /// <summary>Continues an Adler-32 checksum. Pass 1 for the first bytes.</summary>
+    internal static uint Adler32(uint checksum, ReadOnlySpan<byte> input)
     {
-        uint a = 1, b = 0;
+        uint a = checksum & 0xffff, b = checksum >> 16;
         while (!input.IsEmpty)
         {
             int count = Math.Min(5552, input.Length); // RFC 1950 §8.2, no overflow before reduction.

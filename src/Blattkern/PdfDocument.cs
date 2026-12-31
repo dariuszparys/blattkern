@@ -217,7 +217,7 @@ public sealed partial class PdfDocument : IDisposable
         // Encrypted bytes must not pass for the file's content.
         if (stream.IsEncryptionUnclear)
             throw new PdfException(PdfErrorCode.UnsupportedFeature, "Cannot establish whether this embedded file is encrypted.");
-        return PdfStreams.DecodeEmbedded(stream, syntax, r => index.Resolve(r, syntax), destination);
+        return PdfStreams.DecodeEmbedded(stream, syntax, r => index.Resolve(r, syntax), destination, allowMissingChecksum: true);
     }
 
     /// <summary>Returns owned, decoded attachment bytes that remain valid after the document is disposed.</summary>

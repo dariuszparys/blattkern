@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.IO.Compression;
 
 namespace Blattkern;
@@ -6,7 +7,8 @@ namespace Blattkern;
 internal static partial class PdfStreams
 {
     internal const int MaxDecodedBytes = 64 << 20;
-    private readonly record struct Encoding(long Offset, long Length, bool Flate, bool Png, PdfObjectCipher? Security = null);
+    private readonly record struct Encoding(long Offset, long Length, bool Flate, bool Png, PdfObjectCipher? Security = null,
+        bool AllowMissingChecksum = false);
 
     internal static void CopyDecoded(PdfIndirect obj, PdfSyntax syntax, Func<PdfRef, PdfIndirect> resolve, Stream destination,
         bool requireObjectStream = false)
@@ -155,7 +157,7 @@ internal static partial class PdfStreams
             if (encoding.Flate)
             {
                 using var buffer = syntax.DecodedSlice(plain);
-                return Inflate(buffer, new Encoding(0, plain.Length, true, false), destination, expectedBytes);
+                return Inflate(buffer, encoding with { Offset = 0, Length = plain.Length }, destination, expectedBytes);
             }
             if (destination is null) return plain;
             destination.Write(plain);
@@ -188,14 +190,16 @@ internal static partial class PdfStreams
 
     private static ReadOnlyMemory<byte> Inflate(PdfSyntax syntax, Encoding encoding, Stream? destination, int? expectedBytes)
     {
-        using var source = new FlateInput(syntax, encoding.Offset, encoding.Length);
-        var result = Inflate(syntax, source, destination, expectedBytes);
+        var checksum = encoding.AllowMissingChecksum ? new MissingChecksum() : null;
+        using var source = new FlateInput(syntax, encoding.Offset, encoding.Length, checksum);
+        var result = Inflate(syntax, source, destination, expectedBytes, checksum);
         if (source.Position != encoding.Length)
             throw Malformed("Unexpected bytes after the FlateDecode data.");
         return result;
     }
 
-    private static ReadOnlyMemory<byte> Inflate(PdfSyntax syntax, Stream source, Stream? destination, int? expectedBytes)
+    private static ReadOnlyMemory<byte> Inflate(PdfSyntax syntax, Stream source, Stream? destination, int? expectedBytes,
+        MissingChecksum? checksum = null)
     {
         using var decoder = new ZLibStream(source, CompressionMode.Decompress);
         const int chunkSize = 8192;
@@ -207,9 +211,7 @@ internal static partial class PdfStreams
             while (true)
             {
                 syntax.Cancellation.ThrowIfCancellationRequested();
-                int count;
-                try { count = decoder.Read(chunk.AsSpan(0, chunkSize)); }
-                catch (InvalidDataException) { throw Malformed("Invalid FlateDecode data."); }
+                int count = InflateChunk(decoder, chunk.AsSpan(0, chunkSize), checksum);
                 if (count == 0) break;
                 int next = total + count;
                 if (next > MaxDecodedBytes) throw Limit("Stream exceeds the decoded size limit.");
@@ -288,9 +290,49 @@ internal static partial class PdfStreams
         chunk.CopyTo(owned.AsSpan(offset));
     }
 
+    private static int InflateChunk(ZLibStream decoder, Span<byte> buffer, MissingChecksum? checksum)
+    {
+        int count;
+        try { count = decoder.Read(buffer); }
+        catch (InvalidDataException) { throw Malformed(checksum is { Supplied: true } ? Truncated : "Invalid FlateDecode data."); }
+        checksum?.Add(buffer[..count]);
+        return count;
+    }
+
+    private const string Truncated = "Truncated FlateDecode data.";
+
+    // Some producers end an attachment after the last DEFLATE block and leave out the Adler-32 of RFC 1950.
+    // Every output byte has been delivered when the inflater asks for input past the end, so the checksum of that
+    // output completes the zlib member. The final block needs at least one bit more if the data is cut off. The
+    // supplied bytes then cannot also hold the whole checksum, and anything they decode to is refused.
+    private sealed class MissingChecksum
+    {
+        private uint checksum = 1;
+        private int supplied;
+
+        public bool Supplied => supplied != 0;
+
+        public void Add(ReadOnlySpan<byte> output)
+        {
+            if (Supplied && !output.IsEmpty) throw Malformed(Truncated);
+            checksum = PdfFlate.Adler32(checksum, output);
+        }
+
+        public int Supply(Span<byte> buffer)
+        {
+            Span<byte> bytes = stackalloc byte[sizeof(uint)];
+            BinaryPrimitives.WriteUInt32BigEndian(bytes, checksum);
+            int count = Math.Min(buffer.Length, bytes.Length - supplied);
+            if (count == 0) throw Malformed(Truncated);
+            bytes.Slice(supplied, count).CopyTo(buffer);
+            supplied += count;
+            return count;
+        }
+    }
+
     // An inflater requesting additional input after /Length has not seen a complete
     // zlib member. Reporting ordinary EOF here can hide a truncated checksum.
-    private sealed class FlateInput(PdfSyntax syntax, long start, long length) : Stream
+    private sealed class FlateInput(PdfSyntax syntax, long start, long length, MissingChecksum? checksum) : Stream
     {
         private long consumed;
         public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
@@ -298,7 +340,7 @@ internal static partial class PdfStreams
         {
             syntax.Cancellation.ThrowIfCancellationRequested();
             if (buffer.IsEmpty) return 0;
-            if (consumed == length) throw Malformed("Truncated FlateDecode data.");
+            if (consumed == length) return checksum?.Supply(buffer) ?? throw Malformed(Truncated);
             // Return the final byte alone. This makes trailing data detectable even
             // when the inflater would otherwise read ahead past the zlib checksum.
             long remaining = length - consumed;

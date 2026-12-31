@@ -38,6 +38,25 @@ internal static class EmptyPasswordChecks
         })
             MustRefuse(() => PdfDocument.OpenReadOnlyWithEmptyPassword(Make(Encryption.Replace(original, changed))).Dispose());
         CheckCryptFilters();
+        CheckMissingChecksum();
+    }
+
+    /// <summary>"hello" as a zlib member with the same file key: complete, without the Adler-32 and with half of it.</summary>
+    private static void CheckMissingChecksum()
+    {
+        const string iv = "000102030405060708090a0b0c0d0e0f";
+        foreach (var (block, accepted) in new[] { ("50a62db1f70c5616ec5839718dae2267", true),
+                     ("57a81e60547a91e4aa97f3ed4c61bf2d", true), ("d1a9c58b10e65645b8dd9c7f6295ce9f", false) })
+        {
+            using var document = PdfDocument.OpenReadOnly(Make(Encryption, "/Type /EmbeddedFile /Filter /FlateDecode", streamData: iv + block));
+            var file = document.ListFileSpecifications().Single();
+            try
+            {
+                if (document.ReadEmbeddedFile(file.Handle) is { } found && found.Span.SequenceEqual("hello"u8) && accepted) continue;
+            }
+            catch (PdfException error) when (error.Code == PdfErrorCode.MalformedPdf && !accepted) { continue; }
+            throw new InvalidDataException("Incorrect handling of an encrypted attachment's zlib checksum.");
+        }
     }
 
     /// <summary>Acrobat can encrypt only the attachments. It marks their streams with an explicit /Crypt filter.</summary>
@@ -97,10 +116,11 @@ internal static class EmptyPasswordChecks
     }
 
     private static byte[] Make(string encryption, string streamEntries = "/Type /EmbeddedFile", bool plainStrings = false,
-        string specificationEntries = "", int streamLength = 32)
+        string specificationEntries = "", int streamLength = 32,
+        string streamData = "1c9535be2674ff55d39a6845a9ee3c027ba9538890380447d2b72921bff64e5f")
     {
         string filename = plainStrings ? "68656c6c6f2e747874" : "ba888bb1c35fcbff515d1dd6ffba328f05df448fb9ae3b689bcd69c54865cc44";
-        string stream = Encoding.Latin1.GetString(Convert.FromHexString("1c9535be2674ff55d39a6845a9ee3c027ba9538890380447d2b72921bff64e5f"));
+        string stream = Encoding.Latin1.GetString(Convert.FromHexString(streamData));
         return TestPdfFile.Build([
             "<< /Type /Catalog /Pages 5 0 R /AF [2 0 R] >>",
             $"<< /Type /Filespec /UF <{filename}> {specificationEntries} /EF << /UF 3 0 R >> >>",

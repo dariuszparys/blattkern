@@ -64,7 +64,8 @@ internal static class AttachmentFilterChecks
     {
         var noise = new byte[20_000];
         new Random(7).NextBytes(noise);
-        byte[][] contents = [[], [0x80, 0, 0xff], "<Invoice>1.356,60 EUR</Invoice>"u8.ToArray(), noise,
+        // The checksums of "A" (00 42 00 42) and of the second invoice (53 E1 07 53) repeat their first bytes at the end.
+        byte[][] contents = [[], [0x80, 0, 0xff], "A"u8.ToArray(), "<Invoice>104</Invoice>"u8.ToArray(), "<Invoice>1.356,60 EUR</Invoice>"u8.ToArray(), noise,
             [.. noise, .. new byte[40_000], .. noise]];
         foreach (var level in new[] { CompressionLevel.NoCompression, CompressionLevel.Fastest, CompressionLevel.SmallestSize })
         foreach (var content in contents)

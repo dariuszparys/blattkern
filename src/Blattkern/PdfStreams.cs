@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 using System.IO.Compression;
 
 namespace Blattkern;
@@ -295,7 +294,8 @@ internal static partial class PdfStreams
         int count;
         try { count = decoder.Read(buffer); }
         catch (InvalidDataException) { throw Malformed(checksum is { Supplied: true } ? Truncated : "Invalid FlateDecode data."); }
-        checksum?.Add(buffer[..count]);
+        if (count == 0) checksum?.Complete();
+        else checksum?.Add(buffer[..count]);
         return count;
     }
 
@@ -303,8 +303,8 @@ internal static partial class PdfStreams
 
     // Some producers end an attachment after the last DEFLATE block and leave out the Adler-32 of RFC 1950.
     // Every output byte has been delivered when the inflater asks for input past the end, so the checksum of that
-    // output completes the zlib member. The final block needs at least one bit more if the data is cut off. The
-    // supplied bytes then cannot also hold the whole checksum, and anything they decode to is refused.
+    // output completes the zlib member. It is supplied byte by byte, and the member must take exactly all four:
+    // a partial checksum needs fewer, and cut-off DEFLATE data uses up at least one before its own checksum.
     private sealed class MissingChecksum
     {
         private uint checksum = 1;
@@ -314,19 +314,20 @@ internal static partial class PdfStreams
 
         public void Add(ReadOnlySpan<byte> output)
         {
-            if (Supplied && !output.IsEmpty) throw Malformed(Truncated);
+            if (Supplied) throw Malformed(Truncated);
             checksum = PdfFlate.Adler32(checksum, output);
         }
 
         public int Supply(Span<byte> buffer)
         {
-            Span<byte> bytes = stackalloc byte[sizeof(uint)];
-            BinaryPrimitives.WriteUInt32BigEndian(bytes, checksum);
-            int count = Math.Min(buffer.Length, bytes.Length - supplied);
-            if (count == 0) throw Malformed(Truncated);
-            bytes.Slice(supplied, count).CopyTo(buffer);
-            supplied += count;
-            return count;
+            if (supplied == sizeof(uint)) throw Malformed(Truncated);
+            buffer[0] = (byte)(checksum >> (8 * (sizeof(uint) - ++supplied)));
+            return 1;
+        }
+
+        public void Complete()
+        {
+            if (supplied is not (0 or sizeof(uint))) throw Malformed(Truncated);
         }
     }
 

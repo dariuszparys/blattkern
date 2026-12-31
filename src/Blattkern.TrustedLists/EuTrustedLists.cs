@@ -155,7 +155,7 @@ public sealed class EuTrustedLists
         var time = trust?.Time ?? options.Time ?? DateTimeOffset.UtcNow;
         // The check of the timestamp gave the time, but nobody can say anything about the signer.
         bool hasOwnTrust = options.UseSystemStore || (isTimestamp ? options.TimestampCertificates ?? options.TrustedCertificates : options.TrustedCertificates).Count > 0;
-        if (!hasOwnTrust && IsListMissing(time)) trust = null;
+        if (!hasOwnTrust && IsListMissing(isTimestamp ? signature.Timestamp?.Time ?? time : time)) trust = null;
         if (isTimestamp) return new EuSignatureCheck { Trust = trust };
         if (signature.Integrity != PdfSignatureIntegrity.Intact || signature.SignerCertificate is not { } signer)
             return new EuSignatureCheck
@@ -178,7 +178,8 @@ public sealed class EuTrustedLists
             List<ReadOnlyMemory<byte>> offered = [.. timestamp.Certificates, .. options.IntermediateCertificates];
             var missing = FindMissingList(service, offered, true, claimed, cancellationToken);
             if (missing is not null && trust?.Problem == PdfTrustProblem.NotValidAtTime && !hasOwnTrust) trust = null;
-            missing ??= FindRefusedTimestamp(service, offered, claimed, cancellationToken);
+            if (trust?.Timestamp is { Problem: PdfTrustProblem.NotValidAtTime } or { Status: PdfTrustStatus.NotChecked })
+                missing ??= FindRefusedTimestamp(service, offered, claimed, cancellationToken);
             if (missing is null) return new EuSignatureCheck { Trust = trust, Qualification = qualification };
             var earlier = CheckCertificate(signer, intermediates, claimed, cancellationToken);
             if (qualification.Status != EuQualificationStatus.NotChecked && (earlier.Status, earlier.Purpose, earlier.HasQualifiedDevice) !=
@@ -221,7 +222,7 @@ public sealed class EuTrustedLists
             var open = issuers.Where(listed => !isTimestamp || !IsClosed(listed.List, time)).ToList();
             if (open.Count == 0 && issuers.Count > 0) return Closed(new EuQualification { Time = time }, issuers[0].List);
             // If a service with a damaged certificate could be meant, the name alone does not tell.
-            if (open.Count > 0 && (damaged.Count == 0 || IsIssuedByAny(leaf, open, intermediates, cancellationToken))) return null;
+            if (open.Count > 0 && (damaged.Count == 0 || FindIssuer(leaf, open, intermediates, cancellationToken) is not null)) return null;
         }
         catch (Exception error) when (error is CryptographicException or AsnContentException)
         {
@@ -247,12 +248,12 @@ public sealed class EuTrustedLists
             using var leaf = X509CertificateLoader.LoadCertificate(certificate.Span);
             var active = FindIssuers([certificate, .. intermediates], leaf)
                 .Where(listed => listed.Service.IsTimestampService && !IsClosed(listed.List, time) && IsActiveAt(listed.Service, time)).ToList();
-            return leaf.NotBefore <= time && time <= leaf.NotAfter && IsIssuedByAny(leaf, active, intermediates, cancellationToken)
+            return leaf.NotBefore <= time && time <= leaf.NotAfter && FindIssuer(leaf, active, intermediates, cancellationToken) is { } issuer
                 ? new EuQualification
                 {
                     Time = time,
                     Problem = EuQualificationProblem.Unclear,
-                    List = active[0].List,
+                    List = issuer.List,
                     Message = "It is in the list, but its certificate is not trusted anymore."
                 }
                 : null;
@@ -260,8 +261,8 @@ public sealed class EuTrustedLists
         catch (Exception error) when (error is CryptographicException or AsnContentException) { return null; }
     }
 
-    private static bool IsIssuedByAny(X509Certificate2 leaf, List<ListedService> services, List<ReadOnlyMemory<byte>> intermediates, CancellationToken cancellationToken) =>
-        services.GroupBy(listed => listed.Identity.Key).Take(MaximumIssuers).Any(group => IsIssuer(leaf, group, intermediates, cancellationToken) == true);
+    private static ListedService? FindIssuer(X509Certificate2 leaf, List<ListedService> services, List<ReadOnlyMemory<byte>> intermediates, CancellationToken cancellationToken) =>
+        services.GroupBy(listed => listed.Identity.Key).Take(MaximumIssuers).FirstOrDefault(group => IsIssuer(leaf, group, intermediates, cancellationToken) == true)?.First();
 
     /// <summary>Finds out whether the lists show a certificate as qualified. This does not check whether it had expired or was revoked.</summary>
     /// <param name="certificate">The DER-encoded certificate of a signer.</param>
@@ -304,14 +305,14 @@ public sealed class EuTrustedLists
         // Another country's list does not replace the one of the issuer's own country.
         if (country is not null && open.All(match => match.List.Territory != country) && countries.TryGetValue(country, out var own) && !CanUse(Refresh(own)))
             return ExplainNoMatch(result, country);
-        // The closed list still counts for the time when the certificate was issued.
-        var issued = SelectAt(leaf.NotBefore);
-        matches = open;
         if (matches.Count == 0)
             return isUnclear
                 ? result with { Problem = EuQualificationProblem.Unclear, Message = "It is not clear whether a listed service issued the certificate, because this platform cannot check every possible issuer." }
                 : ExplainNoMatch(result, country);
 
+        // The closed list still counts for the time when the certificate was issued.
+        var issued = SelectAt(leaf.NotBefore);
+        matches = open;
         // Name a service that was in the list at this time.
         var listed = matches.FirstOrDefault(match => QualificationRules.StateAt(match.Service, time) is not null) ?? matches[0];
         var state = QualificationRules.StateAt(listed.Service, time);
@@ -421,7 +422,8 @@ public sealed class EuTrustedLists
         // Every listed service on the way counts, also a root above another one (TS 119 615, step PRO-4.3.4-03). So that this does not depend on the
         // document, the listed certificates count as intermediate ones.
         var issuers = FindIssuers([leaf.RawDataMemory, .. intermediates], leaf).Where(listed => !listed.Service.IsTimestampService).ToList();
-        intermediates = [.. intermediates, .. issuers.Select(listed => listed.Identity.Certificate)];
+        intermediates = [.. intermediates, .. issuers.Where(listed => !listed.Identity.Key.StartsWith(listed.Identity.Issuer + "\n", StringComparison.Ordinal))
+            .Select(listed => listed.Identity.Certificate)];
         var groups = issuers.GroupBy(listed => listed.Identity.Key).ToList();
         if (groups.Count > MaximumIssuers) isUnclear = true;
         foreach (var group in groups.Take(MaximumIssuers))
@@ -600,7 +602,7 @@ public sealed class EuTrustedLists
                 Territory = "EU",
                 Message = "The list of trusted lists is missing." + (unused.Count > 0 ? " Some files cannot be read." : "")
             });
-        documents = [.. documents.OrderBy(document => document.SequenceNumber ?? 0)];
+        documents = [.. documents.OrderBy(document => document.SequenceNumber ?? long.MaxValue)];
         IReadOnlyList<ReadOnlyMemory<byte>> signers = options.ListOfListsCertificates;
         var announcedBefore = new List<ReadOnlyMemory<byte>>();
         (TrustedListDocument Document, EuTrustedListInfo Info)? best = null;
@@ -634,9 +636,10 @@ public sealed class EuTrustedLists
                     continue;
                 }
                 info = info with { Status = EuTrustedListStatus.UnknownSigner, Message = "The list does not announce the certificate that signed it." };
+                unreadable = info;
             }
             failure = info;
-            if (IsGenuine(info)) unreadable = info;
+            if (IsGenuine(info) && info.SequenceNumber != best?.Info.SequenceNumber) unreadable = info;
             unused[document.File] = info.Message!;
         }
         if (best is not var (newest, result)) return (null, failure!);
@@ -672,7 +675,8 @@ public sealed class EuTrustedLists
             }
             // The newest genuine issue counts, also if it has expired or cannot be read. An older one could name a service that the newer one withdrew.
             bool isGenuine = IsGenuine(info);
-            bool isBetter = isGenuine != IsGenuine(known.Info) ? isGenuine : (info.SequenceNumber ?? 0) >= (known.Info.SequenceNumber ?? 0);
+            int order = (info.SequenceNumber ?? long.MaxValue).CompareTo(known.Info.SequenceNumber ?? long.MaxValue);
+            bool isBetter = isGenuine != IsGenuine(known.Info) ? isGenuine : order > 0 || (order == 0 && (canUse || known.Document is null));
             unused[isBetter ? known.File : file] = (isBetter ? known.Info : info).Message ?? "There is a newer issue of this list.";
             if (isBetter) best = candidate;
         }
@@ -700,7 +704,7 @@ public sealed class EuTrustedLists
         if (XmlSignatureVerifier.Verify(document.Xml, signers, out signer) is var (status, message)) info = info with { Status = status, Message = message };
         else if (document.Version != "6")
             info = info with { Status = EuTrustedListStatus.UnsupportedVersion, Message = $"The list uses version {document.Version} of the format. Only version 6 is supported." };
-        else if (document.IssueDate is null) info = info with { Status = EuTrustedListStatus.Unreadable, Message = "The list does not say when it was issued." };
+        else if (document.Problem is { } problem) info = info with { Status = EuTrustedListStatus.Unreadable, Message = problem };
         else if (document.NextUpdate < time) info = Expire(info);
         canUse = info.Status == EuTrustedListStatus.Verified || (info.Status == EuTrustedListStatus.Expired && options.AcceptExpiredLists);
         return info;

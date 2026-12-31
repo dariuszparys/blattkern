@@ -57,7 +57,8 @@ internal static class QualificationRules
     private static (Answer, HashSet<string>?) Check(CertificateFacts certificate, List<ServiceState> all, string service, string qualifier, int type,
         string[] contradictions)
     {
-        var states = all.Where(state => state.Purposes.Contains(service)).ToList();
+        // A withdrawn entry without a purpose counts for each one. Otherwise, a listed root above the service could decide alone.
+        var states = all.Where(state => state.Purposes.Contains(service) || (state.Status == "withdrawn" && state.Purposes.Count == 0)).ToList();
         if (states.Select(state => state.Status).Distinct(StringComparer.Ordinal).Count() > 1) return (Answer.Unclear, null);
         if (states.Count == 0 || states[0].Status == "withdrawn") return (Answer.No, null);
         if (states[0].Status != "granted" || ReadQualifiers(certificate, states) is not { } qualifiers) return (Answer.Unclear, null);

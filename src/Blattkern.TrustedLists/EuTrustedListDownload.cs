@@ -77,6 +77,14 @@ public sealed class EuTrustedListDownload
 
         // The saved files can hold what the new ones lack. If two issues have the same number, the later one here counts.
         lists = EuTrustedLists.Open([.. known, .. files], options, cancellationToken);
+        if (main is not null && lists.Lists.Count == 1 && EuTrustedLists.Open(known, options, cancellationToken) is { Lists.Count: > 1 } before)
+        {
+            // The new list cannot be used, for example because of a new version. Until the saved one expires, it still names the countries.
+            failures.Add(new EuTrustedListFailure("EU", location, lists.Lists[0].Message ?? "The list cannot be used."));
+            files.Clear();
+            main = null;
+            lists = before;
+        }
 
         var chosen = territories?.Select(EuTrustedLists.ToTerritory).ToHashSet();
         var wanted = lists.Lists.Skip(1).Where(list => chosen is null || chosen.Contains(list.Territory)).ToList();

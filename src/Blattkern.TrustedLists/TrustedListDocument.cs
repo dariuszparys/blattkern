@@ -54,6 +54,8 @@ internal sealed class TrustedListDocument
     internal long? SequenceNumber { get; private init; }
     internal DateTimeOffset? IssueDate { get; private init; }
     internal DateTimeOffset? NextUpdate { get; private init; }
+    /// <summary>What is wrong with the head of the list. This matters only after its signature was verified.</summary>
+    internal string? Problem { get; private init; }
     internal List<string> SchemeInformation { get; private init; } = [];
 
     /// <summary>Reads the head of a list. Throws <see cref="XmlException"/> or <see cref="FormatException"/>.</summary>
@@ -79,6 +81,14 @@ internal sealed class TrustedListDocument
         var root = xml.DocumentElement!;
         if (root.LocalName != "TrustServiceStatusList" || root.NamespaceURI != Tsl || Child(root, "SchemeInformation") is not { } scheme)
             throw new FormatException("The file is not a trusted list.");
+        string? problem = null;
+        long? sequence = long.TryParse(Text(scheme, "TSLSequenceNumber"), NumberStyles.None, CultureInfo.InvariantCulture, out long number) ? number : null;
+        if (sequence is null) problem = "The list has no valid sequence number.";
+        var issueDate = ReadDate(Text(scheme, "ListIssueDateTime"));
+        if (issueDate is null) problem = "The list does not say when it was issued.";
+        string? due = Child(scheme, "NextUpdate") is { } next ? Text(next, "dateTime") : null;
+        var nextUpdate = ReadDate(due);
+        if (due is not null && nextUpdate is null) problem = "The list has a wrong date for the next update.";
         return new TrustedListDocument
         {
             File = file,
@@ -86,11 +96,18 @@ internal sealed class TrustedListDocument
             Territory = Text(scheme, "SchemeTerritory") ?? "",
             IsListOfLists = Text(scheme, "TSLType")?.EndsWith("/EUlistofthelists", StringComparison.Ordinal) == true,
             Version = Text(scheme, "TSLVersionIdentifier") ?? "",
-            SequenceNumber = long.TryParse(Text(scheme, "TSLSequenceNumber"), NumberStyles.None, CultureInfo.InvariantCulture, out long number) ? number : null,
-            IssueDate = Text(scheme, "ListIssueDateTime") is { } issued ? ReadTime(issued) : null,
-            NextUpdate = Child(scheme, "NextUpdate") is { } next && Text(next, "dateTime") is { } due ? ReadTime(due) : null,
+            SequenceNumber = sequence,
+            IssueDate = issueDate,
+            NextUpdate = nextUpdate,
+            Problem = problem,
             SchemeInformation = Child(scheme, "SchemeInformationURI") is { } information ? [.. Children(information, "URI").Select(uri => uri.InnerText.Trim())] : []
         };
+
+        static DateTimeOffset? ReadDate(string? date)
+        {
+            try { return date is null ? null : ReadTime(date); }
+            catch (FormatException) { return null; }
+        }
     }
 
     internal List<ListPointer> ReadPointers()

@@ -391,6 +391,9 @@ early status unknown later	CERT_FOR_ESIG	QCERT_FOR_ESIG
 renewed authority	NA	NA
 below a listed service	NA	NA
 service taken over	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+service moved before the closing	NA	NA
+another authority with a listed name	NA	NA
+ended service without a purpose below a listed root	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 sealing service below a listed root	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 seal from a service below a listed root	QCERT_FOR_ESEAL	QCERT_FOR_ESEAL
 ended service below a listed root	NA	QCERT_FOR_ESIG_QSCD

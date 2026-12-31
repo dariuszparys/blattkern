@@ -79,7 +79,7 @@ internal static class TrustedListChecks
             foreach (string time in new[] { "2026-01-01T00:00:00+15:00", "0001-01-01T00:00:00+14:00", "2026-13-01T00:00:00Z", "", "+", "x+" })
             {
                 var wrong = Open([.. Without("XA.xml"), new("time", Encoding.UTF8.GetBytes(text.Replace(issued, time + "</ListIssueDateTime>")))]);
-                Require(wrong.Lists[1].Status == EuTrustedListStatus.Missing && wrong.UnusedFiles.ContainsKey("time"), $"time {time}");
+                Require(wrong.Lists[1].Status == EuTrustedListStatus.InvalidSignature, $"time {time}");
             }
             // Following a reference takes time, so a forged list must not have many.
             var references = new StringBuilder();
@@ -151,6 +151,8 @@ internal static class TrustedListChecks
                 // TS 119 612, clause 5.5.9.2.2.1: a rule about key usage needs the extension in the certificate.
                 ["usage missing"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, false),
                 // The standard does not cover a type that does not exist yet. DSS ignores it.
+                // The withdrawn service counts here, although the list does not say for what it was. DSS uses only the root above it.
+                ["ended service without a purpose below a listed root"] = (EuQualificationStatus.NotQualified, null, null),
                 ["unknown type"] = (EuQualificationStatus.NotQualified, null, null),
                 // DSS did not get the certificate in between.
                 ["below a listed service"] = (EuQualificationStatus.Qualified, EuCertificatePurpose.Signature, true)
@@ -188,7 +190,7 @@ internal static class TrustedListChecks
                          ("NotQualified+QCStatement stated 1", Unclear), ("unknown status", Unclear), ("two services", Unclear),
                          ("rule with nothing", Unclear), ("rule with empty policies", Unclear), ("rule with foreign policies", Unclear), ("rule with empty purposes", Unclear),
                          ("rule with no other criteria", Unclear), ("rule with empty usages", Unclear),
-                         ("withdrawn later", ServiceNotQualified), ("not listed", ServiceNotListed), ("early supervision ended", NotQualifiedWhenIssued)
+                         ("withdrawn later", ServiceNotQualified), ("not listed", ServiceNotListed), ("another authority with a listed name", ServiceNotListed), ("early supervision ended", NotQualifiedWhenIssued)
                      })
                 Require(Check(lists, name).Problem == problem, $"{name}: {Check(lists, name)}");
             Require(Check(lists, "QCWithQSCD+QCNoQSCD stated 1") is { Status: EuQualificationStatus.Qualified, HasQualifiedDevice: null }, "contradiction about the device");
@@ -362,6 +364,7 @@ internal static class TrustedListChecks
                 { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear, List.Territory: "XA", ServiceName: null }, "expired timestamping service");
             Require(Sign(lists, "timestamp-after-closing").Qualification is
                 { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XE" }, "timestamp from a list that was closed before");
+            Require(Sign(lists, "document-timestamp-before-closing") is { Trust.Status: PdfTrustStatus.Trusted, Qualification: null }, "document timestamp from a closed list");
             // Trust gives no answer either if the list of the signer's country is missing, unless the application trusts someone itself.
             var without = Open(Without("XA.xml"));
             Require(Sign(without, "qualified", at) is { Trust: null, Qualification.Problem: ListUnavailable } &&
@@ -389,11 +392,12 @@ internal static class TrustedListChecks
                 var chosen = Open(files);
                 Require(chosen.Lists[1] is { Status: EuTrustedListStatus.Verified, FileName: "XA.xml" } && chosen.UnusedFiles.Keys.Single() == "damaged", "damaged copy");
             }
-            // The newest issue counts, unless it cannot be read.
+            // The newest genuine issue counts.
             var next = Open([.. all, Read("XA-next.xml")]);
             Require(next.Lists[1].SequenceNumber == 8 && Check(next, "none stated 1").Problem == ServiceNotQualified && next.UnusedFiles.Keys.Single() == "XA.xml", "next issue");
             // A genuine issue that cannot be read could withdraw a service, so an older one does not replace it.
-            foreach (var (name, status) in new[] { ("XA-damaged.xml", EuTrustedListStatus.Unreadable), ("XA-version.xml", EuTrustedListStatus.UnsupportedVersion) })
+            foreach (var (name, status) in new[] { ("XA-damaged.xml", EuTrustedListStatus.Unreadable), ("XA-version.xml", EuTrustedListStatus.UnsupportedVersion),
+                         ("XA-date.xml", EuTrustedListStatus.Unreadable), ("XA-unnumbered.xml", EuTrustedListStatus.Unreadable) })
                 foreach (var files in new EuTrustedListFile[][] { [Read(name), .. all], [.. all, Read(name)] })
                 {
                     var broken = Open(files);
@@ -402,6 +406,11 @@ internal static class TrustedListChecks
                 }
             var future = Open([Read("EU-version.xml"), .. all]);
             Require(future.Lists.Single().Status == EuTrustedListStatus.UnsupportedVersion && future.UnusedFiles.ContainsKey("EU-next.xml"), "list of lists with a future version");
+            var unannounced = Open([Read("EU-unannounced.xml"), .. all]);
+            Require(unannounced.Lists.Single().Status == EuTrustedListStatus.UnknownSigner, "list of lists that does not announce its signer");
+            // Two versions of one issue. The one that can be used counts.
+            foreach (var files in new EuTrustedListFile[][] { [Read("XA-old-version.xml"), .. all], [.. all, Read("XA-old-version.xml")] })
+                Require(Open(files).Lists[1] is { Status: EuTrustedListStatus.Verified, FileName: "XA.xml" }, "one issue in two versions");
             // The name of a file does not matter.
             var sameName = Open([.. all, Read("XA-next.xml") with { Name = "XA.xml" }]);
             Require(sameName.Lists[1].SequenceNumber == 8 && sameName.UnusedFiles.Keys.Single() == "XA.xml", "two files with one name");
@@ -503,6 +512,9 @@ internal static class TrustedListChecks
             var proven = await EuTrustedListDownload.RunAsync(partly, ["XA"], options, start, [Read("EU.xml")]);
             Require(string.Join(' ', proven.Files.Select(file => file.Name)) == "EU-1.xml EU.xml XA.xml" && proven.Failures.Single().Territory == "EU" &&
                     Open(proven.Files).Lists[0].Status == EuTrustedListStatus.Verified && Open(copied.Files).Lists[0].Status == EuTrustedListStatus.Verified, "saved proof");
+            // The new list of lists has a version that this package does not support. Until it expires, the saved one still names the countries.
+            var saves = await EuTrustedListDownload.RunAsync(client, ["XA"], options, "https://example.invalid/EU-version.xml", [Read("EU-next.xml"), Read("EU.xml")]);
+            Require(saves.Files.Single().Name == "XA.xml" && saves.Failures.Single() is { Territory: "EU" } unsupported && unsupported.Message.Contains("version 7"), "future version");
             // The first issue arrives and can be used alone, but the second one is needed too.
             using var gap = new HttpClient(new ListServer(name => name is "EU-changed.xml" ? null : Load(name)));
             var bridged = await EuTrustedListDownload.RunAsync(gap, ["XA"], options, "https://example.invalid/EU-changed-again.xml",

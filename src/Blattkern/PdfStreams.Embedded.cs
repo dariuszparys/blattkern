@@ -6,12 +6,13 @@ namespace Blattkern;
 internal static partial class PdfStreams
 {
     internal static ReadOnlyMemory<byte> DecodeEmbedded(PdfIndirect obj, PdfSyntax syntax,
-        Func<PdfRef, PdfIndirect> resolve, Stream? destination = null)
+        Func<PdfRef, PdfIndirect> resolve, Stream? destination = null, bool allowMissingChecksum = false)
     {
         var encoding = InspectStream(obj, syntax, resolve, out var spec);
         if (spec.Filter is null or PdfNull or PdfArray { Items.Count: 0 } ||
             spec.Single is PdfName { Value: "FlateDecode" or "Fl" })
-            return Decode(syntax, SingleFilterEncoding(encoding, spec, resolve, 0, embedded: true), destination);
+            return Decode(syntax, SingleFilterEncoding(encoding, spec, resolve, 0, embedded: true) with
+                { AllowMissingChecksum = allowMissingChecksum }, destination);
 
         IReadOnlyList<PdfValue> filters = spec.Filter is PdfArray array ? array.Items : [spec.Filter];
         if (filters.Count > 8) throw Limit("Embedded stream filter chain is too long.");
@@ -42,7 +43,7 @@ internal static partial class PdfStreams
                 if (entry is not PdfName name) throw Malformed("Expected a PDF filter name.");
                 source = name.Value switch
                 {
-                    "FlateDecode" or "Fl" => new FlateFilter(source, syntax),
+                    "FlateDecode" or "Fl" => new FlateFilter(source, syntax, allowMissingChecksum),
                     "LZWDecode" or "LZW" => new LzwFilter(source, syntax,
                         settings is PdfDictionary options ? Integer(options, "EarlyChange", resolve, 1) : 1),
                     "ASCIIHexDecode" or "AHx" => new AsciiFilter(source, syntax, hex: true),
@@ -199,19 +200,24 @@ internal static partial class PdfStreams
         }
     }
 
-    private sealed class FlateFilter(Stream input, PdfSyntax syntax) : EmbeddedFilter(input, syntax)
+    private sealed class FlateFilter : EmbeddedFilter
     {
-        private readonly StrictZlibInput compressed = new(input);
+        private readonly MissingChecksum? checksum;
+        private readonly StrictZlibInput compressed;
         private ZLibStream? inflater;
         private bool ended;
+
+        public FlateFilter(Stream input, PdfSyntax syntax, bool allowMissingChecksum) : base(input, syntax)
+        {
+            checksum = allowMissingChecksum ? new MissingChecksum() : null;
+            compressed = new StrictZlibInput(input, checksum);
+        }
 
         protected override int DecodeChunk(Span<byte> buffer)
         {
             if (ended) return 0;
             inflater ??= new ZLibStream(compressed, CompressionMode.Decompress);
-            int count;
-            try { count = inflater.Read(buffer); }
-            catch (InvalidDataException) { throw Malformed("Invalid FlateDecode data."); }
+            int count = InflateChunk(inflater, buffer, checksum);
             if (count == 0)
             {
                 if (compressed.HasData()) throw Malformed("Unexpected bytes after the FlateDecode data.");
@@ -229,7 +235,7 @@ internal static partial class PdfStreams
 
     // A previous filter's output length is unknown. Withhold the final byte of each input
     // chunk for a separate read so the inflater cannot silently consume trailing bytes.
-    private sealed class StrictZlibInput(Stream input) : DecoderInput
+    private sealed class StrictZlibInput(Stream input, MissingChecksum? checksum) : DecoderInput
     {
         private readonly byte[] chunk = new byte[FilterChunkSize];
         private int offset, length;
@@ -245,7 +251,7 @@ internal static partial class PdfStreams
         public override int Read(Span<byte> buffer)
         {
             if (buffer.IsEmpty) return 0;
-            if (!HasData()) throw Malformed("Truncated FlateDecode data.");
+            if (!HasData()) return checksum?.Supply(buffer) ?? throw Malformed(Truncated);
             int remaining = length - offset;
             int count = Math.Min(remaining > 1 ? remaining - 1 : 1, buffer.Length);
             chunk.AsSpan(offset, count).CopyTo(buffer);

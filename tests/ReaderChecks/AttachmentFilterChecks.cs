@@ -37,6 +37,7 @@ internal static class AttachmentFilterChecks
         CheckError("[/AHx /Fl]", "789c6b60f80f000282018000>"u8.ToArray(), PdfErrorCode.MalformedPdf);
         // A zlib header that asks for a preset dictionary, which the runtime reports with a non-public exception type.
         CheckError("/FlateDecode", [0x78, 0x20, 0, 0, 0, 1, 0x03, 0], PdfErrorCode.MalformedPdf);
+        TestMissingChecksum();
         TestEarlyAsciiTerminator();
         TestFileSelection();
     }
@@ -56,6 +57,51 @@ internal static class AttachmentFilterChecks
         CheckError("[/Fl /AHx]", [.. valid, 0xff], PdfErrorCode.MalformedPdf);
         valid[^1] ^= 0xff;
         CheckError("[/Fl /AHx]", valid, PdfErrorCode.MalformedPdf);
+    }
+
+    // ZUGFeRD.PDF-csharp ends the invoice attachment after the last DEFLATE block, without the Adler-32 checksum.
+    private static void TestMissingChecksum()
+    {
+        var noise = new byte[20_000];
+        new Random(7).NextBytes(noise);
+        // The checksums of "A" (00 42 00 42) and of the second invoice (53 E1 07 53) repeat their first bytes at the end.
+        byte[][] contents = [[], [0x80, 0, 0xff], "A"u8.ToArray(), "<Invoice>104</Invoice>"u8.ToArray(), "<Invoice>1.356,60 EUR</Invoice>"u8.ToArray(), noise,
+            [.. noise, .. new byte[40_000], .. noise]];
+        foreach (var level in new[] { CompressionLevel.NoCompression, CompressionLevel.Fastest, CompressionLevel.SmallestSize })
+        foreach (var content in contents)
+        {
+            using var buffer = new MemoryStream();
+            using (var zlib = new ZLibStream(buffer, level, leaveOpen: true)) zlib.Write(content);
+            // The runtime writes nothing at all for empty data.
+            byte[] complete = content.Length == 0 ? [0x78, 0x9c, 3, 0, 0, 0, 0, 1] : buffer.ToArray();
+            byte[] missing = complete[..^4];
+            foreach (var (filters, armor) in new[] { ("/FlateDecode", false), ("[/AHx /Fl]", true) })
+            {
+                byte[] Encode(byte[] data) => armor ? Encoding.ASCII.GetBytes(Convert.ToHexString(data) + ">") : data;
+                CheckBytes(filters, Encode(complete), content);
+                CheckBytes(filters, Encode(missing), content);
+                // A partial or wrong checksum and data that stops before the end of the last block stay damage.
+                for (int kept = 1; kept < 4; kept++)
+                    CheckError(filters, Encode(complete[..^kept]), PdfErrorCode.MalformedPdf);
+                CheckError(filters, Encode([.. complete[..^1], (byte)(complete[^1] ^ 1)]), PdfErrorCode.MalformedPdf);
+                CheckError(filters, Encode([.. complete, 0]), PdfErrorCode.MalformedPdf);
+                for (int length = missing.Length - 1; length >= Math.Max(0, missing.Length - 40); length--)
+                    CheckTruncated(filters, Encode(missing[..length]), content);
+                for (int length = 0; length < missing.Length; length += Math.Max(1, missing.Length / 40))
+                    CheckTruncated(filters, Encode(missing[..length]), content);
+            }
+        }
+    }
+
+    private static void CheckTruncated(string filters, byte[] encoded, byte[] content)
+    {
+        CheckError(filters, encoded, PdfErrorCode.MalformedPdf);
+        // What was copied before the failure is a correct prefix, without bytes decoded from the supplied checksum.
+        using var document = Open(filters, encoded);
+        using var output = new MemoryStream();
+        Expect(PdfErrorCode.MalformedPdf, () => document.CopyAttachmentTo(document.ListAttachments().Single().Handle, output));
+        if (!content.AsSpan().StartsWith(output.ToArray()))
+            throw new InvalidDataException($"A truncated attachment with {filters} delivered wrong bytes.");
     }
 
     private static void TestLzw()

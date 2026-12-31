@@ -61,6 +61,7 @@ internal static class HostileInputChecks
         DeeplyNestedArrays();
         DeeplyNestedPageTree();
         DecompressionBombWithInvalidZlibHeader();
+        MissingZlibChecksum();
         UnterminatedHexStringAtTheEnd();
         UnfinishedNameAtTheEnd();
         ChainOfIndirectLengths();
@@ -118,6 +119,31 @@ internal static class HostileInputChecks
             "Invalid FlateDecode data", PayloadReads);
         Refuse(WithAttachment("/Filter /FlateDecode", bomb), PdfErrorCode.LimitExceeded, "size limit", PayloadReads);
         Refuse(File(bomb), PdfErrorCode.MalformedPdf, "Excess cross-reference stream data", "Open");
+    }
+
+    // Only an attachment may lack its Adler-32. Every other stream without it counts as cut off.
+    private static void MissingZlibChecksum()
+    {
+        static byte[] Table(int cut) => XrefStreamFile(
+            ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>", Page],
+            "/Size 5 /W [1 4 0] /Filter /FlateDecode", offsets => Compress(Rows(offsets))[..^cut]);
+        static byte[] Content(int cut)
+        {
+            byte[] content = Compress("q Q"u8.ToArray())[..^cut];
+            return Build([
+                "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+                Page.Replace("/Resources", "/Contents 4 0 R /Resources"),
+                $"<< /Filter /FlateDecode /Length {content.Length} >>\nstream\n{Encoding.Latin1.GetString(content)}\nendstream"]);
+        }
+
+        const string message = "Truncated FlateDecode data";
+        Accept(WithAttachment("/Filter /FlateDecode", Compress("invoice"u8.ToArray())[..^4]));
+        Accept(Table(0));
+        Refuse(Table(4), PdfErrorCode.MalformedPdf, message, "Open");
+        Accept(Content(0));
+        Refuse(Content(4), PdfErrorCode.MalformedPdf, message, "ReadPageEvidence", "InspectPdfA3Carrier");
+        Accept(ObjectStreamFile("[] >>"));
+        Refuse(ObjectStreamFile("[] >>", cut: 4), PdfErrorCode.MalformedPdf, message, "ListAttachments", "WriteWithAttachment");
     }
 
     // Issue 237: a loop that waits for '>' never sees the end of the data.
@@ -260,9 +286,9 @@ internal static class HostileInputChecks
         .. further ?? []]);
 
     // The name dictionary, object 6, is compressed in object stream 4. The value stays open: "<< /Extra " comes before it.
-    private static byte[] ObjectStreamFile(string value)
+    private static byte[] ObjectStreamFile(string value, int cut = 0)
     {
-        byte[] members = Compress(Encoding.Latin1.GetBytes($"6 0 << /Extra {value}"));
+        byte[] members = Compress(Encoding.Latin1.GetBytes($"6 0 << /Extra {value}"))[..^cut];
         return XrefStreamFile([
             "<< /Type /Catalog /Pages 2 0 R /Names 6 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>", Page,
             $"<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length {members.Length} >>\nstream\n" +

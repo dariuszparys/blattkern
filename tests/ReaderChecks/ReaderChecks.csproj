@@ -9,5 +9,6 @@
   <ItemGroup>
     <Compile Include="../WriterChecks/TestFontFile.cs" Link="TestFontFile.cs" />
     <ProjectReference Include="../../src/Blattkern/Blattkern.csproj" />
+    <ProjectReference Include="../../src/Blattkern.TrustedLists/Blattkern.TrustedLists.csproj" />
   </ItemGroup>
 </Project>

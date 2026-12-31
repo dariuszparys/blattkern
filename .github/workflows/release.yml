@@ -1,6 +1,6 @@
-# Publishes Blattkern to nuget.org and GitHub when a tag like v0.2.0 is pushed. The tag must match the version in
-# src/Blattkern/Blattkern.csproj. The pushed package is the one the package verification workflow packed on Windows
-# for that tag and verified on Windows, Linux and macOS.
+# Publishes Blattkern and Blattkern.TrustedLists to nuget.org and GitHub when a tag like v0.2.0 is pushed. The tag must
+# match the version in both project files. The pushed packages are the ones the package verification workflow packed on
+# Windows for that tag and verified on Windows, Linux and macOS.
 # Uses nuget.org Trusted Publishing: no API key is stored. Setup (once):
 #   - nuget.org: username menu > Trusted Publishing > policy for owner dariuszparys, repository blattkern,
 #     workflow file release.yml, environment release
@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       package: ${{ steps.package.outputs.metadata }}
+      trusted-lists: ${{ steps.package.outputs.lists }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -42,7 +43,14 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match the version $version in src/Blattkern/Blattkern.csproj"
             exit 1
           fi
+          lists=$(dotnet msbuild src/Blattkern.TrustedLists/Blattkern.TrustedLists.csproj -getProperty:Version,PackageReleaseNotes | jq -c '.Properties')
+          other=$(jq -er '.Version' <<< "$lists")
+          if [ "$other" != "$version" ]; then
+            echo "::error::Blattkern.TrustedLists has the version $other instead of $version"
+            exit 1
+          fi
           echo "metadata=$metadata" >> "$GITHUB_OUTPUT"
+          echo "lists=$lists" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: version
@@ -59,9 +67,14 @@ jobs:
         with:
           name: Blattkern-package
           path: packages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Blattkern.TrustedLists-package
+          path: trusted-lists-packages
       - name: Verify the package checksums
-        working-directory: packages
-        run: sha256sum -c SHA256SUMS
+        run: |
+          (cd packages && sha256sum -c SHA256SUMS)
+          (cd trusted-lists-packages && sha256sum -c SHA256SUMS)
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
@@ -70,13 +83,15 @@ jobs:
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
         with:
           user: ${{ secrets.NUGET_USER }}
-      # Pushes the .nupkg and the .snupkg next to it. A version already on nuget.org is skipped, so a rerun is safe.
+      # Pushes each .nupkg and the .snupkg next to it. A version already on nuget.org is skipped, so a rerun is safe.
+      # Blattkern comes first, because the other package needs it.
       - name: Push to nuget.org
-        run: >
-          dotnet nuget push "packages/*.nupkg"
-          --api-key "${{ steps.login.outputs.NUGET_API_KEY }}"
-          --source https://api.nuget.org/v3/index.json
-          --skip-duplicate
+        env:
+          API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          for directory in packages trusted-lists-packages; do
+            dotnet nuget push "$directory/*.nupkg" --api-key "$API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
 
   github-release:
     needs: [version, publish]
@@ -88,6 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE_NOTES: ${{ fromJSON(needs.version.outputs.package).PackageReleaseNotes }}
+          TRUSTED_LISTS_NOTES: ${{ fromJSON(needs.version.outputs.trusted-lists).PackageReleaseNotes }}
         run: |
           # A failed lookup must stop the job. Preserve published notes and any unpublished draft.
           draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
@@ -109,9 +125,12 @@ jobs:
             --title "Blattkern $version" "${flags[@]}" --generate-notes --notes-file - <<EOF
           $PACKAGE_NOTES
 
+          **Blattkern.TrustedLists:** $TRUSTED_LISTS_NOTES
+
           \`\`\`sh
           dotnet add package Blattkern --version $version
+          dotnet add package Blattkern.TrustedLists --version $version # only for the EU trusted lists
           \`\`\`
 
-          [API examples and supported inputs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/src/Blattkern/README.md) · [NuGet package](https://www.nuget.org/packages/Blattkern/$version)
+          [API examples and supported inputs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/src/Blattkern/README.md) · [NuGet package](https://www.nuget.org/packages/Blattkern/$version) · [NuGet package for the EU trusted lists](https://www.nuget.org/packages/Blattkern.TrustedLists/$version)
           EOF

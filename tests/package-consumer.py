@@ -123,7 +123,7 @@ def main():
                         help="the same for Blattkern.TrustedLists; packed from source by default")
     args = parser.parse_args()
     rid = host_rid()
-    output = (args.report_directory or ROOT / "artifacts/package-checks" / rid).resolve()
+    output = (args.report_directory or ROOT / "artifacts/package-checks" / (rid if args.framework == "net10.0" else f"{rid}-{args.framework}")).resolve()
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as temporary:
         work = Path(temporary).resolve()

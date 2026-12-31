@@ -6,7 +6,7 @@ Create searchable PDFs, attach the files behind a report and recover the origina
 
 ## Create a PDF/A-3b report with source data
 
-This .NET 10 console app draws a one-page test report, embeds the measurements as a CSV and generates the XMP metadata. It then reopens the PDF and compares the embedded CSV with the original file byte for byte.
+This console app draws a one-page test report, embeds the measurements as a CSV and generates the XMP metadata. It then reopens the PDF and compares the embedded CSV with the original file byte for byte.
 
 Run `dotnet add package Blattkern` in a new console project. Save [Lato-Regular.ttf](https://github.com/dariuszparys/blattkern/blob/main/fixtures/fonts/Lato-Regular.ttf), [flow.csv](https://github.com/dariuszparys/blattkern/blob/main/fixtures/report/flow.csv) and [sRGB-v2-magic.icc](https://github.com/dariuszparys/blattkern/blob/main/fixtures/report/sRGB-v2-magic.icc) in the project directory. Put this code in `Program.cs` and run `dotnet run` there. Choose a new output path for each run.
 
@@ -55,7 +55,7 @@ The example prints `True` when the CSV matches. Check PDF/A-3b conformance separ
 
 ## Create pages with searchable text
 
-`PdfDocumentBuilder` creates ordinary PDF 1.7 pages. It subsets TrueType fonts when permitted and compresses streams when doing so saves space. This .NET 10 console example takes the path to a static TrueType font as its first argument and writes `carrier.pdf` in the current directory. The repository includes an embeddable Lato Regular font at `fixtures/fonts/Lato-Regular.ttf`.
+`PdfDocumentBuilder` creates ordinary PDF 1.7 pages. It subsets TrueType fonts when permitted and compresses streams when doing so saves space. This console example takes the path to a static TrueType font as its first argument and writes `carrier.pdf` in the current directory. The repository includes an embeddable Lato Regular font at `fixtures/fonts/Lato-Regular.ttf`.
 
 ```csharp
 using System.IO;
@@ -79,7 +79,7 @@ The amount ends at 540 pt because measurement and drawing use the same glyph adv
 
 ### Jump to another page
 
-`LinkToPage` turns an area of a page into a link, for example from a chart to the page that prints its readings. Chrome follows these links, although it does not open attached files. This .NET 10 console example takes the path to a static TrueType font as its first argument.
+`LinkToPage` turns an area of a page into a link, for example from a chart to the page that prints its readings. Chrome follows these links, although it does not open attached files. This console example takes the path to a static TrueType font as its first argument.
 
 ```csharp
 using Blattkern;
@@ -197,7 +197,7 @@ The writer copies the input as the exact prefix of the output and appends one re
 
 ### Attach several files in one update
 
-`WriteWithAttachments` adds a set of files in a single revision. This .NET 10 console example attaches every CSV file in the `readings` directory to `carrier.pdf`.
+`WriteWithAttachments` adds a set of files in a single revision. This console example attaches every CSV file in the `readings` directory to `carrier.pdf`.
 
 ```csharp
 using Blattkern;
@@ -226,7 +226,7 @@ A PDF can hold at most 64 revisions, so adding dozens of files one at a time can
 
 ### Link files to the pages they explain
 
-Set `PageNumbers` on a request to record which pages show the results of a file. This .NET 10 console example adds two files to `report.pdf`, a validated PDF/A-3b report with at least three pages.
+Set `PageNumbers` on a request to record which pages show the results of a file. This console example adds two files to `report.pdf`, a validated PDF/A-3b report with at least three pages.
 
 ```csharp
 using Blattkern;
@@ -256,7 +256,7 @@ pdf.WriteWithAttachments(
 
 ### Link files to a single chart or table
 
-Set `Figures` when a page shows several results and each has its own data. This .NET 10 console example links two files to two charts on page 1 of `report.pdf`, a validated PDF/A-3b report.
+Set `Figures` when a page shows several results and each has its own data. This console example links two files to two charts on page 1 of `report.pdf`, a validated PDF/A-3b report.
 
 ```csharp
 using Blattkern;

@@ -280,7 +280,12 @@ internal sealed class TrustedListDocument
     private static DateTimeOffset ReadTime(string value)
     {
         bool hasOffset = value.EndsWith('Z') || (value.Length > 6 && value[^6] is '+' or '-' && value[^3] == ':');
-        try { return XmlConvert.ToDateTimeOffset(hasOffset ? value : value + "Z"); }
+        if (!hasOffset) value += "Z";
+        // XML Schema has 24:00:00 for the end of a day. .NET 11 reads it, .NET 10 refuses it.
+        bool endOfDay = value.IndexOf("T24:00:00", StringComparison.Ordinal) == 10 && value[19] != '.';
+        if (endOfDay) value = value.Replace("T24:", "T00:", StringComparison.Ordinal);
+        else if (value.StartsWith("24:", StringComparison.Ordinal)) throw new FormatException("A time has no date.");
+        try { return XmlConvert.ToDateTimeOffset(value).AddDays(endOfDay ? 1 : 0); }
         catch (ArgumentOutOfRangeException error) { throw new FormatException("A time is out of range.", error); }
     }
 

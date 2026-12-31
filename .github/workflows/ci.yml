@@ -159,6 +159,7 @@ jobs:
         env:
           DOTNET_ROLL_FORWARD: LatestMajor
         run: |
+          dotnet --list-runtimes | grep -F 'Microsoft.NETCore.App 11.'
           dotnet tests/ReaderChecks/bin/Release/net10.0/ReaderChecks.dll fixtures
           dotnet tests/WriterChecks/bin/Release/net10.0/WriterChecks.dll fixtures
           dotnet tests/CorpusChecks/bin/Release/net10.0/CorpusChecks.dll fixtures/corpus
@@ -187,7 +188,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-version: ${{ env.FRAMEWORK == 'net11.0' && env.DOTNET_11_VERSION || env.DOTNET_VERSION }}
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
       - name: Install Linux AOT and PDF inspection tools
@@ -224,18 +225,6 @@ jobs:
           path: artifacts/consumer/report.json
           if-no-files-found: error
 
-  # Applications on .NET 11 use the same net10.0 assembly from the package.
-  consumer-linux-net11:
-    name: Package consumer (linux-x64, .NET 11)
-    needs: [build-windows, build-linux]
-    if: *run-consumers
-    runs-on: ubuntu-24.04
-    env:
-      CONSUMER: linux-x64-net11.0
-      DOTNET_VERSION: '11.0.101'
-      FRAMEWORK: net11.0
-    steps: *consumer-steps
-
   consumer-macos:
     name: Package consumer (osx-arm64)
     needs: [build-windows, build-linux]
@@ -254,9 +243,46 @@ jobs:
       CONSUMER: win-x64
     steps: *consumer-steps
 
+  # Applications on .NET 11 use the same net10.0 assemblies from the packages. Main's ruleset doesn't require these jobs.
+  consumer-linux-net11:
+    name: Package consumer (linux-x64, .NET 11)
+    needs: [build-windows, build-linux]
+    if: *run-consumers
+    runs-on: ubuntu-24.04
+    env:
+      CONSUMER: linux-x64-net11.0
+      FRAMEWORK: net11.0
+    steps: *consumer-steps
+
+  consumer-macos-net11:
+    name: Package consumer (osx-arm64, .NET 11)
+    needs: [build-windows, build-linux]
+    if: *run-consumers
+    runs-on: macos-15
+    env:
+      CONSUMER: osx-arm64-net11.0
+      FRAMEWORK: net11.0
+    steps: *consumer-steps
+
+  consumer-windows-net11:
+    name: Package consumer (win-x64, .NET 11)
+    needs: [build-windows, build-linux]
+    if: *run-consumers
+    runs-on: windows-2025
+    env:
+      CONSUMER: win-x64-net11.0
+      FRAMEWORK: net11.0
+    steps: *consumer-steps
+
   compare:
     name: Compare fresh pages and PDF/A reports across all consumers
-    needs: [consumer-linux, consumer-linux-net11, consumer-macos, consumer-windows]
+    needs:
+      - consumer-linux
+      - consumer-linux-net11
+      - consumer-macos
+      - consumer-macos-net11
+      - consumer-windows
+      - consumer-windows-net11
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

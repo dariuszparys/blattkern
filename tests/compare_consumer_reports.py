@@ -7,12 +7,8 @@ import sys
 
 
 # The RID and the major .NET version that each consumer must report.
-CONSUMERS = {
-    "linux-x64": ("linux-x64", 10),
-    "linux-x64-net11.0": ("linux-x64", 11),
-    "osx-arm64": ("osx-arm64", 10),
-    "win-x64": ("win-x64", 10),
-}
+CONSUMERS = {f"{rid}{suffix}": (rid, version)
+             for rid in ("linux-x64", "osx-arm64", "win-x64") for suffix, version in (("", 10), ("-net11.0", 11))}
 CULTURES = {"jit": "en-US", "native-aot": "de-DE"}
 FONT_SHA256 = "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251"
 REPORT_INPUTS = {

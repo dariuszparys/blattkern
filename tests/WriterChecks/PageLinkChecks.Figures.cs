@@ -74,7 +74,8 @@ internal static partial class PageLinkChecks
                      (0, new PdfPageBounds(5, 10, 35, 50), "10 20 40 60"), (90, new PdfPageBounds(10, 55, 50, 85), "10 20 40 60"),
                      (-180, new PdfPageBounds(55, 130, 85, 170), "10 20 40 60"), (270, new PdfPageBounds(130, 5, 170, 35), "10 20 40 60"),
                      (0, new PdfPageBounds(0, 0, 90, 180), "5 10 95 190"), (90, new PdfPageBounds(0, 0, 180, 90), "5 10 95 190"),
-                     (0, new PdfPageBounds(0.1234564, -0.0000001, 90.0000004, 0.5), "5.123456 10 95 10.5")
+                     (0, new PdfPageBounds(0.1234564, -0.0000001, 90.0000004, 0.5), "5.123456 10 95 10.5"),
+                     (0, new PdfPageBounds(0.2000045, 0.2000065, 90, 0.5), "5.200004 10.200006 95 10.5") // .NET 11 rounds these up.
                  })
         {
             string boxes = $"/MediaBox [0 0 100 200] /CropBox [5 11 0 R 95 190] /Rotate {rotation}";

@@ -30,7 +30,7 @@ The same processes now run the [flow report example](../../examples/FlowReport/R
 
 Add `--offline` to the package-consumer command to reproduce CI's network isolation during PDF generation. Linux uses `unshare --net` with root or noninteractive sudo. macOS uses `sandbox-exec`. Windows needs PowerShell 7 (`pwsh`), an elevated shell and enabled firewall profiles for the temporary per-executable outbound rules.
 
-The workflow uploads one `consumer-<rid>/report.json` artifact per platform, and `consumer-linux-x64-net11.0` from consumers built for .NET 11. Download all four artifacts into separate directories under a common parent, then run the comparison from the repository root. It requires the same package and pinned inputs in all eight offline results. The fresh PDF, final report, extracted XMP, one-update report and pump report must each have one common digest across the eight runs. [Package verification workflow](../../.github/workflows/ci.yml)
+The workflow uploads one `consumer-<rid>/report.json` artifact per platform, and a `consumer-<rid>-net11.0` one from consumers built for .NET 11. Download all six artifacts into separate directories under a common parent, then run the comparison from the repository root. It requires the same package and pinned inputs in all twelve offline results. The fresh PDF, final report, extracted XMP, one-update report and pump report must each have one common digest across the twelve runs. [Package verification workflow](../../.github/workflows/ci.yml)
 
 ```sh
 python3 tests/compare_consumer_reports.py artifacts/reports

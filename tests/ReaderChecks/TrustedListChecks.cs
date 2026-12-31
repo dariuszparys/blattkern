@@ -76,10 +76,15 @@ internal static class TrustedListChecks
             const string issued = "2026-11-01T00:00:00Z</ListIssueDateTime>";
             Require(Open([.. Without("XA.xml"), new("local", Encoding.UTF8.GetBytes(text.Replace(issued, issued.Replace("Z<", "<"))))]).Lists[1].IssueDate ==
                     new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), "time without an offset");
-            foreach (string time in new[] { "2026-01-01T00:00:00+15:00", "0001-01-01T00:00:00+14:00", "2026-13-01T00:00:00Z", "", "+", "x+" })
+            // The end of a day is the start of the next one, on every .NET version.
+            foreach (string time in new[] { "2026-10-31T24:00:00Z", "2026-10-31T24:00:00", "2026-10-31T24:00:00+00:00" })
+                Require(Open([.. Without("XA.xml"), new("midnight", Encoding.UTF8.GetBytes(text.Replace(issued, time + "</ListIssueDateTime>")))]).Lists[1].IssueDate ==
+                        new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), $"time {time}");
+            foreach (string time in new[] { "2026-01-01T00:00:00+15:00", "0001-01-01T00:00:00+14:00", "2026-13-01T00:00:00Z", "", "+", "x+",
+                         "9999-12-31T24:00:00Z", "2026-10-31T24:00:01Z", "24:00:00" })
             {
                 var wrong = Open([.. Without("XA.xml"), new("time", Encoding.UTF8.GetBytes(text.Replace(issued, time + "</ListIssueDateTime>")))]);
-                Require(wrong.Lists[1].Status == EuTrustedListStatus.InvalidSignature, $"time {time}");
+                Require(wrong.Lists[1] is { Status: EuTrustedListStatus.InvalidSignature, IssueDate: null }, $"time {time}");
             }
             // Following a reference takes time, so a forged list must not have many.
             var references = new StringBuilder();

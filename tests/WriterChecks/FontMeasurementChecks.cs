@@ -134,6 +134,10 @@ internal static partial class FontMeasurementChecks
             Check((decimal)Math.Round(document.MeasureText(ties, tenths / 10.0, "").Ascent * 1e6) / 1_000_000 == expected,
                 $"Ascent at {tenths / 10m} points.");
         }
+        var drawing = new PdfDocumentBuilder();
+        drawing.AddPage(100, 100).DrawText(drawing.RegisterFont(lato), 2.675, "A", 10, 10);
+        using var drawn = PdfDocument.Open(drawing.Finish());
+        Check(drawn.ReadPageEvidence().Single().Glyphs.Single().PointSize == 2.68, "A glyph's size must round alike.");
         foreach (var (value, digits, expected) in new[]
                  {
                      (310.0864505, 6, 310.08645), (-310.0864505, 6, -310.08645), (785.5670945, 6, 785.567094),

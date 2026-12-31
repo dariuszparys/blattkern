@@ -10,7 +10,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BASELINE_SHA256 = "185d1411e3e190923ef2b207aad12bf8ef067816be7099af6da0c8edca7d2420"
+BASELINE_SHA256 = "b7b9d631a4a997a10851bdc23fc754fa42974270835fc9c98e82934ec75114db"
 
 
 def published_package():

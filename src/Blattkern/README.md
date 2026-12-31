@@ -1,6 +1,6 @@
 # Blattkern
 
-Create searchable PDFs, attach the files behind a report and recover the original data. Blattkern can also read glyph positions, inspect an existing PDF for archival use and generate PDF/A-3b metadata. It uses only the .NET 10 runtime libraries and supports trimming and Native AOT.
+Create searchable PDFs, attach the files behind a report and recover the original data. Blattkern can also read glyph positions, inspect an existing PDF for archival use and generate PDF/A-3b metadata. It works on .NET 10 and .NET 11, uses only the .NET runtime libraries and supports trimming and Native AOT.
 
 [Repository](https://github.com/dariuszparys/blattkern) · [Technical specification](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md) · [Release notes](https://github.com/dariuszparys/blattkern/releases)
 
@@ -558,7 +558,7 @@ During 0.x, patch releases preserve the contracts below. A deliberate break requ
 - **Errors and limits.** Use the error code or text error reason for control flow. Names, numeric values and meanings are stable. Diagnostic wording can change. Documented resource ceilings and defaults apply independently. Lowering a ceiling or changing a default is a breaking change. Fixing a check that failed to enforce a documented limit can cause an input to return `LimitExceeded`.
 - **CLI.** The [command forms, JSON fields and exit codes](https://github.com/dariuszparys/blattkern#list-and-extract-attachments) are stable. Listing preserves attachment order, zero-based indices, field types and nulls. Ignore unknown fields and JSON formatting. Extraction writes raw bytes to stdout. Diagnostics go to stderr.
 - **PDF results.** New readers retain support for earlier writer output. Attachment identity, decoded bytes and page evidence matter. Handles belong to an open document and indices can change after an update. A fix can correct a glyph position or refuse an invalid archival update while leaving ordinary reading available. Check both the header and findings before an archival update.
-- **Determinism.** Given the same inputs, options and drawing calls, one package version produces identical bytes across supported JIT and Native AOT hosts. New versions may change encoding, compression or object layout. An incremental update still preserves the exact input prefix.
+- **Determinism.** Given the same inputs, options and drawing calls, one package version produces identical bytes across supported JIT and Native AOT hosts, on .NET 10 and .NET 11. New versions may change encoding, compression or object layout. An incremental update still preserves the exact input prefix.
 
 [How the previous release is tested](https://github.com/dariuszparys/blattkern/blob/main/docs/TECHNICAL-SPEC.md#previous-release-compatibility)
 

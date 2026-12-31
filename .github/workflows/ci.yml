@@ -28,6 +28,7 @@ defaults:
 
 env:
   DOTNET_VERSION: '10.0.403'
+  DOTNET_11_VERSION: '11.0.101'
 
 jobs:
   changes:
@@ -148,6 +149,21 @@ jobs:
           name: Blattkern.TrustedLists-package
           path: artifacts/trusted-lists-package/
           if-no-files-found: error
+      # Last, because without a global.json every later dotnet command uses the newest SDK.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_11_VERSION }}
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+      - name: Run the .NET 10 builds of the library and its checks on .NET 11
+        env:
+          DOTNET_ROLL_FORWARD: LatestMajor
+        run: |
+          dotnet tests/ReaderChecks/bin/Release/net10.0/ReaderChecks.dll fixtures
+          dotnet tests/WriterChecks/bin/Release/net10.0/WriterChecks.dll fixtures
+          dotnet tests/CorpusChecks/bin/Release/net10.0/CorpusChecks.dll fixtures/corpus
+          "$PYTHON" tests/smoke.py "$CLI"
+          "$PYTHON" tests/writer_bounds.py "$CLI"
 
   build-linux:
     name: Build and test (linux-x64)
@@ -166,7 +182,7 @@ jobs:
     if: &run-consumers ${{ !cancelled() && needs.build-windows.result == 'success' && needs.build-linux.result == 'success' }}
     runs-on: ubuntu-24.04
     env:
-      RID: linux-x64
+      CONSUMER: linux-x64
     steps: &consumer-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -200,13 +216,25 @@ jobs:
         env:
           CHECK_WRITER_LAYOUTS: ${{ runner.os == 'Linux' && '1' || '0' }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
-        run: '"$PYTHON" tests/package-consumer.py --offline artifacts/consumer artifacts/package artifacts/trusted-lists-package'
+        run: '"$PYTHON" tests/package-consumer.py --offline --framework "${FRAMEWORK:-net10.0}" artifacts/consumer artifacts/package artifacts/trusted-lists-package'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success() || (failure() && hashFiles('artifacts/consumer/report.json') != '')
         with:
-          name: consumer-${{ env.RID }}
+          name: consumer-${{ env.CONSUMER }}
           path: artifacts/consumer/report.json
           if-no-files-found: error
+
+  # Applications on .NET 11 use the same net10.0 assembly from the package.
+  consumer-linux-net11:
+    name: Package consumer (linux-x64, .NET 11)
+    needs: [build-windows, build-linux]
+    if: *run-consumers
+    runs-on: ubuntu-24.04
+    env:
+      CONSUMER: linux-x64-net11.0
+      DOTNET_VERSION: '11.0.101'
+      FRAMEWORK: net11.0
+    steps: *consumer-steps
 
   consumer-macos:
     name: Package consumer (osx-arm64)
@@ -214,7 +242,7 @@ jobs:
     if: *run-consumers
     runs-on: macos-15
     env:
-      RID: osx-arm64
+      CONSUMER: osx-arm64
     steps: *consumer-steps
 
   consumer-windows:
@@ -223,12 +251,12 @@ jobs:
     if: *run-consumers
     runs-on: windows-2025
     env:
-      RID: win-x64
+      CONSUMER: win-x64
     steps: *consumer-steps
 
   compare:
-    name: Compare fresh pages and PDF/A reports across six consumers
-    needs: [consumer-linux, consumer-macos, consumer-windows]
+    name: Compare fresh pages and PDF/A reports across all consumers
+    needs: [consumer-linux, consumer-linux-net11, consumer-macos, consumer-windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

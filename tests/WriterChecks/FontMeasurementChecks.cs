@@ -120,6 +120,26 @@ internal static partial class FontMeasurementChecks
         Metrics(document.MeasureText(font, 1, ""), 0, 0.007812, -0.023438);
         Metrics(document.MeasureText(font, 14_400, new string('A', 4096)), 57599.970509, 112.5, -337.5);
         Metrics(document.MeasureText(font, 14_400, new string('i', 4096)), 172800.029491, 112.5, -337.5);
+
+        // Every .NET version gives the same result for a tie in the seventh decimal place. .NET 11 rounds and converts
+        // doubles differently, which would change the bytes of a document.
+        var ties = document.RegisterFont(Edit(lato, bytes =>
+        {
+            Put16(bytes, Table(bytes, "head") + 18, 2048);
+            Put16(bytes, Table(bytes, "hhea") + 4, 32);
+        }));
+        for (int tenths = 81; tenths < 200; tenths += 2)
+        {
+            decimal expected = decimal.Round(32m * tenths / 10 / 2048, 6, MidpointRounding.ToEven);
+            Check((decimal)Math.Round(document.MeasureText(ties, tenths / 10.0, "").Ascent * 1e6) / 1_000_000 == expected,
+                $"Ascent at {tenths / 10m} points.");
+        }
+        foreach (var (value, digits, expected) in new[]
+                 {
+                     (310.0864505, 6, 310.08645), (-310.0864505, 6, -310.08645), (785.5670945, 6, 785.567094),
+                     (181.9671875, 6, 181.967188), (2.675, 2, 2.68), (12.345, 2, 12.34), (1e300, 6, 1e300),
+                 })
+            Check(PdfRounding.Round(value, digits).Equals(expected), $"{value:R} rounded to {digits} places.");
     }
 
     private static void CheckRegistrationErrors(byte[] lato)

@@ -10,7 +10,7 @@
     <!-- The same version as Blattkern. Both are released with one tag. -->
     <Version>0.12.0</Version>
     <PackageReleaseNotes>First release. EuTrustedListDownload downloads the EU trusted lists, and EuTrustedLists.Open verifies them, also from saved files without a network. CheckSignature tells whether a signer's certificate is trusted and whether it is qualified for signatures or seals, and names the list and its issue date. A missing, expired or damaged list gives an explicit reason and does not affect other countries. The package contains the certificates that the Official Journal of the EU published for the list of trusted lists in 2026, and an application can replace them.</PackageReleaseNotes>
-    <Description>Recognizes qualified electronic signatures and seals in PDFs with the EU trusted lists. Works with Blattkern, online or with saved lists, and supports trimming and Native AOT.</Description>
+    <Description>Recognizes qualified electronic signatures and seals in PDFs with the EU trusted lists. Works with Blattkern on .NET 10 and .NET 11, online or with saved lists, and supports trimming and Native AOT.</Description>
     <PackageId>Blattkern.TrustedLists</PackageId>
     <Authors>Dariusz Parys</Authors>
     <Copyright>Copyright (c) 2026 Dariusz Parys</Copyright>

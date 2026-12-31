@@ -115,6 +115,8 @@ def write_restore_config(work, feed, trusted_lists_feed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="Deny network access during page and report generation")
+    parser.add_argument("--framework", choices=("net10.0", "net11.0"), default="net10.0",
+                        help="target framework of the consumers; the installed SDK must support it")
     parser.add_argument("report_directory", nargs="?", type=Path)
     parser.add_argument("package", nargs="?", type=Path, help=".nupkg file or directory containing one package")
     parser.add_argument("trusted_lists_package", nargs="?", type=Path,
@@ -151,9 +153,9 @@ def main():
         shutil.copy2(ROOT / "tests/WriterChecks/TextDrawingFixture.cs", consumer)
         shutil.copy2(ROOT / "examples/FlowReport/FlowReport.cs", consumer)
         shutil.copy2(ROOT / "examples/PumpReport/PumpReport.cs", consumer)
-        project = ET.fromstring("""<Project Sdk="Microsoft.NET.Sdk">
+        project = ET.fromstring(f"""<Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
-            <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
+            <OutputType>Exe</OutputType><TargetFramework>{args.framework}</TargetFramework>
             <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
             <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
             <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>

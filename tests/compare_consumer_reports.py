@@ -1,4 +1,4 @@
-"""Verify identical fresh pages and archival reports across all six packed consumers."""
+"""Verify identical fresh pages and archival reports across all packed consumers, on .NET 10 and .NET 11."""
 import argparse
 import json
 from pathlib import Path
@@ -6,7 +6,13 @@ import re
 import sys
 
 
-RIDS = ("linux-x64", "osx-arm64", "win-x64")
+# The RID and the major .NET version that each consumer must report.
+CONSUMERS = {
+    "linux-x64": ("linux-x64", 10),
+    "linux-x64-net11.0": ("linux-x64", 11),
+    "osx-arm64": ("osx-arm64", 10),
+    "win-x64": ("win-x64", 10),
+}
 CULTURES = {"jit": "en-US", "native-aot": "de-DE"}
 FONT_SHA256 = "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251"
 REPORT_INPUTS = {
@@ -25,25 +31,24 @@ def sha256(value, field):
     return value.lower()
 
 
-def results(report, field):
-    rid = report["rid"]
+def results(report, field, name, version):
     modes = report.get(field)
     if not isinstance(modes, dict) or modes.keys() != CULTURES.keys():
-        raise ValueError(f"{rid} {field} must contain exactly {', '.join(CULTURES)}")
+        raise ValueError(f"{name} {field} must contain exactly {', '.join(CULTURES)}")
     for mode, culture in CULTURES.items():
         result = modes[mode]
         if not isinstance(result, dict):
-            raise ValueError(f"{rid} {mode} {field} must contain a result object")
+            raise ValueError(f"{name} {mode} {field} must contain a result object")
         if result.get("culture") != culture or result.get("uiCulture") != culture:
-            raise ValueError(f"{rid} {mode} {field} requires culture and uiCulture {culture}, "
+            raise ValueError(f"{name} {mode} {field} requires culture and uiCulture {culture}, "
                              f"got {result.get('culture')!r} and {result.get('uiCulture')!r}")
-        if not re.fullmatch(r"\.NET \d+\.\d+\.\d+.*", str(result.get("runtime"))):
-            raise ValueError(f"{rid} {mode} {field} lacks a .NET runtime version")
+        if not re.fullmatch(rf"\.NET {version}\.\d+\.\d+.*", str(result.get("runtime"))):
+            raise ValueError(f"{name} {mode} {field} requires a .NET {version} runtime version, got {result.get('runtime')!r}")
     return modes
 
 
 def compare_reports(root):
-    expected = {f"consumer-{rid}" for rid in RIDS}
+    expected = {f"consumer-{name}" for name in CONSUMERS}
     actual = {path.name for path in root.glob("consumer-*")}
     if actual != expected:
         raise ValueError(f"Consumer artifacts in {root}: missing {sorted(expected - actual)}, "
@@ -55,8 +60,8 @@ def compare_reports(root):
     packets = set()
     complete_reports = set()
     page_reports = set()
-    for rid in RIDS:
-        path = root / f"consumer-{rid}" / "report.json"
+    for name, (rid, version) in CONSUMERS.items():
+        path = root / f"consumer-{name}" / "report.json"
         try:
             report = json.loads(path.read_text(encoding="utf-8"))
         except ValueError as error:
@@ -64,27 +69,27 @@ def compare_reports(root):
         if not isinstance(report, dict) or report.get("rid") != rid:
             raise ValueError(f"{path} must report RID {rid}")
         package, trusted_lists = report.get("package"), report.get("trustedListsPackage")
-        for name in (package, trusted_lists):
-            if not isinstance(name, str) or not name.endswith(".nupkg"):
-                raise ValueError(f"{rid} has an invalid package name: {name!r}")
-        packages[rid] = (package, sha256(report.get("packageSha256"), f"{rid} packageSha256"),
-                         trusted_lists, sha256(report.get("trustedListsPackageSha256"), f"{rid} trustedListsPackageSha256"))
-        font = sha256(report.get("fontSha256"), f"{rid} fontSha256")
+        for file in (package, trusted_lists):
+            if not isinstance(file, str) or not file.endswith(".nupkg"):
+                raise ValueError(f"{name} has an invalid package name: {file!r}")
+        packages[name] = (package, sha256(report.get("packageSha256"), f"{name} packageSha256"),
+                          trusted_lists, sha256(report.get("trustedListsPackageSha256"), f"{name} trustedListsPackageSha256"))
+        font = sha256(report.get("fontSha256"), f"{name} fontSha256")
         if font != FONT_SHA256:
-            raise ValueError(f"{rid} fontSha256 {font} differs from pinned Lato {FONT_SHA256}")
+            raise ValueError(f"{name} fontSha256 {font} differs from pinned Lato {FONT_SHA256}")
         if report.get("offlineGeneration") is not True:
-            raise ValueError(f"{rid} must report offlineGeneration as true")
+            raise ValueError(f"{name} must report offlineGeneration as true")
         if report.get("reportInputSha256") != REPORT_INPUTS:
-            raise ValueError(f"{rid} reportInputSha256 differs from the pinned report inputs")
-        modes = results(report, "freshPdf")
-        reports = results(report, "flowReport")
+            raise ValueError(f"{name} reportInputSha256 differs from the pinned report inputs")
+        modes = results(report, "freshPdf", name, version)
+        reports = results(report, "flowReport", name, version)
         for mode, culture in CULTURES.items():
-            digest = sha256(modes[mode].get("sha256"), f"{rid} {mode} fresh PDF")
-            archive = sha256(reports[mode].get("sha256"), f"{rid} {mode} flow report")
-            packet = sha256(reports[mode].get("xmpSha256"), f"{rid} {mode} flow report XMP")
-            complete = sha256(reports[mode].get("completeSha256"), f"{rid} {mode} complete report")
-            pump = sha256(reports[mode].get("pumpSha256"), f"{rid} {mode} pump report")
-            print(f"{rid} {mode} {culture} {digest} report {archive} XMP {packet} complete {complete} pump {pump}", flush=True)
+            digest = sha256(modes[mode].get("sha256"), f"{name} {mode} fresh PDF")
+            archive = sha256(reports[mode].get("sha256"), f"{name} {mode} flow report")
+            packet = sha256(reports[mode].get("xmpSha256"), f"{name} {mode} flow report XMP")
+            complete = sha256(reports[mode].get("completeSha256"), f"{name} {mode} complete report")
+            pump = sha256(reports[mode].get("pumpSha256"), f"{name} {mode} pump report")
+            print(f"{name} {mode} {culture} {digest} report {archive} XMP {packet} complete {complete} pump {pump}", flush=True)
             outputs.add(digest)
             archives.add(archive)
             packets.add(packet)
@@ -93,9 +98,9 @@ def compare_reports(root):
     if len(set(packages.values())) != 1:
         raise ValueError(f"Consumer packages differ: {packages}")
     if len(outputs) != 1:
-        raise ValueError("Fresh PDF digests differ across consumers. See the six digests above.")
+        raise ValueError("Fresh PDF digests differ across consumers. See the digests above.")
     if len(archives) != 1 or len(packets) != 1 or len(complete_reports) != 1 or len(page_reports) != 1:
-        raise ValueError("Report PDF or XMP digests differ across consumers. See the six results above.")
+        raise ValueError("Report PDF or XMP digests differ across consumers. See the results above.")
 
 
 if __name__ == "__main__":

@@ -37,7 +37,7 @@ public sealed class PdfDocumentBuilder
     public PdfTextMetrics MeasureText(PdfFontHandle font, double pointSize, string text)
     {
         double size = ValidateTextArguments(font, pointSize, text);
-        return font.Measure((decimal)size, text);
+        return font.Measure(PdfRounding.ToDecimal(size), text);
     }
 
     internal double ValidateTextArguments(PdfFontHandle font, double pointSize, string text)
@@ -92,7 +92,7 @@ public sealed class PdfDocumentBuilder
         if (!double.IsFinite(value) || Math.Abs(value) > 14400)
             throw new ArgumentOutOfRangeException(parameter, value, "Geometry must be finite and at most 14,400 points in magnitude.");
 
-        double rounded = Math.Round(value, 6, MidpointRounding.ToEven);
+        double rounded = PdfRounding.Round(value, 6);
         if (rounded < minimum)
             throw new ArgumentOutOfRangeException(parameter, value, $"The rounded value must be at least {minimum} points.");
         return rounded == 0 ? 0 : rounded;

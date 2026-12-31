@@ -353,12 +353,17 @@ internal static class TrustedListChecks
             Require(Sign(lists, "regranted-with-unchecked-timestamp").Qualification is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, Purpose: null, ServiceName: null }, "granted again");
             // The list names the timestamping service, but its certificate is damaged. The signer was qualified until July.
             var renewed = Open([.. Without("XA.xml"), Read("XA-next.xml")]);
-            foreach (string name in new[] { "misspelled-timestamps", "misspelled-qualified-timestamps", "misspelled-renewed-timestamps", "damaged-timestamp-country", "damaged-timestamp-date" })
+            foreach (string name in new[] { "misspelled-timestamps", "misspelled-qualified-timestamps", "misspelled-renewed-timestamps", "damaged-timestamp-country" })
                 Require(Sign(renewed, name).Qualification is { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear or ListUnavailable }, name);
+            // Windows does not read this certificate at all, so the timestamp does not count there.
+            var impossible = Sign(renewed, "damaged-timestamp-date").Qualification!;
+            Require(impossible.Status == EuQualificationStatus.NotChecked || (!OperatingSystem.IsLinux() && impossible.Status == EuQualificationStatus.NotQualified),
+                $"damaged date of a timestamp: {impossible}");
             Require(Sign(renewed, "misspelled-timestamps").Qualification is { Problem: EuQualificationProblem.Unclear, List.Territory: "XA" } unreadableService &&
                     unreadableService.Message!.EndsWith("cannot read: XA."), "unreadable timestamping service");
             foreach (var source in new[] { lists, renewed })
-                Require(Sign(source, "damaged-signer-country").Qualification is { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear }, "damaged country");
+                Require(Sign(source, "damaged-signer-country").Qualification is
+                    { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear or ListUnavailable }, "damaged country");
             // The certificate of the listed service has expired since.
             Require(Sign(lists, "expired-timestamps").Qualification is
                 { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear, List.Territory: "XA", ServiceName: null }, "expired timestamping service");

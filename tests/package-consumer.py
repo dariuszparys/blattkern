@@ -1,5 +1,7 @@
-"""Build and run independent JIT and Native AOT consumers against one Blattkern package."""
+"""Build and run independent JIT and Native AOT consumers against one Blattkern package and its companion Blattkern.TrustedLists."""
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -66,7 +68,30 @@ def prepare_package(work, feed, supplied):
         return version
 
 
-def write_restore_config(work, feed):
+def prepare_trusted_lists(work, feed, supplied, version):
+    """Provide the package for the EU trusted lists. It has a feed of its own."""
+    if supplied is None:
+        root = work / "trusted-lists"
+        for name in ("Blattkern", "Blattkern.TrustedLists"):
+            shutil.copytree(ROOT / "src" / name, root / "src" / name, ignore=shutil.ignore_patterns("bin", "obj"))
+        for name in ("LICENSE", "NOTICE"):
+            shutil.copy2(ROOT / name, root)
+        shutil.copytree(ROOT / "assets", root / "assets")
+        shutil.copytree(ROOT / "pilot/fixtures", root / "pilot/fixtures")
+        subprocess.run(["dotnet", "pack", root / "src/Blattkern.TrustedLists", *BUILD, "-o", feed], check=True, cwd=ROOT)
+    else:
+        shutil.copy2(sole_package(supplied) if supplied.is_dir() else supplied, feed)
+
+    with zipfile.ZipFile(sole_package(feed)) as archive:
+        [spec] = [name for name in archive.namelist() if name.endswith(".nuspec")]
+        metadata = ET.fromstring(archive.read(spec)).find("{*}metadata")
+        dependencies = [(entry.get("id"), entry.get("version")) for entry in metadata.findall(".//{*}dependency")]
+        if metadata.findtext("{*}id") != "Blattkern.TrustedLists" or dependencies != [("Blattkern", version)]:
+            raise ValueError(f"Expected Blattkern.TrustedLists with Blattkern {version} as its only dependency, found {dependencies}.")
+        return metadata.findtext("{*}version")
+
+
+def write_restore_config(work, feed, trusted_lists_feed):
     # Keep SDK packs available from the active package cache. The specific Blattkern mapping
     # takes precedence over both wildcard sources; builds also get a fresh global packages directory.
     cache = Path(os.environ.get("NUGET_PACKAGES") or Path.home() / ".nuget/packages").resolve()
@@ -77,7 +102,7 @@ def write_restore_config(work, feed):
     sources = ET.SubElement(config, "packageSources")
     ET.SubElement(sources, "clear")
     mapping = ET.SubElement(config, "packageSourceMapping")
-    for key, value, pattern in [("built", feed, "Blattkern"), ("cached", cache, "*"),
+    for key, value, pattern in [("built", feed, "Blattkern"), ("built-lists", trusted_lists_feed, "Blattkern.TrustedLists"), ("cached", cache, "*"),
                                 ("nuget.org", "https://api.nuget.org/v3/index.json", "*")]:
         ET.SubElement(sources, "add", key=key, value=str(value))
         source = ET.SubElement(mapping, "packageSource", key=key)
@@ -92,6 +117,8 @@ def main():
     parser.add_argument("--offline", action="store_true", help="Deny network access during page and report generation")
     parser.add_argument("report_directory", nargs="?", type=Path)
     parser.add_argument("package", nargs="?", type=Path, help=".nupkg file or directory containing one package")
+    parser.add_argument("trusted_lists_package", nargs="?", type=Path,
+                        help="the same for Blattkern.TrustedLists; packed from source by default")
     args = parser.parse_args()
     rid = host_rid()
     output = (args.report_directory or ROOT / "artifacts/package-checks" / rid).resolve()
@@ -101,6 +128,9 @@ def main():
         feed = work / "feed"
         feed.mkdir()
         version = prepare_package(work, feed, args.package)
+        trusted_lists_feed = work / "trusted-lists-feed"
+        trusted_lists_feed.mkdir()
+        trusted_lists_version = prepare_trusted_lists(work, trusted_lists_feed, args.trusted_lists_package, version)
         consumer = work / "consumer"
         consumer.mkdir()
         program = (ROOT / "src/Blattkern.Cli/Program.cs").read_text()
@@ -111,7 +141,7 @@ def main():
                       "OffsetChecks", "HeaderChecks", "IndirectNameChecks", "PageEvidenceChecks",
                       "CrossReferenceChecks", "DirectAttachmentChecks", "PageAttachmentChecks", "InlineImageChecks",
                       "PageResourceChecks", "PreflightChecks", "SignatureChecks", "SignatureReadingChecks",
-                      "SignatureTrustChecks"):
+                      "SignatureTrustChecks", "TrustedListChecks"):
             shutil.copy2(ROOT / f"tests/ReaderChecks/{check}.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/TestFontFile.cs", consumer)
         shutil.copy2(ROOT / "tests/WriterChecks/TestStreams.cs", consumer)
@@ -130,10 +160,12 @@ def main():
             <IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
           </PropertyGroup>
         </Project>""")
-        ET.SubElement(ET.SubElement(project, "ItemGroup"), "PackageReference", Include="Blattkern", Version=f"[{version}]")
+        references = ET.SubElement(project, "ItemGroup")
+        ET.SubElement(references, "PackageReference", Include="Blattkern", Version=f"[{version}]")
+        ET.SubElement(references, "PackageReference", Include="Blattkern.TrustedLists", Version=f"[{trusted_lists_version}]")
         ET.ElementTree(project).write(consumer / "Consumer.csproj", encoding="utf-8", xml_declaration=True)
         env = {**os.environ, "NUGET_PACKAGES": str(work / "packages")}
-        restore_config = f"-p:RestoreConfigFile={write_restore_config(work, feed)}"
+        restore_config = f"-p:RestoreConfigFile={write_restore_config(work, feed, trusted_lists_feed)}"
         jit, native = work / "jit", work / "native"
         subprocess.run(["dotnet", "build", consumer, *BUILD, restore_config, "-o", jit], check=True, cwd=ROOT, env=env)
         subprocess.run(["dotnet", "publish", consumer, *BUILD, restore_config, "-r", rid,
@@ -142,6 +174,11 @@ def main():
         subprocess.run([sys.executable, ROOT / "tests/package_roundtrip.py", jit / executable,
                         native / executable, feed, rid, output / "report.json",
                         *(["--offline"] if args.offline else [])], check=True, cwd=ROOT)
+        report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+        trusted_lists_package = sole_package(trusted_lists_feed)
+        report["trustedListsPackage"] = trusted_lists_package.name
+        report["trustedListsPackageSha256"] = hashlib.sha256(trusted_lists_package.read_bytes()).hexdigest()
+        (output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         if os.environ.get("CHECK_WRITER_LAYOUTS") == "1":
             subprocess.run([sys.executable, ROOT / "tests/writer.py", native / executable], check=True, cwd=ROOT)
 

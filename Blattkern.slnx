@@ -3,6 +3,7 @@
   <Project Path="examples/PumpReport/PumpReport.csproj" />
   <Project Path="src/Blattkern/Blattkern.csproj" />
   <Project Path="src/Blattkern.Cli/Blattkern.Cli.csproj" />
+  <Project Path="src/Blattkern.TrustedLists/Blattkern.TrustedLists.csproj" />
   <Project Path="tests/CorpusChecks/CorpusChecks.csproj" />
   <Project Path="tests/ReaderChecks/ReaderChecks.csproj" />
   <Project Path="tests/ReaderFuzz/ReaderFuzz.csproj" />

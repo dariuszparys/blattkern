@@ -4,23 +4,24 @@ Both runners used .NET SDK 10.0.403 and the same locally packed `net10.0` NuGet 
 
 The macOS build ran on Apple silicon. The Linux build and execution ran inside an amd64 Ubuntu 24.04 container on Docker Desktop with x64 emulation. The writer layout suite used qpdf 11.9 and Poppler with recovery disabled in qpdf.
 
-To reproduce from the repository root, pack once and use that archive on each target. The package directory must contain one `.nupkg`.
+To reproduce from the repository root, pack once and use that archive on each target. Each package directory must contain one `.nupkg`.
 
 ```sh
 dotnet pack src/Blattkern -c Release -o artifacts/packages
-bash tests/package-consumer.sh artifacts/package-checks/osx-arm64 artifacts/packages
+dotnet pack src/Blattkern.TrustedLists -c Release -o artifacts/trusted-lists-packages
+bash tests/package-consumer.sh artifacts/package-checks/osx-arm64 artifacts/packages artifacts/trusted-lists-packages
 ```
 
 On an x64 Linux host with the SDK, Native AOT prerequisites, Python, qpdf, Poppler and `file` installed, run the following command. The environment variable also runs the writer layout checks against the published native executable.
 
 ```sh
-CHECK_WRITER_LAYOUTS=1 bash tests/package-consumer.sh artifacts/package-checks/linux-x64 artifacts/packages
+CHECK_WRITER_LAYOUTS=1 bash tests/package-consumer.sh artifacts/package-checks/linux-x64 artifacts/packages artifacts/trusted-lists-packages
 ```
 
-For Windows x64, use the .NET 10 SDK, Python 3 and Visual Studio with Desktop development with C++. From a PowerShell prompt in the repository root, verify an extracted CI artifact with the following command. The directory supplied as the second argument must contain one `.nupkg`.
+For Windows x64, use the .NET 10 SDK, Python 3 and Visual Studio with Desktop development with C++. From a PowerShell prompt in the repository root, verify an extracted CI artifact with the following command. Each of the two package directories must contain one `.nupkg`.
 
 ```powershell
-python tests/package-consumer.py artifacts/package-checks/win-x64 artifacts/packages
+python tests/package-consumer.py artifacts/package-checks/win-x64 artifacts/packages artifacts/trusted-lists-packages
 ```
 
 CI also runs the two-page text fixture in fresh processes using the pinned Lato font. The JIT process runs under `en-US` and the trimmed Native AOT process under `de-DE`. Each report records the font hash in `fontSha256` and each process's effective cultures and PDF digest in `freshPdf`. The attachment round trip has its own digests in `outputSha256`. [Two-page fixture](../WriterChecks/TextDrawingFixture.cs) · [Font provenance](../../fixtures/fonts/README.md)

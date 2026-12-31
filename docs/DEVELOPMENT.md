@@ -70,23 +70,37 @@ and metadata.
 
 Run `bash tests/package-consumer.sh` to build and test independent JIT and Native AOT
 consumers against an isolated NuGet feed. To check the same package on multiple
-machines, pass a report directory and the path to the `.nupkg` as the two arguments.
+machines, pass a report directory, the path to the `.nupkg` and the path to the one of Blattkern.TrustedLists.
+Without the last argument, the script packs Blattkern.TrustedLists from this checkout.
 See the [platform instructions and reports](../tests/reports/README.md).
 
-To test a particular commit, download **Blattkern-package** from a successful
+To test a particular commit, download **Blattkern-package** and **Blattkern.TrustedLists-package** from a successful
 [Package verification run](https://github.com/dariuszparys/blattkern/actions/workflows/ci.yml).
-The Windows x64 runner creates the package and symbols once. Windows x64, Linux x64
-and macOS arm64 verify the checksums and test that package. Each uploads a consumer report.
-In the extracted directory, run `shasum -a 256 -c SHA256SUMS` on macOS or compare
+The Windows x64 runner creates the packages and symbols once. Windows x64, Linux x64
+and macOS arm64 verify the checksums and test these packages. Each uploads a consumer report.
+In each extracted directory, run `shasum -a 256 -c SHA256SUMS` on macOS or compare
 `Get-FileHash *.nupkg -Algorithm SHA256` with `SHA256SUMS` in PowerShell.
 
 The [compatibility checks](TECHNICAL-SPEC.md#previous-release-compatibility) compare
 the public API and run a consumer compiled against the previous stable release with
 both libraries.
 
+## Update the EU's certificates
+
+[Blattkern.TrustedLists](../src/Blattkern.TrustedLists/README.md) contains the certificates from the Official
+Journal that verify the list of trusted lists. After a new publication, the first address in the list's
+`SchemeInformationURI` that does not end in `.xml` changes. The ones before it are pivot lists, which need no
+update. Then replace the PEM file and the address in `EuTrustedLists.OfficialJournalLocation`,
+compare the digests with the ones in the publication, update them in the
+[checks](../tests/ReaderChecks/TrustedListChecks.cs) and publish a release soon.
+
 ## Publish a release
 
-1. Update `Version` and `PackageReleaseNotes` in [Blattkern.csproj](../src/Blattkern/Blattkern.csproj).
+A tag publishes Blattkern and Blattkern.TrustedLists with the same version.
+
+1. Update `Version` in both project files, and `PackageReleaseNotes` in
+   [Blattkern.csproj](../src/Blattkern/Blattkern.csproj) and
+   [Blattkern.TrustedLists.csproj](../src/Blattkern.TrustedLists/Blattkern.TrustedLists.csproj).
    Describe changed results, errors or limits, the affected inputs and what callers should do.
    Keep version summaries in [GitHub Releases](https://github.com/dariuszparys/blattkern/releases).
    Update the [project README](../README.md) when the introduction or examples change.

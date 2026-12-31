@@ -96,6 +96,13 @@ internal static class SignatureTrustChecks
         var unconfirmed = Signature("expired-other-timestamp").CheckTrust(trustRoot);
         Require(unconfirmed is { Status: PdfTrustStatus.NotTrusted, Problem: NotValidAtTime, TimeSource: PdfTrustTimeSource.CurrentTime,
             Timestamp.Status: PdfTrustStatus.NotTrusted }, $"other timestamp: {unconfirmed}");
+        // Certificates for timestamps can be separate from those for signers, and none of them vouches for the other.
+        Require(Signature("expired-timestamp").CheckTrust(trustRoot with { TimestampCertificates = [] }) is { Status: PdfTrustStatus.NotTrusted, Problem: NotValidAtTime,
+            TimeSource: PdfTrustTimeSource.CurrentTime, Timestamp.Status: PdfTrustStatus.NotTrusted }, "no certificate for timestamps");
+        Require(Signature("expired-other-timestamp").CheckTrust(trustRoot with { TimestampCertificates = [other] }) is
+            { Status: PdfTrustStatus.Trusted, TimeSource: PdfTrustTimeSource.Timestamp }, "separate certificate for timestamps");
+        Require(Signature("expired-timestamp").CheckTrust(new PdfTrustOptions { TrustedCertificates = [], TimestampCertificates = trustRoot.TrustedCertificates }) is
+            { Status: PdfTrustStatus.NotTrusted, Timestamp.Status: PdfTrustStatus.Trusted }, "certificate only for timestamps");
         Refused("expired-timestamp", trustRoot with { Time = Later }, NotValidAtTime);
         Accepted("document-timestamp", trustRoot, 2);
         Refused("document-timestamp", trustOther, IncompleteChain);

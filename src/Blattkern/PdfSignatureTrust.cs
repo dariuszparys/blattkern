@@ -61,6 +61,10 @@ public sealed record PdfTrustOptions
     /// below it, or to a single signer.</summary>
     public IReadOnlyList<ReadOnlyMemory<byte>> TrustedCertificates { get; init; } = [];
 
+    /// <summary>DER-encoded certificates that the application trusts for timestamps, instead of <see cref="TrustedCertificates"/>. By
+    /// default this is null, and those count for timestamps too.</summary>
+    public IReadOnlyList<ReadOnlyMemory<byte>>? TimestampCertificates { get; init; }
+
     /// <summary>Whether to trust the authorities in the operating system's store too. Most of them issue certificates for web
     /// servers, and few of them for signing documents. Windows can update this store over the network by itself.</summary>
     public bool UseSystemStore { get; init; }

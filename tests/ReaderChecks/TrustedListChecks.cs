@@ -351,12 +351,17 @@ internal static class TrustedListChecks
             Require(Sign(lists, "regranted-with-unchecked-timestamp").Qualification is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, Purpose: null, ServiceName: null }, "granted again");
             // The list names the timestamping service, but its certificate is damaged. The signer was qualified until July.
             var renewed = Open([.. Without("XA.xml"), Read("XA-next.xml")]);
-            foreach (string name in new[] { "misspelled-timestamps", "misspelled-qualified-timestamps", "misspelled-renewed-timestamps", "damaged-timestamp-country" })
+            foreach (string name in new[] { "misspelled-timestamps", "misspelled-qualified-timestamps", "misspelled-renewed-timestamps", "damaged-timestamp-country", "damaged-timestamp-date" })
                 Require(Sign(renewed, name).Qualification is { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear or ListUnavailable }, name);
             Require(Sign(renewed, "misspelled-timestamps").Qualification is { Problem: EuQualificationProblem.Unclear, List.Territory: "XA" } unreadableService &&
                     unreadableService.Message!.EndsWith("cannot read: XA."), "unreadable timestamping service");
             foreach (var source in new[] { lists, renewed })
                 Require(Sign(source, "damaged-signer-country").Qualification is { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear }, "damaged country");
+            // The certificate of the listed service has expired since.
+            Require(Sign(lists, "expired-timestamps").Qualification is
+                { Status: EuQualificationStatus.NotChecked, Problem: EuQualificationProblem.Unclear, List.Territory: "XA", ServiceName: null }, "expired timestamping service");
+            Require(Sign(lists, "timestamp-after-closing").Qualification is
+                { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable, List.Territory: "XE" }, "timestamp from a list that was closed before");
             // Trust gives no answer either if the list of the signer's country is missing, unless the application trusts someone itself.
             var without = Open(Without("XA.xml"));
             Require(Sign(without, "qualified", at) is { Trust: null, Qualification.Problem: ListUnavailable } &&
@@ -387,9 +392,19 @@ internal static class TrustedListChecks
             // The newest issue counts, unless it cannot be read.
             var next = Open([.. all, Read("XA-next.xml")]);
             Require(next.Lists[1].SequenceNumber == 8 && Check(next, "none stated 1").Problem == ServiceNotQualified && next.UnusedFiles.Keys.Single() == "XA.xml", "next issue");
-            var broken = Open([Read("XA-damaged.xml"), .. all]);
-            Require(broken.Lists[1] is { Status: EuTrustedListStatus.Verified, SequenceNumber: 7 } && broken.UnusedFiles.Keys.Single() == "XA-damaged.xml" &&
-                    Open([.. Without("XA.xml"), Read("XA-damaged.xml")]).Lists[1].Status == EuTrustedListStatus.Unreadable, "damaged issue");
+            // A genuine issue that cannot be read could withdraw a service, so an older one does not replace it.
+            foreach (var (name, status) in new[] { ("XA-damaged.xml", EuTrustedListStatus.Unreadable), ("XA-version.xml", EuTrustedListStatus.UnsupportedVersion) })
+                foreach (var files in new EuTrustedListFile[][] { [Read(name), .. all], [.. all, Read(name)] })
+                {
+                    var broken = Open(files);
+                    Require(broken.Lists[1].Status == status && broken.UnusedFiles.Keys.Single() == "XA.xml" &&
+                            Check(broken, "none stated 1") is { Status: EuQualificationStatus.NotChecked, Problem: ListUnavailable }, name);
+                }
+            var future = Open([Read("EU-version.xml"), .. all]);
+            Require(future.Lists.Single().Status == EuTrustedListStatus.UnsupportedVersion && future.UnusedFiles.ContainsKey("EU-next.xml"), "list of lists with a future version");
+            // The name of a file does not matter.
+            var sameName = Open([.. all, Read("XA-next.xml") with { Name = "XA.xml" }]);
+            Require(sameName.Lists[1].SequenceNumber == 8 && sameName.UnusedFiles.Keys.Single() == "XA.xml", "two files with one name");
             // Also if the newest one has expired and an older one has not.
             var january = options with { Time = new DateTimeOffset(2027, 1, 15, 0, 0, 0, TimeSpan.Zero) };
             foreach (var files in new EuTrustedListFile[][] { [Read("XA-short.xml"), .. all], [.. all, Read("XA-short.xml")] })

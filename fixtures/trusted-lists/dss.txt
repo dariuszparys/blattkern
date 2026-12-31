@@ -390,6 +390,10 @@ not listed	CERT_FOR_ESIG	CERT_FOR_ESIG
 early status unknown later	CERT_FOR_ESIG	QCERT_FOR_ESIG
 renewed authority	NA	NA
 below a listed service	NA	NA
+service taken over	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+sealing service below a listed root	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
+seal from a service below a listed root	QCERT_FOR_ESEAL	QCERT_FOR_ESEAL
+ended service below a listed root	NA	QCERT_FOR_ESIG_QSCD
 not listed yet	QCERT_FOR_ESIG_QSCD	CERT_FOR_ESIG
 list XB	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD
 list XC	QCERT_FOR_ESIG_QSCD	QCERT_FOR_ESIG_QSCD

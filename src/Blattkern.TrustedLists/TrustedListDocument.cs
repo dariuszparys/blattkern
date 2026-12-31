@@ -11,7 +11,7 @@ namespace Blattkern.TrustedLists;
 internal sealed record ListPointer(string Territory, string Location, List<ReadOnlyMemory<byte>> Signers);
 
 /// <summary>A certificate that identifies a service. Another certificate with the same name and key identifies it too.</summary>
-internal sealed record ServiceIdentity(ReadOnlyMemory<byte> Certificate, string Key);
+internal sealed record ServiceIdentity(ReadOnlyMemory<byte> Certificate, string Key, string Issuer);
 
 /// <summary>What a list says about a service from a time on. The status is null if the service had another type then.</summary>
 internal sealed record ServiceState(string? Status, DateTimeOffset Start, FrozenSet<string> Purposes, List<QualificationRule> Rules);
@@ -170,7 +170,7 @@ internal sealed class TrustedListDocument
         {
             byte[] encoded = Convert.FromBase64String(element.InnerText);
             using var certificate = X509CertificateLoader.LoadCertificate(encoded);
-            return new ServiceIdentity(encoded, IdentityKey(certificate));
+            return new ServiceIdentity(encoded, IdentityKey(certificate), NameKey(certificate.IssuerName));
         }
         // One certificate that the platform cannot read must not hide the others.
         catch (Exception error) when (error is CryptographicException or FormatException) { return null; }

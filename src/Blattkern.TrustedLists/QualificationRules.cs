@@ -14,12 +14,14 @@ internal static class QualificationRules
 
     /// <param name="certificate">The certificate to classify.</param>
     /// <param name="services">The listed services that issued it.</param>
+    /// <param name="servicesWhenIssued">The same for the time of issue. A list that was closed since then can name others.</param>
     /// <param name="time">The time to check. The certificate must also have been qualified when it was issued.</param>
-    internal static Result Decide(CertificateFacts certificate, IReadOnlyList<TrustedService> services, DateTimeOffset time)
+    internal static Result Decide(CertificateFacts certificate, IReadOnlyList<TrustedService> services,
+        IReadOnlyList<TrustedService> servicesWhenIssued, DateTimeOffset time)
     {
         var then = DecideAt(certificate, services, time);
         if (then.Status != EuQualificationStatus.Qualified) return then;
-        var issued = DecideAt(certificate, services, certificate.NotBefore);
+        var issued = DecideAt(certificate, servicesWhenIssued, certificate.NotBefore);
         if (issued.Status == EuQualificationStatus.NotChecked) return issued;
         if (issued.Status == EuQualificationStatus.NotQualified)
             return new Result(EuQualificationStatus.NotQualified, EuQualificationProblem.NotQualifiedWhenIssued,

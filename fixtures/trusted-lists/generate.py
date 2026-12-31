@@ -76,6 +76,12 @@ class DamagedCountry(Party):
         return super().der().replace(b"\x13\x02XQ", b"\x13\x02\xff\xff")
 
 
+class DamagedDate(Party):
+    """Is valid from a day in month 99."""
+    def der(self):
+        return super().der().replace(b"\x17\x0d120101000000Z", b"\x17\x0d129901000000Z")
+
+
 class Unreadable:
     """Has bytes in place of a certificate."""
     def der(self):
@@ -458,6 +464,19 @@ def main():
     case("early status unknown later", revoked, statements(True), start=early)
     case("renewed authority", renewed, stated, issuer_key_id=False)
     case("below a listed service", below, stated)
+    # The list names an authority and also the root above it, with other purposes or another status.
+    listed_root = Party("Invented Listed Root", authority=True)
+    sealing = Party("Invented Sealing CA", listed_root, authority=True)
+    ended = Party("Invented Ended CA", listed_root, authority=True)
+    # These services are in the closed list too.
+    taken = Party("Invented Taken Over CA", country="XE", authority=True)
+    case("service taken over", taken, stated)
+    november = Party("Invented November CA", root, authority=True)
+    expired_stamps = Party("Invented Expired Timestamps", root, end=datetime.datetime(2026, 9, 1), key=rsa.generate_private_key(65537, 2048),
+                           extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
+    case("sealing service below a listed root", sealing, stated)
+    case("seal from a service below a listed root", sealing, statements(True, (2,)))
+    case("ended service below a listed root", ended, stated)
     case("not listed yet", only_signatures, stated, start=datetime.datetime(2014, 1, 1))
 
     agency = Party("Invented List Signer", country="XA")
@@ -482,6 +501,12 @@ def main():
              ("CA/QC", "Invented Later CA", after, [("granted", NEW, ALL, []), ("PKC:undersupervision", OLD, [], [])]),
              ("CA/QC", "Invented Regranted CA", regranted, [("granted", datetime.datetime(2026, 6, 1), ALL, []), ("withdrawn", datetime.datetime(2025, 12, 1), ALL, []),
                                                             ("granted", NEW, ALL, [])]),
+             ("CA/QC", "Invented Taken Over CA", taken, [("granted", datetime.datetime(2026, 10, 15), ALL, [])]),
+             ("CA/QC", "Invented November CA", november, [("withdrawn", datetime.datetime(2026, 11, 20), ALL, []), ("granted", NEW, ALL, [])]),
+             ("TSA/QTST", "Invented Expired Timestamps", expired_stamps, [("granted", NEW, [], [])]),
+             ("CA/QC", "Invented Listed Root", listed_root, [("granted", NEW, ["ForeSignatures"], [])]),
+             ("CA/QC", "Invented Sealing CA", sealing, [("granted", NEW, ["ForeSeals"], [])]),
+             ("CA/QC", "Invented Ended CA", ended, [("withdrawn", datetime.datetime(2026, 6, 1), ALL, []), ("granted", NEW, ALL, [])]),
              ("CA/QC", "Invented Restricted CA", restricted, [("granted", NEW, (*ALL, "unknown"), [])]),
              ("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])]),
              ("CA/QC", "Invented Guest CA", absent, [("granted", NEW, ALL, [])]),
@@ -490,9 +515,9 @@ def main():
              ("TSA/QTST", "Invented Withdrawn Timestamps", old_stamps, [("withdrawn", datetime.datetime(2025, 6, 1), [], []), ("granted", NEW, [], [])]))
     files["XA.xml"] = sign_list(listed, agency)
     former_stamps = Party("Invented Renewed Timestamps", key=rsa.generate_private_key(65537, 2048), extensions=[x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING])])
-    # Three later issues. The dates of the second one are damaged, and the last one expires before the others.
-    for name, number in (("XA-next.xml", 8), ("XA-damaged.xml", 9), ("XA-short.xml", 10)):
-        later = trusted_list("XA", number, **({"due": datetime.datetime(2026, 12, 15)} if number == 10 else {}))
+    # Later issues. XA-damaged.xml has a wrong date, XA-short.xml expires before the others, and XA-version.xml has a future version.
+    for name, number in (("XA-next.xml", 8), ("XA-damaged.xml", 9), ("XA-short.xml", 10), ("XA-version.xml", 11)):
+        later = trusted_list("XA", number, **{10: {"due": datetime.datetime(2026, 12, 15)}, 11: {"version": "7"}}.get(number, {}))
         services(later, ("CA/QC", "Invented CA", full, [("withdrawn", datetime.datetime(2026, 7, 1), ALL, []), ("granted", NEW, ALL, [])]),
                  ("TSA/QTST", "Invented Misspelled Timestamps", None, [("granted", NEW, [], [])]),
                  ("TSA/QTST", "Invented Renewed Timestamps", former_stamps, [("granted", NEW, [], [])]))
@@ -513,6 +538,7 @@ def main():
                  *([("TSA/QTST", "Invented Closed Timestamps", closed_stamps, [("granted", NEW, [], [])]),
                     ("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])]),
                     ("CA/QC", "Invented Leaving CA", guest, [("granted", NEW, ALL, [])]),
+                    ("CA/QC", "Invented Taken Over CA", taken, [("granted", NEW, ALL, [])]),
                     ("CA/QC", "Invented Unreadable CA", Unreadable(), [("granted", NEW, ALL, [])]),
                     ("CA/QC", "Invented Misspelled CA", None, [("granted", NEW, ALL, [])])] if territory == "XE" else []),
                  *([("CA/QC", "Invented Shared CA", shared, [("granted", NEW, ALL, [])])] if territory == "XC" else []))
@@ -543,6 +569,8 @@ def main():
             ("EU-changed-again.xml", 6, fourth, [fourth], ["https://example.invalid/EU-changed.xml", "https://example.invalid/EU.xml"])):
         files[name] = sign_list(trusted_list("EU", sequence, pointers=[("EU", "https://example.invalid/EU-changed-again.xml", announced, mime)] + pointers,
                                              information=information), signer)
+    # The next issue has a future version.
+    files["EU-version.xml"] = sign_list(trusted_list("EU", 7, version="7", pointers=[("EU", "https://example.invalid/EU-next.xml", [second], mime)] + pointers), second)
     # Later, the Official Journal names a certificate that no earlier issue announces.
     third = Party("Invented Commission 3", country="XZ")
     files["EU-new-journal.xml"] = sign_list(trusted_list("EU", 3, pointers=[("EU", "https://example.invalid/EU-new-journal.xml", [third], mime)] + pointers
@@ -592,11 +620,16 @@ def main():
     for name, title, issuer, more in (("misspelled-timestamps.pdf", "Invented Misspelled Timestamps", None, []),
                                       ("misspelled-qualified-timestamps.pdf", "Invented Misspelled Timestamps", full, stated),
                                       ("misspelled-renewed-timestamps.pdf", "Invented Renewed Timestamps", None, [])):
-        files[name] = sign(person, full, service=Party(title, issuer, key=rsa.generate_private_key(65537, 2048), extensions=[stamping, *more]))
+        files[name] = sign(person, full, service=Party(title, issuer, start=ISSUED, key=rsa.generate_private_key(65537, 2048), extensions=[stamping, *more]))
     # Certificates whose country is not text.
+    files["damaged-timestamp-date.pdf"] = sign(person, full, service=DamagedDate(
+        "Invented Renewed Timestamps", key=rsa.generate_private_key(65537, 2048), extensions=[stamping]))
     files["damaged-signer-country.pdf"] = sign(DamagedCountry("Test Damaged Person", country="XQ", extensions=stated))
     files["damaged-timestamp-country.pdf"] = sign(person, full, service=DamagedCountry(
         "Invented Damaged Timestamps", country="XQ", key=rsa.generate_private_key(65537, 2048), extensions=[stamping]))
+    files["expired-timestamps.pdf"] = sign(lost, withdrawn, service=expired_stamps)
+    files["timestamp-after-closing.pdf"] = sign(Party("Test November Person", november, start=ISSUED, extensions=stated, organization="Test"), november,
+                                                service=closed_stamps, stamped=after_closing)
     files["renewed-authority.pdf"] = sign(person, reissued)
     files["not-listed.pdf"] = sign(Party("Test Stranger", unlisted, start=ISSUED, extensions=stated, organization="Test"), unlisted)
     files["certificates.txt"] = "".join(f"{name}\t{base64.b64encode(party.der()).decode()}\n" for name, party in cases + [("lower authority", below), ("renewed lower authority", renewed), ("limited authority", limited),

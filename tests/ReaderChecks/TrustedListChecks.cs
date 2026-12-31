@@ -77,11 +77,13 @@ internal static class TrustedListChecks
             Require(Open([.. Without("XA.xml"), new("local", Encoding.UTF8.GetBytes(text.Replace(issued, issued.Replace("Z<", "<"))))]).Lists[1].IssueDate ==
                     new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), "time without an offset");
             // The end of a day is the start of the next one, on every .NET version.
-            foreach (string time in new[] { "2026-10-31T24:00:00Z", "2026-10-31T24:00:00", "2026-10-31T24:00:00+00:00" })
+            foreach (string time in new[] { "2026-10-31T24:00:00Z", "2026-10-31T24:00:00", "2026-10-31T24:00:00+00:00",
+                         "2026-10-31T24:00:00.0", "2026-10-31T24:00:00.000Z", "2026-10-31T24:00:00.000-00:00" })
                 Require(Open([.. Without("XA.xml"), new("midnight", Encoding.UTF8.GetBytes(text.Replace(issued, time + "</ListIssueDateTime>")))]).Lists[1].IssueDate ==
                         new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), $"time {time}");
             foreach (string time in new[] { "2026-01-01T00:00:00+15:00", "0001-01-01T00:00:00+14:00", "2026-13-01T00:00:00Z", "", "+", "x+",
-                         "9999-12-31T24:00:00Z", "2026-10-31T24:00:01Z", "24:00:00" })
+                         "9999-12-31T24:00:00Z", "2026-10-31T24:00:01Z", "2026-10-31T24:00:00.001Z",
+                         "2026-10-31T24:00:00.Z", "24:00:00", "24:00:00.000Z" })
             {
                 var wrong = Open([.. Without("XA.xml"), new("time", Encoding.UTF8.GetBytes(text.Replace(issued, time + "</ListIssueDateTime>")))]);
                 Require(wrong.Lists[1] is { Status: EuTrustedListStatus.InvalidSignature, IssueDate: null }, $"time {time}");

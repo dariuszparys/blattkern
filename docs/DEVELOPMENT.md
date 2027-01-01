@@ -50,6 +50,16 @@ the results with the [documented outcomes](../fixtures/corpus/RESULTS.md), inclu
 expected refusals. The [fuzz checks](../fixtures/fuzz/README.md) replay regression
 cases and generate inputs from a fixed seed under time and allocation limits.
 
+.NET has no MD5 or AES in the browser. The WebAssembly check creates a PDF/A-3 report in Node.js, which has the same
+limits, and compares it with the native one. It is not part of the solution, because it downloads the WebAssembly runtime:
+
+```sh
+dotnet publish tests/WebAssemblyChecks -c Release -o artifacts/wasm
+node artifacts/wasm/wwwroot/main.mjs artifacts/wasm.pdf
+dotnet run --project examples/FlowReport -c Release -- complete artifacts/native-report
+cmp artifacts/wasm.pdf artifacts/native-report/complete.pdf
+```
+
 To regenerate the synthetic fixtures, run `python3 fixtures/generate.py`. To include
 the linearized PDF, install pikepdf 9.11.0 with qpdf 12.2.0 and pass `--linearize`.
 

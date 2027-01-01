@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks> <!-- The code generated for JSExport needs it. -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../examples/FlowReport/FlowReport.cs" Link="FlowReport.cs" />
+    <EmbeddedResource Include="../../fixtures/fonts/Lato-Regular.ttf" LogicalName="fonts/Lato-Regular.ttf" />
+    <EmbeddedResource Include="../../fixtures/report/flow.csv" LogicalName="report/flow.csv" />
+    <EmbeddedResource Include="../../fixtures/report/method.txt" LogicalName="report/method.txt" />
+    <EmbeddedResource Include="../../fixtures/report/sRGB-v2-magic.icc" LogicalName="report/sRGB-v2-magic.icc" />
+    <ProjectReference Include="../../src/Blattkern/Blattkern.csproj" />
+  </ItemGroup>
+</Project>

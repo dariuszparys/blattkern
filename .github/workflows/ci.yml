@@ -116,6 +116,13 @@ jobs:
         with:
           name: Blattkern-report-validation
           path: artifacts/report-checks/
+      - name: Create a PDF/A-3 report in WebAssembly and require the bytes of the native one
+        if: runner.os == 'Linux'
+        run: |
+          dotnet publish tests/WebAssemblyChecks -c Release -o "$RUNNER_TEMP/wasm"
+          node "$RUNNER_TEMP/wasm/wwwroot/main.mjs" "$RUNNER_TEMP/wasm.pdf"
+          dotnet run --project examples/FlowReport -c Release --no-build -- complete "$RUNNER_TEMP/native-report"
+          cmp "$RUNNER_TEMP/wasm.pdf" "$RUNNER_TEMP/native-report/complete.pdf"
       - name: Check fixture hashes, diagnostics and writer limits
         run: |
           "$PYTHON" tests/smoke.py "$CLI"

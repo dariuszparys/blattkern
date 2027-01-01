@@ -54,6 +54,7 @@ cases and generate inputs from a fixed seed under time and allocation limits.
 limits, and compares it with the native one. It is not part of the solution, because it downloads the WebAssembly runtime:
 
 ```sh
+rm -rf artifacts/wasm artifacts/wasm.pdf artifacts/native-report
 dotnet publish tests/WebAssemblyChecks -c Release -o artifacts/wasm
 node artifacts/wasm/wwwroot/main.mjs artifacts/wasm.pdf
 dotnet run --project examples/FlowReport -c Release -- complete artifacts/native-report

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Text;
+using System.Security.Cryptography;
 
 namespace Blattkern;
 
@@ -124,8 +125,10 @@ public sealed partial class PdfDocument
                 position += count;
             }
             cancellationToken.ThrowIfCancellationRequested();
+            if (checksum is null) continue;
             // ISO 32000-1 Table 46 specifies MD5 for the optional embedded-file /CheckSum field.
-            if (checksum is not null) Md5Checksum.Compute(content, checksum);
+            if (OperatingSystem.IsBrowser()) Md5Checksum.Compute(content, checksum);
+            else MD5.HashData(content, checksum);
         }
     }
 

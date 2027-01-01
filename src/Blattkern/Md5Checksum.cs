@@ -3,7 +3,7 @@ using System.Numerics;
 
 namespace Blattkern;
 
-/// <summary>MD5 (RFC 1321) as a file checksum. Cryptography in .NET has no MD5 in the browser.</summary>
+/// <summary>MD5 (RFC 1321) as a file checksum for the browser, where .NET has no MD5.</summary>
 internal static class Md5Checksum
 {
     internal const int Size = 16;

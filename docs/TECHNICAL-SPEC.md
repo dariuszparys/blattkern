@@ -42,6 +42,7 @@ The public release requires a reusable NuGet package, a Native AOT smoke-test CL
 | Writing | Add one or more document-level attachments per incremental update and link each to the pages it belongs to. Prepare PDF/A-3b with generated standard XMP or a complete caller-supplied packet, an output intent and associated-file registrations |
 | Integration | Raitung's PDF backend in a disposable Raitung checkout, compared with the reference implementation on every public operation |
 | Deployment | No third-party runtime packages or separately deployed native PDF engine; Native AOT and trimming checked in a consuming application |
+| WebAssembly | CI creates a PDF/A-3b report with attachments in WebAssembly and requires the bytes of the native one. .NET has no MD5, AES or RSA in the browser, so encrypted files can't be read there and signatures stay `NotChecked` |
 
 **Page-writing features**
 

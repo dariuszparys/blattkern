@@ -20,7 +20,7 @@ DOTNET_ROLL_FORWARD=LatestMajor dotnet tests/WriterChecks/bin/Release/net10.0/Wr
 Use the SDK version in [package verification](../.github/workflows/ci.yml) and confirm it with
 `dotnet --version` in this root. Restore with `dotnet restore Blattkern.slnx`.
 On Ubuntu 24.04 x64 use Git, Bash, Python 3, clang, zlib1g-dev, qpdf, poppler-utils, fontconfig
-and Docker for the independent checks. The [repair checks](../tests/repair_conformance.py) use
+and Docker for the independent checks, and Node.js 22 for the WebAssembly check. The [repair checks](../tests/repair_conformance.py) use
 `fc-match` from fontconfig to confirm which fonts render the original PDF.
 The validator image is pinned in [handoff_conformance.py](../tests/handoff_conformance.py).
 Check that the worker permits the offline isolation used by the package consumer. If unavailable,

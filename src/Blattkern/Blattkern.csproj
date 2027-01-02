@@ -8,7 +8,7 @@
     <Deterministic>true</Deterministic>
     <Version>0.12.2</Version>
     <EnablePackageValidation>true</EnablePackageValidation>
-    <PackageValidationBaselineVersion>0.12.1</PackageValidationBaselineVersion>
+    <PackageValidationBaselineVersion>0.12.2</PackageValidationBaselineVersion>
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
     <PackageReleaseNotes>Create PDF/A-3b files with attachments in WebAssembly, for example in Blazor.
 

@@ -8,7 +8,8 @@ changes. A change to `src/` needs the source checks and the caller checks.
 
 ## Source checks
 
-1. Run the "Check the library" block in docs/DEVELOPMENT.md, including the fixed ReaderFuzz run. The Release build
+1. Run the first block under "Check the library" in docs/DEVELOPMENT.md, including the fixed ReaderFuzz run. After a
+   change to the writer or to cryptography, also run the WebAssembly block there. The Release build
    enforces warnings. Match the `Seeds` line of ReaderFuzz against fixtures/fuzz/README.md, and follow SECURITY.md for
    failures.
 2. Run the CLI smoke and bounds commands in .github/workflows/ci.yml, using the Release executable for this OS.

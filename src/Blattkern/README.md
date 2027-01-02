@@ -450,6 +450,7 @@ Always validate the finished PDF.
 | Filenames | Printable ASCII, and UTF-16BE with a byte-order mark |
 | Signatures | Listing signatures and timestamps, and checking the signed content. Checking a signer against the application's trusted certificates. No list of authorities is included. [Read signatures](#read-signatures) |
 | Encryption | Reading only, with `OpenReadOnly`: password-based encryption with RC4 (40 to 128 bits), AES-128 and AES-256 in every supported file layout. [Read an encrypted PDF](#read-an-encrypted-pdf) |
+| WebAssembly | Creating a PDF/A-3b report with attachments and reading them back, with the same bytes as on other platforms. In the browser, .NET lacks the cryptography for the rest: `OpenReadOnly` fails on encrypted files with `CryptographicException` or `PlatformNotSupportedException`, and `ReadSignatures` lists signatures with `NotChecked` |
 
 The incremental writer refuses encrypted and signed input. A linearized input gets an ordinary incremental update, so the result is a valid PDF that is no longer linearized. Rendering, editing existing page content, forms, signing and structural recovery of damaged files are outside the library's scope.
 

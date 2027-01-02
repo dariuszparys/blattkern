@@ -101,7 +101,7 @@ public sealed partial class PdfDocument
                 throw Unsupported(inspection.Findings[0].Message);
         }
         var payloads = batch.Select(request => new AttachmentPayload(request, new byte[(int)request.ContentLength],
-            options.Conversion is null ? null : new byte[16])).ToArray();
+            options.Conversion is null ? null : new byte[Md5Checksum.Size])).ToArray();
         // The content and checksum buffers have their final lengths before any input is read.
         var objects = PlanAttachments(payloads, options, syntax, parameter);
         if (options.IsPdfA3)
@@ -125,8 +125,10 @@ public sealed partial class PdfDocument
                 position += count;
             }
             cancellationToken.ThrowIfCancellationRequested();
+            if (checksum is null) continue;
             // ISO 32000-1 Table 46 specifies MD5 for the optional embedded-file /CheckSum field.
-            if (checksum is not null) MD5.HashData(content, checksum);
+            if (OperatingSystem.IsBrowser()) Md5Checksum.Compute(content, checksum);
+            else MD5.HashData(content, checksum);
         }
     }
 

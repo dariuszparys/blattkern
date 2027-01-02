@@ -20,7 +20,7 @@ DOTNET_ROLL_FORWARD=LatestMajor dotnet tests/WriterChecks/bin/Release/net10.0/Wr
 Use the SDK version in [package verification](../.github/workflows/ci.yml) and confirm it with
 `dotnet --version` in this root. Restore with `dotnet restore Blattkern.slnx`.
 On Ubuntu 24.04 x64 use Git, Bash, Python 3, clang, zlib1g-dev, qpdf, poppler-utils, fontconfig
-and Docker for the independent checks. The [repair checks](../tests/repair_conformance.py) use
+and Docker for the independent checks, and Node.js 22 for the WebAssembly check. The [repair checks](../tests/repair_conformance.py) use
 `fc-match` from fontconfig to confirm which fonts render the original PDF.
 The validator image is pinned in [handoff_conformance.py](../tests/handoff_conformance.py).
 Check that the worker permits the offline isolation used by the package consumer. If unavailable,
@@ -49,6 +49,17 @@ producers and synthetic controls through the path, memory and stream APIs. Compa
 the results with the [documented outcomes](../fixtures/corpus/RESULTS.md), including
 expected refusals. The [fuzz checks](../fixtures/fuzz/README.md) replay regression
 cases and generate inputs from a fixed seed under time and allocation limits.
+
+.NET has no MD5 or AES in the browser. The WebAssembly check creates a PDF/A-3 report in Node.js, which has the same
+limits, and compares it with the native one. It is not part of the solution, because it downloads the WebAssembly runtime:
+
+```sh
+rm -rf artifacts/wasm artifacts/wasm.pdf artifacts/native-report
+dotnet publish tests/WebAssemblyChecks -c Release -o artifacts/wasm
+node artifacts/wasm/wwwroot/main.mjs artifacts/wasm.pdf
+dotnet run --project examples/FlowReport -c Release -- complete artifacts/native-report
+cmp artifacts/wasm.pdf artifacts/native-report/complete.pdf
+```
 
 To regenerate the synthetic fixtures, run `python3 fixtures/generate.py`. To include
 the linearized PDF, install pikepdf 9.11.0 with qpdf 12.2.0 and pass `--linearize`.

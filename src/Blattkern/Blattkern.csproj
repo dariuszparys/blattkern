@@ -6,15 +6,15 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsAotCompatible>true</IsAotCompatible>
     <Deterministic>true</Deterministic>
-    <Version>0.12.1</Version>
+    <Version>0.12.2</Version>
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>0.12.1</PackageValidationBaselineVersion>
     <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
-    <PackageReleaseNotes>Open attachments whose checksum is missing, and run on .NET 11.
+    <PackageReleaseNotes>Create PDF/A-3b files with attachments in WebAssembly, for example in Blazor.
 
-Attachments: ReadAttachment, CopyAttachmentTo and ReadEmbeddedFile now accept FlateDecode data that is complete but lacks the checksum at its end (Adler-32). PDFs written by ZUGFeRD.PDF-csharp have such attachments and raised MalformedPdf before. Data that is cut off and data with a wrong or partial checksum still raise MalformedPdf. Page content, fonts, cross-reference streams and object streams still need their checksum.
+WebAssembly: WriteWithAttachment and WriteWithAttachments with PdfWriteOptions.Conversion raised CryptographicException in the browser, because .NET has no MD5 there for the attachment's checksum. They now work and write the same bytes as on other platforms. On other platforms nothing changes.
 
-.NET 11: Runs on .NET 11 too, tested there on every change. Text measurements, coordinates and dates give the same results as on .NET 10.</PackageReleaseNotes>
+Still not available in the browser: OpenReadOnly fails on encrypted PDFs, and ReadSignatures lists signatures with Integrity NotChecked.</PackageReleaseNotes>
     <Description>Dependency-free library for .NET 10 and .NET 11 that creates searchable PDFs and PDF/A-3b reports with embedded source files. Draw text and lines, read and append attachments, read encrypted PDFs, check signatures, and generate or replace XMP metadata. Supports incremental updates, trimming and Native AOT.</Description>
     <PackageId>Blattkern</PackageId>
     <Authors>Dariusz Parys</Authors>

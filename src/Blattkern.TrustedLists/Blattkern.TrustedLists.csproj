@@ -8,8 +8,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <Deterministic>true</Deterministic>
     <!-- The same version as Blattkern. Both are released with one tag. -->
-    <Version>0.12.1</Version>
-    <PackageReleaseNotes>Runs on .NET 11 too, tested there on every change. Trusted lists accept the time 24:00:00, also with a fraction of zeros, on .NET 10 and .NET 11, so the same list gives the same result on both.</PackageReleaseNotes>
+    <Version>0.12.2</Version>
+    <PackageReleaseNotes>No changes to this package. It has the same version as Blattkern, which now creates PDF/A-3b files with attachments in WebAssembly.</PackageReleaseNotes>
     <Description>Recognizes qualified electronic signatures and seals in PDFs with the EU trusted lists. Works with Blattkern on .NET 10 and .NET 11, online or with saved lists, and supports trimming and Native AOT.</Description>
     <PackageId>Blattkern.TrustedLists</PackageId>
     <Authors>Dariusz Parys</Authors>
